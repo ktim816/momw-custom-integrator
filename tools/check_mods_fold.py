@@ -22,8 +22,9 @@ sys.path.insert(0, str(ROOT))
 import gi
 
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("Pango", "1.0")
-from gi.repository import Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gtk, Pango  # noqa: E402
 
 from gui.screens import mods_state  # noqa: E402
 from gui.screens.mods_state import (  # noqa: E402
@@ -112,6 +113,8 @@ def main():
     paths = [
         "/mods/custom/umo/NewMod/Data Files",
         "/mods/custom/umo/OldMod/Data Files",
+        "/mods/custom/umo/OldMod/Light Armor/Data Files",
+        "/mods/custom/umo/OldMod/Medium Armor/Data Files",
     ]
     nodes = flatten(build_display_tree(paths, "/mods", custom=True))
     for n in nodes:
@@ -149,11 +152,16 @@ def main():
         page = h.pages[key]
         cells = page["name_col"].get_cells()
         check(
-            "%s: name column leads with a fixed %dpx marker" % (key, MARKER_WIDTH),
-            len(cells) >= 2
-            and isinstance(cells[0], Gtk.CellRendererPixbuf)
-            and cells[0].get_fixed_size()[0] == MARKER_WIDTH,
+            "%s: one renderer owns the fixed %dpx slot" % (key, MARKER_WIDTH),
+            len(cells) == 1
+            and isinstance(cells[0], StrikeCellRenderer)
+            and cells[0].marker_slot == MARKER_WIDTH,
         )
+        if page["is_tree"]:
+            check(
+                "%s: no native expanders left" % key,
+                not page["tree"].get_show_expanders(),
+            )
         check(
             "%s: name text uses StrikeCellRenderer" % key,
             strike_in(page["name_col"]) is not None,
@@ -178,10 +186,11 @@ def main():
         hit, eit = headers[0], elements[0]
         is_tree = page["is_tree"]
         tint_data = (is_tree, page["tree"])
+        name_data = (is_tree, page["tree"], key)
         ncell = strike_in(page["name_col"])
         scell = strike_in(page["state_col"])
         ok = ncell is not None and invoke(
-            h, "_name_state", page["name_col"], ncell, store, hit, tint_data
+            h, "_name_state", page["name_col"], ncell, store, hit, name_data
         )
         check(
             "%s: group name bold, not italic" % key,
@@ -189,7 +198,7 @@ def main():
             and ncell.lines == [store.get_value(hit, name_col)],
         )
         ok = ncell is not None and invoke(
-            h, "_name_state", page["name_col"], ncell, store, eit, tint_data
+            h, "_name_state", page["name_col"], ncell, store, eit, name_data
         )
         check(
             "%s: element name plain" % key,
@@ -207,22 +216,19 @@ def main():
             h, "_state_state", page["state_col"], scell, store, eit, tint_data
         )
         check("%s: element state plain" % key, ok and not scell.italic and not scell.bold)
-        marker = page["name_col"].get_cells()[0]
-        is_pix = isinstance(marker, Gtk.CellRendererPixbuf)
-        marker_data = (is_tree, key)
-        ok = is_pix and invoke(
-            h, "_group_marker", page["name_col"], marker, store, hit, marker_data
+        ok = ncell is not None and invoke(
+            h, "_name_state", page["name_col"], ncell, store, hit, name_data
         )
         check(
-            "%s: group row carries an arrow pixbuf" % key,
-            ok and marker.get_property("pixbuf") is not None,
+            "%s: group row carries an arrow in the slot" % key,
+            ok and ncell.marker is not None,
         )
-        ok = is_pix and invoke(
-            h, "_group_marker", page["name_col"], marker, store, eit, marker_data
+        ok = ncell is not None and invoke(
+            h, "_name_state", page["name_col"], ncell, store, eit, name_data
         )
         check(
             "%s: element row keeps the slot empty" % key,
-            ok and marker.get_property("pixbuf") is None,
+            ok and ncell.marker is None,
         )
         area_h = page["tree"].get_cell_area(store.get_path(hit), page["name_col"])
         area_e = page["tree"].get_cell_area(store.get_path(eit), page["name_col"])
@@ -291,6 +297,43 @@ def main():
 
     check("ModsScreen exposes the fold click handler", callable(getattr(ModsScreen, "_fold_click", None)))
     check("group titles map back to group keys", GROUP_BY_TITLE.get(GROUP_TITLE[GROUP_NEW]) == GROUP_NEW)
+
+    print("=== slot clicks fold folder and group")
+    from types import SimpleNamespace
+
+    h.nb = SimpleNamespace(get_current_page=lambda: -1)
+    h._fold_last = None
+    h._fold_last_time = 0
+    page = h.pages["custom_paths"]
+    tree, store = page["tree"], page["store"]
+
+    def slot_event(it):
+        path = store.get_path(it)
+        area = tree.get_cell_area(path, page["name_col"])
+        # Button presses arrive in bin-window coordinates, like get_path_at_pos.
+        return path, SimpleNamespace(
+            button=1,
+            type=Gdk.EventType.BUTTON_PRESS,
+            time=1000,
+            x=area.x + 4,
+            y=area.y + area.height // 2,
+        )
+
+    folder = next(
+        it
+        for it in top_rows(store)
+        if not store.get_value(it, T_HEADER) and store.iter_has_child(it)
+    )
+    path, ev = slot_event(folder)
+    before = tree.row_expanded(path)
+    ok = ModsScreen._fold_click(h, tree, ev, "custom_paths")
+    check("folder slot click toggles expansion", ok and tree.row_expanded(path) != before)
+    hit = header_iters(store, T_HEADER)[0]
+    path, ev = slot_event(hit)
+    mark = ("custom_paths", GROUP_NEW)
+    before = mark in h.collapsed_groups
+    ok = ModsScreen._fold_click(h, tree, ev, "custom_paths")
+    check("group slot click toggles fold", ok and (mark in h.collapsed_groups) != before)
 
     if FAILURES:
         print("%d failure(s)" % len(FAILURES))

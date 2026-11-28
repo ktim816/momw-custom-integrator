@@ -7,9 +7,10 @@ the rule is drawn here instead of through markup.
 import gi
 
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
-from gi.repository import Gtk, Pango, PangoCairo
+from gi.repository import Gdk, Gtk, Pango, PangoCairo
 
 
 class StrikeCellRenderer(Gtk.CellRendererText):
@@ -24,8 +25,9 @@ class StrikeCellRenderer(Gtk.CellRendererText):
     an inherited implementation measured the parent's text property and returned a
     single line - the replacement line was then drawn outside the cell and clipped.
 
-    Markup is not interpreted: callers set `lines`, `strike_first`, `bold`
-    and `italic`.
+    Markup is not interpreted: callers set `lines`, `strike_first`, `bold`,
+    `italic`, `marker` (a pixbuf drawn in the reserved slot) and `marker_slot`
+    (the slot width in px, reserved on every row so text stays on one vertical).
     """
 
     def __init__(self):
@@ -34,6 +36,8 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         self.strike_first = False
         self.bold = False
         self.italic = False
+        self.marker = None
+        self.marker_slot = 0
         self.line_gap = 4
         self.ellipsize = Pango.EllipsizeMode.MIDDLE
         self.set_property("yalign", 0.0)
@@ -61,7 +65,7 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         widest = 0
         for text in self.lines:
             widest = max(widest, self._layout(widget, text, -1).get_pixel_size()[0])
-        return (0, widest + 2 * xpad)
+        return (0, widest + self.marker_slot + 2 * xpad)
 
     def do_get_preferred_height(self, widget):
         ypad = self.get_property("ypad") or 0
@@ -79,7 +83,10 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         return self.do_get_preferred_width(widget)
 
     def do_render(self, cr, widget, background_area, cell_area, flags):
-        if self.get_property("background-set"):
+        # Selection and prelight are painted by the TreeView across the whole
+        # row; a band here would leave them visible only in the other cells.
+        state_row = flags & (Gtk.StateFlags.SELECTED | Gtk.StateFlags.PRELIGHT)
+        if self.get_property("background-set") and not state_row:
             bg = self.get_property("background-rgba")
             if bg is not None:
                 cr.save()
@@ -100,7 +107,18 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         ypad = self.get_property("ypad") or 0
         x = cell_area.x + xpad
         y = cell_area.y + ypad
-        avail = max(0, cell_area.width - 2 * xpad)
+        if self.marker is not None and self.marker_slot:
+            cr.save()
+            Gdk.cairo_set_source_pixbuf(
+                cr,
+                self.marker,
+                x,
+                cell_area.y + (cell_area.height - self.marker.get_height()) / 2,
+            )
+            cr.paint()
+            cr.restore()
+        x += self.marker_slot
+        avail = max(0, cell_area.width - 2 * xpad - self.marker_slot)
 
         for index, text in enumerate(self.lines):
             layout = self._layout(widget, text, avail)

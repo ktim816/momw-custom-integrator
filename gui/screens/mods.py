@@ -297,11 +297,18 @@ class ModsScreen(ModsView, Gtk.Box):
         model = tree.get_model()
         it = model.get_iter(path)
         is_tree = page["is_tree"]
-        if not model.get_value(it, T_HEADER if is_tree else L_HEADER):
-            return False
         on_arrow = cell_x <= MARKER_WIDTH + 6
         double = event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS
         if not (on_arrow or double):
+            return False
+        if not model.get_value(it, T_HEADER if is_tree else L_HEADER):
+            # Folder arrows share the slot: click or double-click folds the tree.
+            if is_tree and model.iter_has_child(it):
+                if tree.row_expanded(path):
+                    tree.collapse_row(path)
+                else:
+                    tree.expand_row(path, False)
+                return True
             return False
         name = model.get_value(it, T_NAME if is_tree else L_NAME)
         group = GROUP_BY_TITLE.get(name)

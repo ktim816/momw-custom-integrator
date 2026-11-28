@@ -9,12 +9,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango
 
-from gui.screens.rule_migration import (
-    ARROW_OPEN,
-    ARROW_SHUT,
-    MARKER_HEIGHT,
-    MARKER_WIDTH,
-)
+from gui.screens.rule_migration import ARROW_OPEN, ARROW_SHUT, MARKER_WIDTH
 from gui.strike import StrikeCellRenderer
 from gui.widgets import (
     bold,
@@ -156,8 +151,10 @@ class ModsView(ModsState):
             tree.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
             tree.set_fixed_height_mode(True)
             if is_tree:
-                tree.set_show_expanders(True)
-                tree.set_level_indentation(6)
+                # Folder arrows live in the renderer slot; native expanders
+                # would leave an unpainted strip left of the group band.
+                tree.set_show_expanders(False)
+                tree.set_level_indentation(MARKER_WIDTH)
                 tree.set_enable_tree_lines(True)
 
             page = {
@@ -180,17 +177,24 @@ class ModsView(ModsState):
             tog = Gtk.CellRendererToggle()
             tog.set_property("xalign", 0.5)
             tog.connect("toggled", self._toggled, key)
-            # Paints the On cell on group rows, where the toggle itself is hidden,
+            # The filler paints the group band over the On cell, where the
+            # toggle itself is hidden.
+            fill = StrikeCellRenderer()
+            on_col = Gtk.TreeViewColumn("On")
+            on_col.pack_start(tog, False)
+            on_col.pack_start(fill, True)
             if is_tree:
-                on_col = Gtk.TreeViewColumn(
-                    "On", tog, active=T_ON, inconsistent=T_INCONS, activatable=T_ACT  # pyright: ignore[reportCallIssue]
-                )
+                on_col.add_attribute(tog, "active", T_ON)
+                on_col.add_attribute(tog, "inconsistent", T_INCONS)
+                on_col.add_attribute(tog, "activatable", T_ACT)
                 on_col.add_attribute(tog, "visible", T_SHOW_ON)
+                on_col.add_attribute(fill, "background", T_BG)
             else:
-                on_col = Gtk.TreeViewColumn(
-                    "On", tog, active=L_ON, inconsistent=L_INCONS, activatable=L_ACT  # pyright: ignore[reportCallIssue]
-                )
+                on_col.add_attribute(tog, "active", L_ON)
+                on_col.add_attribute(tog, "inconsistent", L_INCONS)
+                on_col.add_attribute(tog, "activatable", L_ACT)
                 on_col.add_attribute(tog, "visible", L_SHOW_ON)
+                on_col.add_attribute(fill, "background", L_BG)
             on_col.set_fixed_width(52)
             on_col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
             on_col.set_alignment(0.5)
@@ -198,13 +202,11 @@ class ModsView(ModsState):
 
             nr = StrikeCellRenderer()
             nr.ellipsize = Pango.EllipsizeMode.MIDDLE
+            nr.marker_slot = MARKER_WIDTH
             base_title = "Mod folder" if is_tree else "Plugin"
-            # The fixed marker slot keeps group and element text on one vertical;
-            # bold/italic are set per row in the data funcs, never via markup.
-            marker = Gtk.CellRendererPixbuf()
-            marker.set_fixed_size(MARKER_WIDTH, MARKER_HEIGHT)
+            # One renderer owns the arrow slot and the band, so no unpainted
+            # strip is left between cells; bold/italic stay per-row attributes.
             name_col = Gtk.TreeViewColumn(base_title)
-            name_col.pack_start(marker, False)
             name_col.pack_start(nr, True)
             if is_tree:
                 name_col.add_attribute(nr, "foreground", T_FG)
@@ -212,8 +214,7 @@ class ModsView(ModsState):
             else:
                 name_col.add_attribute(nr, "foreground", L_FG)
                 name_col.add_attribute(nr, "background", L_BG)
-            name_col.set_cell_data_func(marker, self._group_marker, (is_tree, key))
-            name_col.set_cell_data_func(nr, self._name_state, (is_tree, tree))
+            name_col.set_cell_data_func(nr, self._name_state, (is_tree, tree, key))
             name_col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
             name_col.set_fixed_width(360)
             name_col.set_expand(True)
@@ -281,23 +282,24 @@ class ModsView(ModsState):
                 bg = model.get_value(it, L_BG)
             cell.set_property("foreground", _dim_hex(tree, fg, bg, LOCKED_DIM))
 
-    def _group_marker(self, _column, cell, model, it, data):
-            is_tree, key = data
-            if not model.get_value(it, T_HEADER if is_tree else L_HEADER):
-                cell.set_property("pixbuf", None)
-                return
-            name = model.get_value(it, T_NAME if is_tree else L_NAME)
-            group = GROUP_BY_TITLE.get(name)
-            shut = (key, group) in self.collapsed_groups
-            cell.set_property("pixbuf", ARROW_SHUT if shut else ARROW_OPEN)
+    def _row_marker(self, model, it, tree, header, is_tree, key):
+            if header:
+                name = model.get_value(it, T_NAME if is_tree else L_NAME)
+                group = GROUP_BY_TITLE.get(name)
+                return ARROW_SHUT if (key, group) in self.collapsed_groups else ARROW_OPEN
+            if is_tree and model.iter_has_child(it):
+                path = model.get_path(it)
+                return ARROW_OPEN if tree.row_expanded(path) else ARROW_SHUT
+            return None
 
     def _name_state(self, column, cell, model, it, data):
-            is_tree, _tree = data
+            is_tree, tree, key = data
             header = model.get_value(it, T_HEADER if is_tree else L_HEADER)
             cell.lines = [model.get_value(it, T_NAME if is_tree else L_NAME)]
             cell.bold = bool(header)
             cell.italic = False
-            self._locked_tint(column, cell, model, it, data)
+            cell.marker = self._row_marker(model, it, tree, header, is_tree, key)
+            self._locked_tint(column, cell, model, it, (is_tree, tree))
 
     def _state_state(self, column, cell, model, it, data):
             is_tree, _tree = data

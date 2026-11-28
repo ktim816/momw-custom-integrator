@@ -10,9 +10,12 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gtk
 
+from gui.icons import decorate_dialog
 from gui.strike import StrikeCellRenderer
 from gui.widgets import (
+    button,
     dim,
+    hbox,
     scrolled,
     short_path,
 )
@@ -186,26 +189,53 @@ class RebuildPromptDialog(Gtk.Dialog):
         )
         self.set_default_size(460, -1)
         self.set_resizable(False)
-        later = self.add_button("Later", Gtk.ResponseType.CANCEL)
-        later.set_tooltip_text(
-            "Postpone the rebuild; the pack card keeps the Rebuild needed chip"
+        later = button(
+            "Later",
+            tip="Postpone the rebuild; the pack card keeps the Rebuild needed chip",
+            icon="window-close-symbolic",
         )
-        run = self.add_button("Rebuild Config", Gtk.ResponseType.OK)
-        run.get_style_context().add_class("suggested-action")
-        run.set_tooltip_text("Run the same Rebuild Config as the step 3 button")
+        run = button(
+            "Rebuild Config",
+            tip="Run the same Rebuild Config as the step 3 button",
+            style="suggested-action",
+            icon="preferences-system-symbolic",
+        )
+        # decorate() leaves icon visibility to gtk-button-images; this prompt
+        # carries its meaning in the icons, so show them regardless of that option.
+        later.set_always_show_image(True)
+        run.set_always_show_image(True)
+        later.set_can_default(True)
+        run.set_can_default(True)
+        self.add_action_widget(later, Gtk.ResponseType.CANCEL)
+        self.add_action_widget(run, Gtk.ResponseType.OK)
+
         area = self.get_content_area()
-        area.set_spacing(10)
+        area.set_spacing(8)
         area.set_border_width(14)
-        area.pack_start(
+        row = hbox(spacing=10)
+        theme = Gtk.IconTheme.get_default()
+        name = "dialog-question-symbolic"
+        if theme is None or not theme.has_icon(name):
+            name = "preferences-system-symbolic"
+        glyph = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.DIALOG)
+        glyph.set_valign(Gtk.Align.START)
+        row.pack_start(glyph, False, False, 0)
+        row.pack_start(
             dim(
-                "The sort result was written to momw-customizations.toml. Run "
-                "Rebuild Config now to regenerate openmw.cfg for %s?" % pack,
+                "Apply rewrote momw-customizations.toml, but openmw.cfg still "
+                "describes the previous order. Rebuild Config runs "
+                "momw-configurator without --no-customizations to regenerate "
+                "openmw.cfg and the merged plugin for %s. The run can take "
+                "several minutes. Later leaves the Rebuild needed chip on the "
+                "pack card so you can rebuild from step 3." % pack,
                 wrap=True,
             ),
-            False,
-            False,
+            True,
+            True,
             0,
         )
+        area.pack_start(row, True, True, 0)
+        decorate_dialog(self)
         # Escape and the window close button both mean postpone.
         self.set_default_response(Gtk.ResponseType.CANCEL)
 

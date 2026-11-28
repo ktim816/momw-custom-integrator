@@ -68,7 +68,8 @@ Version: $VERSION
 Section: games
 Priority: optional
 Architecture: all
-Depends: python3 (>= 3.12), python3-gi, gir1.2-gtk-3.0, libglib2.0-bin
+Depends: python3 (>= 3.12), python3-gi, python3-gi-cairo, python3-cairo,
+ gir1.2-gtk-3.0, gir1.2-pango-1.0, libglib2.0-bin
 Maintainer: $MAINTAINER
 Installed-Size: $SIZE
 Description: GTK3 manager for Modding-OpenMW customizations

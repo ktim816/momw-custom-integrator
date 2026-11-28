@@ -111,6 +111,49 @@ Read on demand. AGENTS.md carries the short contract; this file carries detail.
 - Rejected designs: third Reason column; native TreeStore expanders (indent);
   blank-line subgroup spacing; per-field tally line under the heading.
 
+## Packaging
+- .deb installs a private tree at /usr/lib/momw-custom-integrator/ plus a
+  /usr/bin/momw-gui wrapper and a .desktop entry. Rationale: the repo has two
+  top-level packages and `gui` is too generic for site-packages; a private app
+  dir avoids rewriting ~150 imports.
+- packaging/build-deb.sh stages gui/, momw_integrator/, scripts/ and docs (minus
+  the personal playbook), normalizes modes to 0644/0755 (the builder umask leaves
+  group-writable bits), and fails the build if the builder's $HOME appears in any
+  staged file.
+- Depends: python3(>=3.12), python3-gi, python3-gi-cairo, python3-cairo,
+  gir1.2-gtk-3.0, gir1.2-pango-1.0, libglib2.0-bin. python3-gi does NOT pull
+  python3-gi-cairo; without the bridge GTK cannot hand cairo contexts to
+  do_render. libglib2.0-bin supplies `gio trash` (commands.remove_command).
+- packaging/check-deps.py maps non-stdlib imports to owning Debian packages and
+  fails on an undeclared one. Typelib and bridge deps are listed manually because
+  no import scan can find them.
+- External MOMW tools are NOT bundled. The Tools Pack ships compiled amd64 AND
+  arm64 binaries side by side (momw-configurator-linux-<arch>; umo is ~203 MB).
+  A .deb imposes no exec restriction: paths come from settings tools_pack.
+- Tools Pack version.txt lists tool versions offline (pack 1.58, configurator
+  1.28, umo 0.11.4) - cheaper than the GitLab query cached in momw_api.json.
+- Rule dir fallbacks are app-owned (APP_STATE_DIR/rules|order); authoritative
+  paths are settings mlox_dir/order_dir. rules_updater resolves destinations via
+  rule_paths, so downloads and reads always agree.
+- build/ and backups/ are gitignored: use `git grep`, never `grep -rn`, or staged
+  copies of live files pollute every search.
+
+## Startup performance
+- Flatpak cold start is I/O bound, not sandbox overhead: bare Gtk.Window probe
+  (no app imports) cost gi 3.65s / show_all 0.75s cold vs 0.11s / 0.01s warm -
+  30x. Warm sandbox is FASTER than the host, whose GTK stays hot via Cinnamon
+  while runtime libs are evicted between launches on 8 GB RAM + HDD.
+- Do not optimize gui/ for Flatpak startup: 83% of the apparent cost sat inside
+  win.show_all() and vanished once the page cache was warm.
+- cProfile charges C-library time to the calling Python frame's tottime, so it
+  hid the real cost and inflated App.__init__ to 6.3s. Use scripts/profile_lines.py
+  (wall-clock line sampler, stops at first idle) and scripts/probe_gtk_cost.py
+  (bare-window baseline) instead; scripts/profile_startup.py for import timing.
+- Ruled out by measurement: fontconfig cache (263 families in 0.00s), theme CSS,
+  icon lookup (faster in sandbox), discovery, TOML reads, GitLab network.
+- GTK_THEME/GSETTINGS_BACKEND probes are meaningless on a warm cache; under X11
+  the theme comes from XSETTINGS, so GTK_THEME does not change gtk-theme-name.
+
 ## Known debt (guessed / superseded code — verify, then remove or adapt)
 - pipeline data_relocate still emits ABSOLUTE removeData paths. analyze tolerates
   them (relpath against root) but the TOML convention is pack-relative; normalize

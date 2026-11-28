@@ -142,13 +142,19 @@ freshness: rebuild-debt.json keyed by pack; Freshness/tracker()/mark_many().
   pack switch the two diverge until Refresh Config. session.PackSession owns
   every active_list write; app._require_sync() gates Apply/Adapt/Sort on the
   live verdict (session.evaluate_sync, shared with tools/check_switch.py).
-- Refresh Config / Rebuild Config split (brief 03, owner decisions): Refresh
-  Config is ONE configurator run with --no-customizations; its on_ok captures
-  the baseline and promotes the card MRU (settings.mark_built) but leaves the
-  rebuild debt standing. Rebuild Config is the full run; its on_ok settles the
-  debt (freshness.acknowledge) and does NOT promote the card. evaluate_sync
-  stays identity-based: a cfg without customizations is still in sync.
-  Gate: tools/check_config_argv.py (records terminal jobs, never launches).
+- Refresh Config / Rebuild Config split (briefs 03+06, owner decisions):
+  Refresh Config is ONE configurator run with --no-customizations, confirmed
+  in a modal where the flag is pinned on (insensitive switch). On a clean ok
+  its on_ok captures the baseline, promotes the card MRU (settings.mark_built),
+  owes the rebuild debt (freshness.owe: pending record, empty delta,
+  attempted=True) and moves to step 3; a warn stays on step 2 with its warning
+  and owes nothing. Rebuild Config is the full run; its on_ok settles the debt
+  (freshness.acknowledge) and does NOT promote the card. evaluate_sync stays
+  identity-based: sync and debt are separate axes. The active pack's card shows
+  a Rebuild needed chip while any debt record stands; step 3 accents Rebuild
+  Config with the palette accent (CSS class rebuild-owed) until it settles.
+  Gates: tools/check_config_argv.py, tools/check_refresh_debt.py (record
+  terminal jobs, never launch; debt file redirected to a temp dir).
 - A constant that no live module reads is dead even when it looks authoritative.
   config.RULE_SOURCES duplicated what rules_updater builds from GITLAB_DATA via
   rule_paths; GITLAB_DATA itself is live. Gate deletions on a consumer search

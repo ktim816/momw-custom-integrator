@@ -173,11 +173,18 @@ StrikeCellRenderer (gui/strike.py) owns do_render; markup is NOT interpreted;
 set .lines / .strike_first / .bold / .italic. Hairline snapped to half pixel.
 Mods screen name/state columns render through StrikeCellRenderer: group names
 bold, group counts italic, per-row via _name_state/_state_state. New/Existing
-groups fold through a fixed 18 px marker slot (arrows and MARKER_WIDTH shared
-with rule_migration, never copied); native tree expanders stay for folders and
-GTK reserves their slot uniformly per level, so group and element text share
-one x. Fold state: ModsScreen.collapsed_groups, keyed (tab, group), default
-expanded, deliberately not persisted. Gate: tools/check_mods_fold.py.
+groups fold through a fixed 18 px marker slot drawn INSIDE StrikeCellRenderer
+(.marker/.marker_slot; arrows and MARKER_WIDTH shared with rule_migration,
+never copied); folder arrows share the slot and native tree expanders are off
+on the mods trees (they left an unpainted strip left of the group band). The
+On column packs a lines-empty StrikeCellRenderer filler so the band covers it
+while the toggle is hidden. do_render skips the band under SELECTED/PRELIGHT:
+the TreeView paints those states across the whole row, and a per-cell band
+would leave them visible only in strips (brief 07). Group and element text
+share one x. Fold state: ModsScreen.collapsed_groups, keyed (tab, group),
+default expanded, deliberately not persisted. Gate: tools/check_mods_fold.py;
+painting is accepted by eye via scratch/harness_paint.py (all row states in
+one window, PNG via Gdk.pixbuf_get_from_window), never by a model-state check.
 Rejected designs: third Reason column; native TreeStore expanders (indent);
 blank-line subgroup spacing; per-field tally line under the heading.
 Startup auto-update check: App.__init__ schedules _auto_update_check via

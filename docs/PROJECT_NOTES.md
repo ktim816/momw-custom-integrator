@@ -160,6 +160,13 @@ StrikeCellRenderer (gui/strike.py) owns do_render; markup is NOT interpreted;
 set .lines / .strike_first / .bold. Hairline snapped to half pixel.
 Rejected designs: third Reason column; native TreeStore expanders (indent);
 blank-line subgroup spacing; per-field tally line under the heading.
+Startup auto-update check: App.__init__ schedules _auto_update_check via
+GLib.idle_add, once per session (_auto_checked). It reuses _refresh_catalog_async
+with auto=True: cache-first (no forced() block), tools.pack_versions() reads the
+Tools Pack version.txt offline first, network only on cache absence. Failure is
+silent: a dim header note, never fail_load over shown content. Manual Check for
+updates keeps force=True; _catalog_busy blocks parallel jobs. Regression gate:
+tools/check_auto_update.py (synthetic cache, stubbed network, needs X display).
 
 ## Packaging
 
@@ -185,6 +192,7 @@ blank-line subgroup spacing; per-field tally line under the heading.
   script, so `fish` is not a dependency of that path.
 - Tools Pack version.txt lists tool versions offline (pack 1.58, configurator
   1.28, umo 0.11.4) - cheaper than the GitLab query cached in momw_api.json.
+  tools.pack_versions() parses it; the auto-update check reads it first.
 - Rule dir fallbacks are app-owned (APP_STATE_DIR/rules|order); authoritative
   paths are settings mlox_dir/order_dir. rules_updater resolves destinations via
   rule_paths, so downloads and reads always agree. A fallback must not guess the
@@ -277,9 +285,6 @@ The .deb is the primary format for this hardware: warm first idle 0.37s.
   gocoverify/lumenaire/validator/delta_plugin have no arm64 candidate at all, and
   commands.py:32 falls back to an amd64-only name. has_tool() only checks that a
   path is set, so a wrong-arch pick fails at runtime instead of reporting clearly.
-- The Tools Pack ships version.txt (pack 1.58, configurator 1.28, umo 0.11.4).
-  Reading it is offline and cheaper than the GitLab tag query in momw_api.json;
-  consider it the primary version source.
 - Failed terminal runs leak momw-term-* dirs under APP_STATE_DIR/run: the script
   is kept on failure on purpose and _cleanup only rmdir()s on success. /tmp used
   to be cleared at reboot, ~/.config is not. Prune stale dirs on startup.

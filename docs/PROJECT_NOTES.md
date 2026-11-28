@@ -129,7 +129,8 @@ freshness: rebuild-debt.json keyed by pack; Freshness/tracker()/mark_many().
   must be the pack dir.
 - A removeData rule written as an absolute path normalizes to "home/..." and can
   never match relative covering keys -> false "missing". Fixed by relpath in
-  analyze; data_relocate may still emit absolute paths, which analyze tolerates.
+  analyze; brief 12 relativizes generated removeData at write time (pre-existing
+  absolute own-pack entries remain until rewritten).
 - Whole-file strip_inserts deleted every pack's inserts and re-appended only the
   active one's at EOF, binding them to the last list. Now span-scoped.
 - toml_edit.set_removes(path, ..., list_name) edits only the matching pack's span
@@ -203,6 +204,17 @@ freshness: rebuild-debt.json keyed by pack; Freshness/tracker()/mark_many().
   allocation, not just the default.
   Eye-accepted via scratch/harness_modal_chain.py (before_stack vs
   after_adapt/after_rebuild PNGs).
+- Brief 12 cross-pack contamination: base_paths_for fell back to mods_dir as root
+  (prefix matched every pack) and collect_lists resolved the base by the FIRST TOML
+  block while writing under target_list(), so a sort of i-heart-vanilla borrowed
+  expanded-vanilla cfg/baseline paths (80 foreign refs + 4 false removeContent).
+  Fix: base_paths_for returns empty base when the pack is absent and guards output
+  ownership; collect_lists resolves by target_list() through it and counts only
+  common dirs as custom; baseline.capture refuses on cfg/pack mismatch
+  (session.evaluate_sync), app says so in UI. Live IHV span cleaned by rebuilding
+  its insert section from a fresh post-fix sort and dropping non-baseline removals
+  (span-scoped, never whole-file). Gate tools/check_cross_pack.py (tomllib, three
+  path classes + false-removal rule, synthetic absent-pack case red before fix).
 - A constant that no live module reads is dead even when it looks authoritative.
   config.RULE_SOURCES duplicated what rules_updater builds from GITLAB_DATA via
   rule_paths; GITLAB_DATA itself is live. Gate deletions on a consumer search
@@ -341,9 +353,14 @@ The .deb is the primary format for this hardware: warm first idle 0.37s.
 
 ## Known debt (guessed / superseded code — verify, then remove or adapt)
 
-- pipeline data_relocate still emits ABSOLUTE removeData paths. analyze tolerates
-  them (relpath against root) but the TOML convention is pack-relative; normalize
-  at write time instead of relying on the tolerance.
+- pipeline data_relocate emitted ABSOLUTE removeData paths; brief 12 relativizes
+  generated removals against the selected pack root at write time. Pre-existing
+  absolute OWN-pack entries in live TOML are the remaining debt (legal, not
+  cross-pack); they normalize only when rewritten.
+- brief 12 edge (mitigated, not a blocker): select_pack's model-reset branch is
+  skipped when self.model is None; if _mods_loaded is True the model rebuilds under
+  the new name. The base_paths_for ownership guard + collect_lists selected-pack
+  resolve cover it, so a stale/foreign base can no longer reach a write.
 - toml_writer._infer_list is a fallback superseded by pipeline.target_list();
   keep only as safety and cover with a test, or drop once target_list is proven.
 - plugin_follow vs blacklist: possible overlapping logic flagged earlier; check

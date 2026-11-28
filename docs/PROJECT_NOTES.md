@@ -139,9 +139,16 @@ freshness: rebuild-debt.json keyed by pack; Freshness/tracker()/mark_many().
   the insert groups, so MergeDialog excludes inserted items from OFF labeling (active at tail).
 - Diagnostics must not call baseline.capture (it writes); use baseline.load.
 - current_list() is the persisted UI selection, not derived from cfg; after a
-  pack switch the two diverge until Refresh & Rebuild. session.PackSession owns
+  pack switch the two diverge until Refresh Config. session.PackSession owns
   every active_list write; app._require_sync() gates Apply/Adapt/Sort on the
   live verdict (session.evaluate_sync, shared with tools/check_switch.py).
+- Refresh Config / Rebuild Config split (brief 03, owner decisions): Refresh
+  Config is ONE configurator run with --no-customizations; its on_ok captures
+  the baseline and promotes the card MRU (settings.mark_built) but leaves the
+  rebuild debt standing. Rebuild Config is the full run; its on_ok settles the
+  debt (freshness.acknowledge) and does NOT promote the card. evaluate_sync
+  stays identity-based: a cfg without customizations is still in sync.
+  Gate: tools/check_config_argv.py (records terminal jobs, never launches).
 - A constant that no live module reads is dead even when it looks authoritative.
   config.RULE_SOURCES duplicated what rules_updater builds from GITLAB_DATA via
   rule_paths; GITLAB_DATA itself is live. Gate deletions on a consumer search

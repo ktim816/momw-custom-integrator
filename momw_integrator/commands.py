@@ -2,6 +2,7 @@
 
 import os
 import shlex
+from pathlib import Path
 
 from .tools import EXE_FLAGS
 
@@ -43,10 +44,15 @@ def configurator_command(tools, settings, mods_dir, pack, baseline_refresh=False
         # Phase 1: the customization file is ignored entirely.
         parts.append("--no-customizations")
     elif settings["customizations"]:
-        parts += [
-            "--customization-files",
-            shlex.quote(settings["customizations"]),
-        ]
+        chosen = Path(os.path.expanduser(str(settings["customizations"])))
+        auto = Path(cfg_file(settings)).parent / "momw-customizations.toml"
+        # The configurator already auto-loads the OpenMW config dir's TOML; passing
+        # the same file again applies every insert twice (duplicate content lines).
+        if chosen.resolve() != auto.resolve():
+            parts += [
+                "--customization-files",
+                shlex.quote(settings["customizations"]),
+            ]
     # One flag set for both passes, taken from the same modal: switches and
     # extra arguments alike. The only intended difference between the clean
     # capture and the reapply is --no-customizations above.

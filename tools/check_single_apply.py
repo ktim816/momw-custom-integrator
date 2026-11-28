@@ -29,6 +29,7 @@ class StubSettings:
             "openmw_cfg": str(config.OPENMW_CFG_PATH),
             "customizations": customizations,
         }
+        self.data = self._d
 
     def __getitem__(self, key):
         return self._d.get(key, "")

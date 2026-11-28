@@ -1,0 +1,47 @@
+app-id: io.github.ktim816.MomwCustomIntegrator
+runtime: org.gnome.Platform
+runtime-version: "51"
+sdk: org.gnome.Sdk
+command: momw-gui
+
+finish-args:
+  # GTK3 app, untested on Wayland: X11 only when Wayland is unavailable.
+  - --socket=fallback-x11
+  - --share=ipc
+  - --share=network
+  # The app writes ~/.config/openmw and works on the mods root, whose location
+  # the user chooses; home covers the common case. Paths outside home need an
+  # explicit grant, e.g. via Flatseal.
+  - --filesystem=home
+
+modules:
+  - name: momw-custom-integrator
+    buildsystem: simple
+    build-commands:
+      - install -d /app/lib/momw-custom-integrator /app/bin /app/share/applications
+      - cp -a gui momw_integrator scripts /app/lib/momw-custom-integrator/
+      - find /app/lib/momw-custom-integrator -name __pycache__ -type d -prune -exec rm -rf {} +
+      # /app is read-only at runtime, so Python can never write .pyc there.
+      # Ship bytecode built by the Sdk interpreter. unchecked-hash skips
+      # source validation: ostree normalizes mtimes on checkout, which would
+      # invalidate a timestamp-based .pyc on every launch.
+      - python3 -m compileall -q --invalidation-mode unchecked-hash /app/lib/momw-custom-integrator
+      - printf '#!/bin/sh\nexec /usr/bin/python3 /app/lib/momw-custom-integrator/scripts/momw-gui.py "$@"\n' > /app/bin/momw-gui
+      - chmod 0755 /app/bin/momw-gui
+      - printf '[Desktop Entry]\nType=Application\nName=MOMW Custom Integrator\nComment=Manage Modding-OpenMW pack customizations\nExec=momw-gui\nTerminal=false\nCategories=Game;Utility;\n' > /app/share/applications/io.github.ktim816.MomwCustomIntegrator.desktop
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - .git
+          - build
+          - backups
+          - .ruff_cache
+          - .qwen
+          - output
+          - docs/AGENT_PLAYBOOK.md
+          # Local-only files: keep them out of the staged source tree.
+          - pyrightconfig.json
+          - momw-customizations.toml
+          - openmw.cfg
+          - .flatpak-builder

@@ -25,3 +25,6 @@ build/
 
 # Personal workflow notes, not for publication
 docs/AGENT_PLAYBOOK.md
+
+# Flatpak builder staging area
+.flatpak-builder/

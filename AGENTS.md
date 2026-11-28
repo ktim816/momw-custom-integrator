@@ -97,7 +97,9 @@ RebuildPromptDialog (gui/screens/mods_dialogs.py): transient_for=main window,
 modal=True, destroy_with_parent=True; fixed 420x260 (resizable=False, owner
 decision brief 11), CENTER_ON_PARENT; content border 8 px, spacing 4 px, 8 px empty gap above the
 button row (tight padding keeps the content min-height under the default, which
-GTK otherwise clamps up to the wrapped body's minimum); both buttons carry icons
+GTK otherwise clamps up to the wrapped body's minimum); resizable=False sizes to
+the content NATURAL request, so the body caps max_width_chars and the dialog
+pins set_size_request(420,260) before show_all; both buttons carry icons
 (always-show-image), primary suggested-action;
 Escape/X = Later (owes the rebuild debt). Parent dimming is the WM's
 attach-modal-dialogs (Muffin), visible only while a SINGLE modal is open.

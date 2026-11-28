@@ -196,7 +196,11 @@ freshness: rebuild-debt.json keyed by pack; Freshness/tracker()/mark_many().
   shows only with a single modal open. set_default_size below the wrapped body's
   min-height is clamped up, so brief 11 acceptance trimmed padding (border 8,
   spacing 4, gap 8) to bring the min under a 420x260 default; text unchanged and
-  the window fixed (resizable=False) by owner decision.
+  the window fixed (resizable=False) by owner decision. resizable=False ignores
+  set_default_size and uses the content natural request (body natural width 510
+  made it 526 wide), so the body caps max_width_chars(46) and the dialog pins
+  set_size_request(420,260) before show_all; harness 09 asserts the real
+  allocation, not just the default.
   Eye-accepted via scratch/harness_modal_chain.py (before_stack vs
   after_adapt/after_rebuild PNGs).
 - A constant that no live module reads is dead even when it looks authoritative.

@@ -1,0 +1,7 @@
+{
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "standard",
+  "exclude": ["backups", "output"],
+  "extraPaths": ["/usr/lib/python3/dist-packages"],
+  "reportMissingModuleSource": "none"
+}

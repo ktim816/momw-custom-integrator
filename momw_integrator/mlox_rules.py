@@ -1,0 +1,110 @@
+"""Parser for mlox-style rule files: [Order], [NearEnd], wildcards."""
+
+import re
+
+from .text import expand_home
+
+
+def resolve_pattern(pattern, available):
+    """Expand a mlox wildcard pattern against a list of names/paths."""
+    regex = re.compile(f"^{re.escape(pattern).replace(r'\*', '.*')}$", re.IGNORECASE)
+    return [p for p in available if regex.match(p)]
+
+
+def parse_mlox_rules(rule_files):
+    """Return (order_blocks, standard_near_end, my_near_end).
+
+    [NearEnd] from mlox_my_rules.txt is treated separately: it means
+    'absolute end', while other files follow the mlox guidelines.
+    """
+    order_blocks = []
+    standard_near_end = []
+    my_near_end = []
+    current_block = []
+    current_directive = None
+
+    for file_path in rule_files:
+        if not file_path.exists():
+            continue
+        is_my = file_path.name == "mlox_my_rules.txt"
+        with open(file_path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith(";") or line.startswith("@"):
+                    continue
+                if line.startswith("["):
+                    if current_block:
+                        order_blocks.append(current_block)
+                    current_block = []
+                    current_directive = line[1:].split("]")[0].strip().lower()
+                    continue
+                if current_directive == "order":
+                    current_block.append(line)
+                elif current_directive == "nearend":
+                    if is_my:
+                        my_near_end.append(line)
+                    else:
+                        standard_near_end.append(line)
+    if current_block:
+        order_blocks.append(current_block)
+    return order_blocks, standard_near_end, my_near_end
+
+
+def parse_data_path_order_blocks(file_path):
+    """[Order]/[NearEnd] for data paths. Accepts bare paths or data= prefix."""
+    order_blocks = []
+    near_end_patterns = []
+    current_block = []
+    current_directive = None
+    if not file_path.exists():
+        return order_blocks, near_end_patterns
+
+    with open(file_path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith(";") or line.startswith("@"):
+                continue
+            if line.startswith("["):
+                if current_block and current_directive == "order":
+                    order_blocks.append(current_block)
+                current_block = []
+                current_directive = line[1:].split("]")[0].strip().lower()
+                continue
+            if current_directive in ("order", "nearend"):
+                path = line.strip('"').strip("'")
+                if path.startswith("data="):
+                    path = path[5:].strip().strip('"').strip("'")
+                path = expand_home(path)
+                if current_directive == "order":
+                    current_block.append(path)
+                else:
+                    near_end_patterns.append(path)
+    if current_block and current_directive == "order":
+        order_blocks.append(current_block)
+    return order_blocks, near_end_patterns
+
+
+def expand_data_rule_blocks(blocks, available_paths):
+    expanded = []
+    for block in blocks:
+        resolved = []
+        seen = set()
+        for pattern in block:
+            for p in resolve_pattern(pattern, available_paths):
+                if p not in seen:
+                    seen.add(p)
+                    resolved.append(p)
+        if resolved:
+            expanded.append(resolved)
+    return expanded
+
+
+def expand_data_near_end(patterns, available_paths):
+    out = []
+    seen = set()
+    for pattern in patterns:
+        for p in resolve_pattern(pattern, available_paths):
+            if p not in seen:
+                seen.add(p)
+                out.append(p)
+    return out

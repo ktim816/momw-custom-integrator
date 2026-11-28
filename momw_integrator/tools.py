@@ -1,0 +1,117 @@
+"""Resolve MOMW tool binaries strictly inside the selected tools pack.
+
+No PATH fallback on purpose: the user picked a specific tools pack on step 1,
+and every executable must come from it. The resolved directories are also
+prepended to the subprocess PATH so momw-configurator finds umo & friends
+in the same pack instead of a globally installed copy.
+"""
+
+import os
+from pathlib import Path
+
+TOOL_NAMES = {
+    "configurator": (
+        "momw-configurator",
+        "momw-configurator-linux-amd64",
+        "momw-configurator-linux",
+        "momw-configurator-linux-arm64",
+    ),
+    "umo": ("umo", "umo-linux-amd64", "umo-linux", "umo-linux-arm64"),
+    "validator": (
+        "openmw-validator",
+        "openmw-validator-linux-amd64",
+        "openmw-validator-linux",
+    ),
+    "delta_plugin": ("delta_plugin", "delta-plugin", "delta_plugin-linux-amd64"),
+    "gocoverify": ("gocoverify", "gocoverify-linux-amd64"),
+    "iniimporter": ("openmw-iniimporter", "iniimporter"),
+    "navmeshtool": ("openmw-navmeshtool", "navmeshtool"),
+    "lumenaire": ("lumenaire", "lumenaire-linux-amd64"),
+}
+
+# CLI flags of momw-configurator that accept an explicit executable path.
+EXE_FLAGS = {
+    "validator": "--validator-exe",
+    "delta_plugin": "--delta-plugin-exe",
+    "gocoverify": "--gocoverify-exe",
+    "iniimporter": "--iniimporter-exe",
+    "navmeshtool": "--navmeshtool-exe",
+    "lumenaire": "--lumenaire-exe",
+}
+
+LABELS = {
+    "configurator": "momw-configurator",
+    "umo": "umo",
+    "validator": "openmw-validator",
+    "delta_plugin": "delta_plugin",
+    "gocoverify": "gocoverify",
+    "iniimporter": "openmw-iniimporter",
+    "navmeshtool": "openmw-navmeshtool",
+    "lumenaire": "lumenaire",
+}
+
+MAX_DEPTH = 4
+
+
+class ToolSet:
+    def __init__(self, root):
+        self.root = Path(root) if root else None
+        self.paths = {}
+        self.not_executable = {}
+        self.dirs = []
+        self.scan()
+
+    def scan(self):
+        self.paths = {}
+        self.not_executable = {}
+        self.dirs = []
+        if not self.root or not self.root.is_dir():
+            return
+        wanted = {}
+        for key, names in TOOL_NAMES.items():
+            for name in names:
+                wanted.setdefault(name.lower(), key)
+
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            depth = len(Path(dirpath).relative_to(self.root).parts)
+            if depth >= MAX_DEPTH:
+                dirnames[:] = []
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            for fn in filenames:
+                key = wanted.get(fn.lower())
+                if not key:
+                    continue
+                full = Path(dirpath) / fn
+                if os.access(full, os.X_OK):
+                    if key not in self.paths:
+                        self.paths[key] = str(full)
+                        if dirpath not in self.dirs:
+                            self.dirs.append(dirpath)
+                else:
+                    self.not_executable.setdefault(key, str(full))
+
+        for cand in (self.root, self.root / "bin"):
+            if cand.is_dir() and str(cand) not in self.dirs:
+                self.dirs.insert(0, str(cand))
+
+    def get(self, key):
+        return self.paths.get(key, "")
+
+    def env_path(self):
+        return os.pathsep.join(self.dirs)
+
+    def summary(self):
+        lines = []
+        for key, label in LABELS.items():
+            found = self.get(key)
+            if found:
+                lines.append(label + ": " + found)
+            elif key in self.not_executable:
+                lines.append(
+                    label
+                    + ": found but NOT executable -> chmod +x "
+                    + self.not_executable[key]
+                )
+            else:
+                lines.append(label + ": not in this pack")
+        return "\n".join(lines)

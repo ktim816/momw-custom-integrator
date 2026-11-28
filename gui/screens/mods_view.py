@@ -1,0 +1,690 @@
+"""ModsScreen view mixin: page builders, filters, renderers."""
+
+
+import gi
+
+gi.require_version("Pango", "1.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Gdk, GLib, Gtk, Pango
+
+from gui.widgets import (
+    bold,
+    dim,
+    hbox,
+    scrolled,
+    smart_match,
+    vbox,
+)
+from momw_integrator.theme import C
+
+from typing import TYPE_CHECKING, Any
+
+from gui.screens.mods_state import (
+    GROUP_NEW,
+    GROUP_TITLE,
+    HINTS,
+    LOCKED_DIM,
+    L_ACT,
+    L_BG,
+    L_FG,
+    L_HEADER,
+    L_INCONS,
+    L_NAME,
+    L_ON,
+    L_SHOW_ON,
+    L_STATE,
+    L_XALIGN,
+    TABS,
+    T_ACT,
+    T_BG,
+    T_FG,
+    T_HEADER,
+    T_INCONS,
+    T_NAME,
+    T_ON,
+    T_SHOW_ON,
+    T_STATE,
+    T_XALIGN,
+    ModsState,
+)
+
+if TYPE_CHECKING:
+    pass
+
+def _dim_hex(tree, fg, bg, amount):
+    """Blend a row's effective text colour toward its effective background.
+
+    Ordinary rows carry empty colour strings and inherit from the theme, so an
+    empty value must be resolved from the widget's style context rather than
+    treated as "nothing to dim" - that early return is why Locked rows stayed at
+    full contrast.
+    """
+    ctx = tree.get_style_context()
+    a = Gdk.RGBA()
+    if not (fg and a.parse(fg)):
+        a = ctx.get_color(Gtk.StateFlags.NORMAL)
+    b = Gdk.RGBA()
+    if not (bg and b.parse(bg)):
+        found, base = ctx.lookup_color("theme_base_color")
+        if not found:
+            found, base = ctx.lookup_color("theme_bg_color")
+        b = base if found else ctx.get_background_color(Gtk.StateFlags.NORMAL)
+    parts = []
+    for x, y in ((a.red, b.red), (a.green, b.green), (a.blue, b.blue)):
+        parts.append(max(0, min(255, int(round((x + (y - x) * amount) * 255)))))
+    return "#%02x%02x%02x" % tuple(parts)
+
+
+def _blend_rgba(a, b, t):
+    """Mix two Gdk.RGBA colours; t is the share of b. Result is opaque."""
+    out = Gdk.RGBA()
+    out.red = a.red + (b.red - a.red) * t
+    out.green = a.green + (b.green - a.green) * t
+    out.blue = a.blue + (b.blue - a.blue) * t
+    out.alpha = 1.0
+    return out
+
+
+def _rgba_hex(rgba):
+    """Cell renderers parse opaque hex only, so alpha is folded in beforehand."""
+    return "#%02x%02x%02x" % (
+        max(0, min(255, int(round(rgba.red * 255)))),
+        max(0, min(255, int(round(rgba.green * 255)))),
+        max(0, min(255, int(round(rgba.blue * 255)))),
+    )
+
+
+
+class ModsView(ModsState):
+    nb: Gtk.Notebook
+
+    if TYPE_CHECKING:
+        def _click(self, *args: Any, **kwargs: Any) -> Any: ...
+        def _toggled(self, *args: Any, **kwargs: Any) -> Any: ...
+
+    def _build(self, key):
+            root = vbox(spacing=6)
+            root.set_border_width(8)
+
+            search = Gtk.SearchEntry()
+            search.set_placeholder_text("Search: tokens, !exclusions, path fragments")
+            search.set_hexpand(True)
+            search.connect("search-changed", lambda *_: self._invalidate(key))
+            root.pack_start(search, False, False, 0)
+
+            hint_row = hbox(spacing=8)
+            hint_row.pack_start(dim(HINTS[key], wrap=True), True, True, 0)
+            count = dim("")
+            hint_row.pack_start(count, False, False, 0)
+            root.pack_start(hint_row, False, False, 0)
+
+            is_tree = key.endswith("paths")
+            if is_tree:
+                store = Gtk.TreeStore(
+                    str,
+                    int,
+                    bool,
+                    bool,
+                    str,
+                    str,
+                    str,
+                    str,
+                    str,
+                    str,
+                    bool,
+                    bool,
+                    bool,
+                    float,
+                    bool,
+                )
+            else:
+                store = Gtk.ListStore(
+                    bool, str, str, str, str, int, bool, bool, bool, float, bool
+                )
+            tree = Gtk.TreeView(model=store)
+            tree.set_headers_visible(True)
+            tree.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
+            tree.set_fixed_height_mode(True)
+            if is_tree:
+                tree.set_show_expanders(True)
+                tree.set_level_indentation(6)
+                tree.set_enable_tree_lines(True)
+
+            page = {
+                "root": root,
+                "store": store,
+                "tree": tree,
+                "search": search,
+                "count": count,
+                "is_tree": is_tree,
+                "rendered": False,
+                "dirty": True,
+                "sort": {"key": None, "desc": False},
+                "by_key": {},
+                "row_refs": {},
+                "state_radios": {},
+                "states_seen": None,
+                "building": False,
+            }
+
+            tog = Gtk.CellRendererToggle()
+            tog.set_property("xalign", 0.5)
+            tog.connect("toggled", self._toggled, key)
+            # Paints the On cell on group rows, where the toggle itself is hidden,
+            if is_tree:
+                on_col = Gtk.TreeViewColumn(
+                    "On", tog, active=T_ON, inconsistent=T_INCONS, activatable=T_ACT  # pyright: ignore[reportCallIssue]
+                )
+                on_col.add_attribute(tog, "visible", T_SHOW_ON)
+            else:
+                on_col = Gtk.TreeViewColumn(
+                    "On", tog, active=L_ON, inconsistent=L_INCONS, activatable=L_ACT  # pyright: ignore[reportCallIssue]
+                )
+                on_col.add_attribute(tog, "visible", L_SHOW_ON)
+            on_col.set_fixed_width(52)
+            on_col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
+            on_col.set_alignment(0.5)
+            tree.append_column(on_col)
+
+            nr = Gtk.CellRendererText()
+            nr.set_property("ellipsize", Pango.EllipsizeMode.MIDDLE)
+            base_title = "Mod folder" if is_tree else "Plugin"
+            # No weight binding: tree rows use the same face as the flat lists.
+            if is_tree:
+                name_col = Gtk.TreeViewColumn(
+                    base_title, nr, text=T_NAME, foreground=T_FG, background=T_BG  # pyright: ignore[reportCallIssue]
+                )
+            else:
+                name_col = Gtk.TreeViewColumn(
+                    base_title, nr, text=L_NAME, foreground=L_FG, background=L_BG  # pyright: ignore[reportCallIssue]
+                )
+            name_col.set_cell_data_func(nr, self._locked_tint, (is_tree, tree))
+            name_col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
+            name_col.set_fixed_width(360)
+            name_col.set_expand(True)
+            name_col.set_resizable(True)
+            name_col.set_clickable(True)
+            name_col.connect("clicked", lambda *_: self._cycle_name_sort(key))
+            tree.append_column(name_col)
+            if is_tree:
+                tree.set_expander_column(name_col)
+            page["name_col"] = name_col
+            page["name_title"] = base_title
+
+            sr = Gtk.CellRendererText()
+            sr.set_property("ellipsize", Pango.EllipsizeMode.END)
+            if is_tree:
+                state_col = Gtk.TreeViewColumn(
+                    "State", sr, text=T_STATE, foreground=T_FG, background=T_BG  # pyright: ignore[reportCallIssue]
+                )
+                state_col.add_attribute(sr, "xalign", T_XALIGN)
+            else:
+                state_col = Gtk.TreeViewColumn(
+                    "State", sr, text=L_STATE, foreground=L_FG, background=L_BG  # pyright: ignore[reportCallIssue]
+                )
+                state_col.add_attribute(sr, "xalign", L_XALIGN)
+            state_col.set_cell_data_func(sr, self._locked_tint, (is_tree, tree))
+            state_col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
+            state_col.set_fixed_width(172)
+            state_col.set_resizable(True)
+            state_col.set_clickable(True)
+            state_col.connect("clicked", lambda *_: self._open_state_pop(key))
+            tree.append_column(state_col)
+            page["state_col"] = state_col
+
+            state_box = vbox(spacing=4)
+            state_box.set_border_width(12)
+            state_box.pack_start(bold("Show state"), False, False, 0)
+            filter_box = vbox(spacing=2)
+            state_box.pack_start(filter_box, False, False, 0)
+            state_box.show_all()
+            page["state_box"] = state_box
+            page["filter_box"] = filter_box
+
+            tree.connect("button-press-event", self._click, key)
+            root.pack_start(scrolled(tree), True, True, 0)
+            root.set_focus_child(tree)
+            return page
+
+    def _locked_tint(self, _column, cell, model, it, data):
+            """Dim Locked rows the way GTK dims a disabled checkbox.
+
+            Runs as a cell data func after attribute binding on every draw, so the
+            tint survives later model writes such as the pending-changes repaint.
+            Group rows are skipped: their toggle is hidden, not disabled.
+            """
+            is_tree, tree = data
+            if is_tree:
+                if model.get_value(it, T_HEADER) or model.get_value(it, T_ACT):
+                    return
+                fg = model.get_value(it, T_FG)
+                bg = model.get_value(it, T_BG)
+            else:
+                if model.get_value(it, L_HEADER) or model.get_value(it, L_ACT):
+                    return
+                fg = model.get_value(it, L_FG)
+                bg = model.get_value(it, L_BG)
+            cell.set_property("foreground", _dim_hex(tree, fg, bg, LOCKED_DIM))
+
+    def _open_state_pop(self, key):
+            page = self.pages[key]
+            anchor = page["state_col"].get_button() or page["tree"]
+            pop = page.get("state_pop")
+            if pop is None:
+                pop = Gtk.Popover.new(anchor)
+                pop.set_position(Gtk.PositionType.BOTTOM)
+                pop.add(page["state_box"])
+                page["state_pop"] = pop
+            elif pop.get_relative_to() is not anchor:
+                pop.popdown()
+                box = page["state_box"]
+                parent = box.get_parent()
+                if parent is not None:
+                    parent.remove(box)
+                pop = Gtk.Popover.new(anchor)
+                pop.set_position(Gtk.PositionType.BOTTOM)
+                pop.add(box)
+                page["state_pop"] = pop
+            pop.popup()
+
+    def _rebuild_state_filter(self, key, page):
+            if page["building"]:
+                return
+            if page["is_tree"]:
+                states = sorted({n.state for n in self.nodes.get(key, [])})
+            else:
+                states = sorted({r["state"] for r in self.rows.get(key, [])})
+            if states == page["states_seen"]:
+                return
+            page["building"] = True
+            try:
+                previous = self._selected_state(page)
+                for child in list(page["filter_box"].get_children()):
+                    page["filter_box"].remove(child)
+                radios = {}
+                first = Gtk.RadioButton.new_with_label(None, "All states")
+                radios[None] = first
+                page["filter_box"].pack_start(first, False, False, 0)
+                # A bare GtkSeparator is invisible under several Cinnamon themes,
+                # so the rule is painted directly with the theme's border colour.
+                rule = Gtk.DrawingArea()
+                rule.set_size_request(-1, 1)
+                rule.set_hexpand(True)
+                rule.set_margin_top(4)
+                rule.set_margin_bottom(4)
+                rule.connect("draw", self._draw_rule)
+                page["filter_box"].pack_start(rule, False, False, 0)
+                for state in states:
+                    radio = Gtk.RadioButton.new_with_label_from_widget(first, state)
+                    radios[state] = radio
+                    page["filter_box"].pack_start(radio, False, False, 0)
+                if not states:
+                    page["filter_box"].pack_start(dim("No rows yet."), False, False, 0)
+                radios.get(previous, first).set_active(True)
+                for widget in radios.values():
+                    widget.connect("toggled", self._on_state_radio, key)
+                page["state_radios"] = radios
+                page["filter_box"].show_all()
+                page["states_seen"] = states
+            finally:
+                page["building"] = False
+
+    @staticmethod
+    def _draw_rule(widget, cr):
+            """Paint a 1px horizontal line using the live theme border colour."""
+            ctx = widget.get_style_context()
+            found, color = ctx.lookup_color("borders")
+            if not found or color.alpha <= 0.01:
+                found, color = ctx.lookup_color("theme_fg_color")
+                if found:
+                    color.alpha = 0.28
+            if not found:
+                color = Gdk.RGBA()
+                color.parse(C["border"])
+            cr.set_source_rgba(color.red, color.green, color.blue, color.alpha)
+            cr.rectangle(0, 0, widget.get_allocation().width, 1)
+            cr.fill()
+            return False
+
+    def _on_state_radio(self, widget, key):
+            if widget.get_active():
+                self._invalidate(key)
+
+    def _selected_state(self, page):
+            """None means the default 'All states' radio is active."""
+            for state, widget in (page.get("state_radios") or {}).items():
+                if widget.get_active():
+                    return state
+            return None
+
+    def _state_allowed(self, page, state):
+            selected = self._selected_state(page)
+            return True if selected is None else state == selected
+
+    def _visible_keys(self, key, page):
+            """Tree rows that pass the filter, plus their ancestors and descendants."""
+            nodes = self.nodes.get(key, [])
+            query = page["search"].get_text()
+            hits = {
+                n.key
+                for n in nodes
+                if self._state_allowed(page, n.state)
+                and smart_match(query, n.label, n.raw, n.state, n.rule or "")
+            }
+            keep = set(hits)
+            for node in nodes:
+                if node.key not in hits:
+                    continue
+                parts = node.key.split("/")
+                for i in range(1, len(parts)):
+                    keep.add("/".join(parts[:i]))
+                for desc in node.walk():
+                    keep.add(desc.key)
+            return keep
+
+    def _visible_indices(self, key, page):
+            """List rows that pass the search and the state filter."""
+            query = page["search"].get_text()
+            out = set()
+            for i, r in enumerate(self.rows.get(key, [])):
+                if not self._state_allowed(page, r["state"]):
+                    continue
+                if smart_match(query, r["name"], r["state"], r["where"]):
+                    out.add(i)
+            return out
+
+    def _cycle_name_sort(self, key):
+            sort = self.pages[key]["sort"]
+            if sort["key"] != "name":
+                sort["key"], sort["desc"] = "name", False
+            elif not sort["desc"]:
+                sort["desc"] = True
+            else:
+                sort["key"], sort["desc"] = None, False
+            self._invalidate(key)
+
+    def _sync_headers(self, key):
+            page = self.pages[key]
+            sort = page["sort"]
+            active = sort["key"] == "name"
+            page["name_col"].set_sort_indicator(active)
+            if active:
+                page["name_col"].set_sort_order(
+                    Gtk.SortType.DESCENDING if sort["desc"] else Gtk.SortType.ASCENDING
+                )
+            filtered = self._selected_state(page) is not None
+            page["state_col"].set_title("State *" if filtered else "State")
+
+    def _invalidate(self, key):
+            page = self.pages.get(key)
+            if page is None:
+                return
+            page["dirty"] = True
+            current = self.nb.get_current_page()
+            if 0 <= current < len(TABS) and TABS[current][0] == key:
+                self.apply_filters(only=key)
+
+    def _on_switch(self, _nb, _child, index):
+            if index >= len(TABS):
+                return
+            key = TABS[index][0]
+            page = self.pages.get(key)
+            if page is None:
+                return
+            if page["dirty"]:
+                self.apply_filters(only=key)
+            self._focus_tree(page["tree"])
+
+    def _focus_tree(self, tree):
+            if tree.get_realized():
+                tree.grab_focus()
+            return False
+
+    def _group_skin(self, page):
+            """Group band and text derived from the live system theme.
+
+            Cell renderers cannot use CSS, and the bundled palette is fixed for a dark
+            theme, which left a mid-grey band with unreadable text on Mint-X. Mixing
+            the theme's own base and foreground keeps the band subtle and the label
+            contrasty on any theme; the New group borrows the selection hue so it
+            still reads as the fresh batch.
+            """
+            fallback = (C["muted"], C["card_hover"], C["card_hover"])
+            tree = page.get("tree")
+            if tree is None:
+                return fallback
+            ctx = tree.get_style_context()
+            ok_base, base = ctx.lookup_color("theme_base_color")
+            ok_fore, fore = ctx.lookup_color("theme_fg_color")
+            if not (ok_base and ok_fore):
+                return fallback
+            ok_sel, sel = ctx.lookup_color("theme_selected_bg_color")
+            plain = _blend_rgba(base, fore, 0.07)
+            fresh = _blend_rgba(base, sel, 0.16) if ok_sel else plain
+            label = _blend_rgba(fore, base, 0.28)
+            return (_rgba_hex(label), _rgba_hex(fresh), _rgba_hex(plain))
+
+    def _render_tree(self, key, page):
+            tree = page["tree"]
+            store = page["store"]
+            scroll = tree.get_vadjustment().get_value()
+            expanded = []
+            tree.map_expanded_rows(
+                lambda _t, path, acc: acc.append(path.to_string()), expanded
+            )
+            first_render = not page.get("rendered")
+
+            nodes = self.nodes.get(key, [])
+            refs = {}
+            if not nodes:
+                tree.freeze_child_notify()
+                try:
+                    store.clear()
+                finally:
+                    tree.thaw_child_notify()
+                page["row_refs"] = refs
+                page["rendered"] = True
+                return 0
+            keep = self._visible_keys(key, page)
+            skin_fg, band_new, band_old = self._group_skin(page)
+            shown = 0
+            first_real = []
+
+            def emit(node, parent_iter):
+                nonlocal shown
+                if node.key not in keep:
+                    return
+                fg, bg = self._node_colors(node)
+                weight = Pango.Weight.BOLD if node.is_root else Pango.Weight.NORMAL
+                it = store.append(
+                    parent_iter,
+                    [
+                        node.label,
+                        weight,
+                        node.enabled,
+                        node.mixed,
+                        node.state,
+                        fg,
+                        bg,
+                        node.key,
+                        node.raw,
+                        node.kind or "",
+                        node.is_root,
+                        not getattr(node, "locked", False),
+                        True,
+                        0.0,
+                        False,
+                    ],
+                )
+                refs[node.key] = Gtk.TreeRowReference.new(store, store.get_path(it))
+                shown += 1
+                if parent_iter is None and not first_real:
+                    first_real.append(store.get_path(it).to_string())
+                for child in sorted(node.children.values(), key=lambda n: n.order):
+                    emit(child, it)
+
+            roots = [n for n in nodes if n.is_root]
+            sort = page["sort"]
+            if sort["key"] == "name":
+                roots.sort(key=lambda n: n.label.lower(), reverse=sort["desc"])
+            elif sort["key"] == "state":
+                roots.sort(key=lambda n: n.state.lower(), reverse=sort["desc"])
+            else:
+                roots.sort(key=lambda n: n.order)
+            grouped = bool(self.fresh_paths) and key == "custom_paths"
+            if grouped:
+                roots.sort(key=lambda n: 0 if self._group_of(key, n) == GROUP_NEW else 1)
+
+            tree.freeze_child_notify()
+            try:
+                store.clear()
+                group = None
+                for node in roots:
+                    want = self._group_of(key, node) if grouped else None
+                    if grouped and want is not None and want != group:
+                        group = want
+                        total = sum(1 for n in roots if self._group_of(key, n) == want)
+                        band = band_new if want == GROUP_NEW else band_old
+                        store.append(
+                            None,
+                            [
+                                GROUP_TITLE[want],
+                                Pango.Weight.BOLD,
+                                False,
+                                False,
+                                "%d mods" % total,
+                                skin_fg,
+                                band,
+                                "",
+                                "",
+                                "",
+                                True,
+                                False,
+                                False,
+                                0.0,
+                                True,
+                            ],
+                        )
+                    emit(node, None)
+                for text in expanded:
+                    tree.expand_row(Gtk.TreePath.new_from_string(text), False)
+                if not expanded and first_render and first_real:
+                    tree.expand_row(Gtk.TreePath.new_from_string(first_real[0]), False)
+            finally:
+                tree.thaw_child_notify()
+            page["row_refs"] = refs
+            page["rendered"] = True
+            self._restore_view(tree, scroll)
+            return shown
+
+    def _render_list(self, key, page):
+            tree = page["tree"]
+            store = page["store"]
+            scroll = tree.get_vadjustment().get_value()
+            visible = self._visible_indices(key, page)
+            rows = list(enumerate(self.rows.get(key, [])))
+            grouped = bool(self.fresh_plugins) and key == "custom_plugins"
+            sort = page["sort"]
+            if sort["key"]:
+                field = "name" if sort["key"] == "name" else "state"
+                rows.sort(key=lambda pair: pair[1][field].lower(), reverse=sort["desc"])
+            if grouped:
+                rows.sort(
+                    key=lambda pair: 0 if self._group_of(key, pair[1]) == GROUP_NEW else 1
+                )
+            skin_fg, band_new, band_old = self._group_skin(page)
+            refs = {}
+            tree.freeze_child_notify()
+            try:
+                store.clear()
+                group = None
+                for i, r in rows:
+                    want = self._group_of(key, r) if grouped else None
+                    if grouped and want is not None and want != group:
+                        group = want
+                        total = sum(1 for _i, x in rows if self._group_of(key, x) == want)
+                        band = band_new if want == GROUP_NEW else band_old
+                        store.append(
+                            [
+                                False,
+                                GROUP_TITLE[want],
+                                "%d mods" % total,
+                                skin_fg,
+                                band,
+                                -1,
+                                False,
+                                False,
+                                False,
+                                0.0,
+                                True,
+                            ]
+                        )
+                    if i not in visible:
+                        continue
+                    fg, bg = self._plugin_colors(r)
+                    it = store.append(
+                        [
+                            r["enabled"],
+                            r["name"],
+                            r["state"],
+                            fg,
+                            bg,
+                            i,
+                            r.get("act", True),
+                            False,
+                            True,
+                            0.0,
+                            False,
+                        ]
+                    )
+                    refs[i] = Gtk.TreeRowReference.new(store, store.get_path(it))
+            finally:
+                tree.thaw_child_notify()
+            page["row_refs"] = refs
+            page["rendered"] = True
+            self._restore_view(tree, scroll)
+            return len(refs)
+
+    def apply_filters(self, only=None):
+            if not self.pages:
+                return
+            for key in [only] if only else list(self.pages):
+                page = self.pages.get(key)
+                if page is None:
+                    continue
+                self._rebuild_state_filter(key, page)
+                self._sync_headers(key)
+                if page["is_tree"]:
+                    shown = self._render_tree(key, page)
+                    total = len(self.nodes.get(key, []))
+                else:
+                    shown = self._render_list(key, page)
+                    total = len(self.rows.get(key, []))
+                page["count"].set_text("%d / %d" % (shown, total))
+                page["dirty"] = False
+
+    def _restore_view(self, tree, scroll):
+            """Re-apply the scroll position without letting a frame draw at zero."""
+            adj = tree.get_vadjustment()
+
+            def clamp(*_args):
+                top = max(0.0, adj.get_upper() - adj.get_page_size())
+                want = min(scroll, top)
+                if abs(adj.get_value() - want) > 0.5:
+                    adj.set_value(want)
+
+            handler = adj.connect("changed", clamp)
+            clamp()
+
+            def finish():
+                clamp()
+                try:
+                    adj.disconnect(handler)
+                except (TypeError, ValueError):
+                    pass
+                return False
+
+            GLib.idle_add(finish)
+            return False

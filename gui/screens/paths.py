@@ -1,0 +1,242 @@
+"""Step 1 - six locations in a single column, built from one field table."""
+
+from pathlib import Path
+
+from gi.repository import Gtk
+
+from gui.fields import FIELDS, TIPS
+from gui.widgets import (
+    PathRow,
+    button,
+    dim,
+    frame,
+    hbox,
+    nav_pair,
+    scrolled,
+    spacer,
+    step_tip,
+    vbox,
+)
+from momw_integrator import config, discovery, rule_paths
+from momw_integrator.tools import ToolSet
+
+PULL_MLOX_TIP = (
+    "Download and overwrite mlox_base.txt and mlox_user.txt in this "
+    "folder. Manual rules in mlox_my_rules.txt and mlox_*.d.txt are "
+    "never touched."
+)
+PULL_SEEDS_TIP = (
+    "Download and overwrite plugin-order.yml and data-path-order.yml in this folder."
+)
+
+
+class PathsScreen(Gtk.Box):
+    r_cfg: PathRow
+    r_toml: PathRow
+    r_tools: PathRow
+    r_mods: PathRow
+    r_mlox: PathRow
+    r_order: PathRow
+
+    def __init__(self, app):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        self.app = app
+        self.set_halign(Gtk.Align.FILL)
+        self.set_valign(Gtk.Align.FILL)
+        self.set_border_width(12)
+        self._nav_enabled = True
+
+        fields = vbox(spacing=10)
+        self.rows = {}
+        for f in FIELDS:
+            row = PathRow(
+                f.caption,
+                f.example,
+                folder=f.folder,
+                on_change=self._validate,
+                tip=TIPS[f.tip],
+            )
+            # Kept as named attributes so validation and auto-detect read as before.
+            setattr(self, f.attr, row)
+            self.rows[f.key] = row
+            fields.pack_start(row, False, False, 0)
+            if f.bar == "mlox":
+                fields.pack_start(self._mlox_bar(app), False, False, 0)
+            elif f.bar == "seeds":
+                fields.pack_start(self._seed_bar(app), False, False, 0)
+
+        body = vbox(spacing=10)
+        body.pack_start(scrolled(fields), True, True, 0)
+        self.hint = dim("", wrap=True)
+        body.pack_start(self.hint, False, False, 0)
+        body.pack_start(Gtk.Separator(), False, False, 0)
+
+        nav = hbox()
+        self.detect_btn = button(
+            "Auto-detect",
+            self.autodetect,
+            tip="Search the usual locations for the config, tools pack and mods folder",
+        )
+        nav.pack_start(self.detect_btn, False, False, 0)
+        nav.pack_start(
+            button(
+                "Reload saved",
+                lambda *_: self.load(),
+                tip="Discard edits and restore the last saved paths",
+            ),
+            False,
+            False,
+            0,
+        )
+        nav.pack_start(spacer(), True, True, 0)
+        self.next_btn = button(
+            "Next", self._next, tip=step_tip(1), style="suggested-action"
+        )
+        nav.pack_start(nav_pair(self.next_btn), False, False, 0)
+        body.pack_start(nav, False, False, 0)
+        self.pack_start(frame("Locations", body), True, True, 0)
+
+        self.load()
+        if not (self.r_cfg.value() and self.r_toml.value() and self.r_tools.value()):
+            self.autodetect()
+
+    def _mlox_bar(self, app):
+        bar = hbox(spacing=6)
+        self.pull_mlox_btn = button(
+            "Pull MLOX rules", lambda *_: app.pull_rules("mlox"), tip=PULL_MLOX_TIP
+        )
+        bar.pack_start(self.pull_mlox_btn, False, False, 0)
+        self.order_btn = button(
+            "Rule order",
+            self._edit_order,
+            tip="Set the order of plugin rules and data path rules in separate tabs",
+        )
+        bar.pack_start(self.order_btn, False, False, 0)
+        bar.pack_start(spacer(), True, True, 0)
+        return bar
+
+    def _seed_bar(self, app):
+        bar = hbox(spacing=6)
+        self.pull_seeds_btn = button(
+            "Pull MOMW seeds", lambda *_: app.pull_rules("seeds"), tip=PULL_SEEDS_TIP
+        )
+        bar.pack_start(self.pull_seeds_btn, False, False, 0)
+        bar.pack_start(spacer(), True, True, 0)
+        return bar
+
+    def set_nav_enabled(self, enabled):
+        self._nav_enabled = enabled
+        self.detect_btn.set_sensitive(enabled)
+        self.pull_mlox_btn.set_sensitive(enabled)
+        self.pull_seeds_btn.set_sensitive(enabled)
+        self.order_btn.set_sensitive(enabled)
+        self._validate()
+
+    def load(self):
+        s = self.app.settings
+        for f in FIELDS:
+            value = s[f.key]
+            if not value and f.default:
+                value = str(getattr(config, f.default))
+            self.rows[f.key].set_value(value or "")
+        self._validate()
+
+    def autodetect(self, *_):
+        cfg = discovery.find_file(discovery.CFG_CANDIDATES)
+        if cfg:
+            self.r_cfg.set_value(cfg)
+            sibling = Path(cfg).parent / "momw-customizations.toml"
+            if sibling.is_file():
+                self.r_toml.set_value(str(sibling))
+        if not self.r_toml.value() and config.TOML_PATH.is_file():
+            self.r_toml.set_value(str(config.TOML_PATH))
+        tp = discovery.find_tools_pack()
+        if tp:
+            self.r_tools.set_value(tp)
+        if not self.r_mods.value():
+            md = discovery.find_mods_dir()
+            if md:
+                self.r_mods.set_value(md)
+        if not self.r_mlox.value() and config.MLOX_DIR.is_dir():
+            self.r_mlox.set_value(str(config.MLOX_DIR))
+        if not self.r_order.value() and config.ORDER_DIR.is_dir():
+            self.r_order.set_value(str(config.ORDER_DIR))
+        self._validate()
+        self.app.say("Auto-detect finished - review the paths.")
+
+    def refresh_rule_state(self):
+        self._validate()
+
+    def _save_dirs(self):
+        s = self.app.settings
+        s["mlox_dir"] = self.r_mlox.value()
+        s["order_dir"] = self.r_order.value()
+        s.save()
+
+    def _edit_order(self, *_):
+        self._save_dirs()
+        from gui.screens.rule_order import RuleOrderDialog
+
+        dlg = RuleOrderDialog(self.app)
+        answer = dlg.run()
+        plugin_names, data_names = dlg.names()
+        dlg.destroy()
+        if answer == Gtk.ResponseType.OK:
+            self.app.settings["mlox_order"] = plugin_names
+            self.app.settings["mlox_data_order"] = data_names
+            self.app.settings.save()
+            self.app.say(
+                "Rule order saved: %d plugin, %d data"
+                % (len(plugin_names), len(data_names))
+            )
+        self._validate()
+        self.app.refresh_rules_status()
+
+    def _validate(self):
+        files_ok = bool(
+            self.r_cfg.value()
+            and Path(self.r_cfg.value()).is_file()
+            and self.r_toml.value()
+            and Path(self.r_toml.value()).is_file()
+        )
+        tp = self.r_tools.value()
+        tools = ToolSet(tp)
+        has_cfg = bool(tools.get("configurator"))
+        mlox = self.r_mlox.value()
+        order = self.r_order.value()
+        st = rule_paths.status(mlox or None, order or None)
+        if mlox:
+            self.r_mlox.set_note(
+                "%d plugin rule(s), %d data rule(s)"
+                % (st["rule_count"], st["data_rule_count"])
+            )
+        if order:
+            missing = [
+                n for n in rule_paths.SEED_NAMES if not (Path(order) / n).is_file()
+            ]
+            self.r_order.set_note(
+                "both seeds present" if not missing else "missing " + ", ".join(missing)
+            )
+        problems = []
+        if not files_ok:
+            problems.append("Both config files must exist.")
+        if not has_cfg:
+            problems.append("momw-configurator must be inside the tools pack.")
+        if tools.not_executable:
+            problems.append(
+                "Some tools lack the executable bit - run chmod +x on them."
+            )
+        md = self.r_mods.value()
+        if not md or not Path(md).is_dir():
+            problems.append("Set the mods folder so Install knows where to put packs.")
+        if st["missing"]:
+            problems.append("Rules missing: " + ", ".join(st["missing"]) + ".")
+        self.hint.set_text(" ".join(problems))
+        self.next_btn.set_sensitive(self._nav_enabled and files_ok and has_cfg)
+
+    def _next(self, *_):
+        s = self.app.settings
+        for f in FIELDS:
+            s[f.key] = self.rows[f.key].value()
+        s.save()
+        self.app.refresh_all(then="packs")

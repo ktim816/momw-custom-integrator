@@ -1,0 +1,220 @@
+"""Session-scoped edits to base blacklists and custom enable state.
+
+For every kind, "add" means "put into the disabled set" and "drop" means "take
+out of it". removeData is prefix-based, so enabling a folder must drop the
+on-disk rules that actually cover it - they are usually shorter than the node's
+own relative path (rule 'ExpansionDelay' covers 'Gameplay/ExpansionDelay').
+
+Every staged edit reads the same way: Enabled -> Disabled or Disabled -> Enabled.
+The Kind column says whether the target is a Path or a Plugin, so Target can drop
+the category. Presentation keeps only the mod folder and the final subfolder.
+Each row also carries its (kind, action) identity, so a single staged change can
+be forgotten without touching the others or the files on disk.
+"""
+
+import json
+from pathlib import Path
+
+from .config import STATE_FILE
+from .text import norm_key, normalize_path_part
+
+KINDS = ("remove_data", "remove_content", "custom_paths", "custom_plugins")
+TOML_KINDS = ("remove_data", "remove_content")
+CUSTOM_KINDS = ("custom_paths", "custom_plugins")
+PREFIX_KINDS = ("remove_data",)
+PATH_KINDS = ("remove_data", "custom_paths")
+ACTIONS = ("add", "drop")
+
+
+def _compact(parts):
+    """Mod folder plus final subfolder, with repeated wrappers removed."""
+    if not parts:
+        return ""
+    kept = [parts[0]]
+    for part in parts[1:]:
+        if normalize_path_part(part) != normalize_path_part(kept[-1]):
+            kept.append(part)
+    if len(kept) > 2:
+        return kept[0] + "/" + kept[-1]
+    return "/".join(kept)
+
+
+def short_custom(path):
+    """Everything after custom/umo/ or custom/, collapsed to folder/leaf."""
+    parts = Path(str(path)).parts
+    for marker in ("umo", "custom"):
+        if marker in parts:
+            index = parts.index(marker)
+            rest = list(parts[index + 1 :])
+            if rest:
+                return _compact(rest)
+    return Path(str(path)).name
+
+
+def short_base(value, categories=None):
+    """Drop the leading category, then collapse to mod folder/leaf."""
+    parts = [p for p in str(value).replace("\\", "/").split("/") if p]
+    if not parts:
+        return str(value)
+    if len(parts) > 1 and (categories is None or parts[0].lower() in categories):
+        parts = parts[1:]
+    return _compact(parts)
+
+
+def covering(value, disabled_now, prefix):
+    """On-disk entries responsible for this value being disabled."""
+    nk = norm_key(value)
+    if not prefix:
+        return [x for x in disabled_now if norm_key(x) == nk]
+    out = []
+    for rule in disabled_now:
+        nr = norm_key(rule)
+        if not nr:
+            continue
+        if nk == nr or nk.endswith("/" + nr) or nr.startswith(nk + "/"):
+            out.append(rule)
+    return out
+
+
+class PendingEdits:
+    def __init__(self, pack):
+        self.pack = pack or ""
+        self.edits = {k: {"add": [], "drop": []} for k in KINDS}
+        self.load()
+
+    def _read_all(self):
+        if not STATE_FILE.is_file():
+            return {}
+        try:
+            return json.loads(STATE_FILE.read_text("utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def load(self):
+        raw = self._read_all().get("pending") or {}
+        if raw.get("pack") != self.pack:
+            return
+        for kind in KINDS:
+            block = raw.get(kind) or {}
+            self.edits[kind] = {
+                "add": list(block.get("add") or []),
+                "drop": list(block.get("drop") or []),
+            }
+
+    def flush(self):
+        raw = self._read_all()
+        if self.is_empty():
+            raw.pop("pending", None)
+        else:
+            payload = {"pack": self.pack}
+            payload.update(self.edits)
+            raw["pending"] = payload
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(str(STATE_FILE) + ".tmp")
+        tmp.write_text(json.dumps(raw, indent=2), "utf-8")
+        tmp.replace(STATE_FILE)
+
+    def clear(self):
+        self.edits = {k: {"add": [], "drop": []} for k in KINDS}
+        self.flush()
+
+    def is_empty(self):
+        return not any(self.edits[k]["add"] or self.edits[k]["drop"] for k in KINDS)
+
+    def count(self):
+        return sum(
+            len(self.edits[k]["add"]) + len(self.edits[k]["drop"]) for k in KINDS
+        )
+
+    def staged_keys(self, kind):
+        """Normalized keys of every value carrying a staged edit."""
+        block = self.edits.get(kind) or {"add": [], "drop": []}
+        return {norm_key(v) for v in list(block["add"]) + list(block["drop"])}
+
+    def set_many(self, kind, values, enable, disabled_now, persist=True):
+        """Stage a batch. One disk write for the whole batch, not per row."""
+        if kind not in KINDS:
+            return
+        prefix = kind in PREFIX_KINDS
+        add, drop = self.edits[kind]["add"], self.edits[kind]["drop"]
+        for value in values:
+            targets = covering(value, disabled_now, prefix)
+            if enable:
+                if not targets:
+                    targets = [value]
+                for target in targets:
+                    tk = norm_key(target)
+                    add[:] = [x for x in add if norm_key(x) != tk]
+                    drop[:] = [x for x in drop if norm_key(x) != tk]
+                if covering(value, disabled_now, prefix):
+                    for target in covering(value, disabled_now, prefix):
+                        if target not in drop:
+                            drop.append(target)
+            else:
+                tk = norm_key(value)
+                add[:] = [x for x in add if norm_key(x) != tk]
+                drop[:] = [x for x in drop if norm_key(x) != tk]
+                for target in targets:
+                    gtk = norm_key(target)
+                    drop[:] = [x for x in drop if norm_key(x) != gtk]
+                if not targets:
+                    add.append(value)
+        if persist:
+            self.flush()
+
+    def set_state(self, kind, value, enable, disabled_now):
+        self.set_many(kind, [value], enable, disabled_now)
+
+    def drop_entries(self, items):
+        """Forget specific staged edits. items: [(kind, action, value)].
+
+        One disk write for the whole batch. Returns how many entries were removed.
+        """
+        removed = 0
+        for kind, action, value in items:
+            if kind not in KINDS or action not in ACTIONS:
+                continue
+            block = self.edits[kind][action]
+            key = norm_key(value)
+            size = len(block)
+            block[:] = [x for x in block if norm_key(x) != key]
+            removed += size - len(block)
+        if removed:
+            self.flush()
+        return removed
+
+    def effective(self, kind, disabled_now):
+        drop = {norm_key(x) for x in self.edits[kind]["drop"]}
+        out = [x for x in disabled_now if norm_key(x) not in drop]
+        seen = {norm_key(x) for x in out}
+        for x in self.edits[kind]["add"]:
+            if norm_key(x) not in seen:
+                out.append(x)
+                seen.add(norm_key(x))
+        return out
+
+    def entries(self):
+        """(kind, action, value) for every staged edit, in display order."""
+        out = []
+        for kind in KINDS:
+            for action in ACTIONS:
+                for value in self.edits[kind][action]:
+                    out.append((kind, action, value))
+        return out
+
+    def rows(self, categories=None):
+        """(target, kind label, before, after, value, kind, action) per row."""
+        out = []
+        for kind, action, value in self.entries():
+            label = "Path" if kind in PATH_KINDS else "Plugin"
+            before, after = (
+                ("Enabled", "Disabled") if action == "add" else ("Disabled", "Enabled")
+            )
+            if kind == "custom_paths":
+                target = short_custom(value)
+            elif kind == "remove_data":
+                target = short_base(value, categories)
+            else:
+                target = value
+            out.append((target, label, before, after, value, kind, action))
+        return out

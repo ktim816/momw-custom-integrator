@@ -1,0 +1,425 @@
+"""Single entry point used by both the CLI and the GUI.
+
+Base lists come from openmw.cfg, custom lists from scanning custom/ and
+custom/umo/ plus the persisted enable/disable state. No filters/*.txt is read.
+
+[NearEnd] for data paths is enforced twice: sort_data_paths puts those paths at
+the tail, and the grouping stage pins them after the LAST base element so the
+generated insert block cannot drift back into the middle of the load order.
+A base path listed in [NearEnd] cannot be moved by insert blocks at all - it is
+reported in stats instead of being silently ignored.
+"""
+
+import os
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+from . import baseline as baseline_store
+from . import discovery, rule_paths
+from .anchors import get_anchor
+from .config import OPENMW_CFG_PATH
+from .custom_scan import scan_incremental
+from .customizations import (
+    apply_replacements,
+    customizations,
+    load_replace_map,
+    read_toml,
+)
+from .mlox_rules import (
+    expand_data_near_end,
+    expand_data_rule_blocks,
+    parse_data_path_order_blocks,
+    parse_mlox_rules,
+)
+from .openmw_cfg import read_cfg
+from .seed_yaml import parse_data_rules_yaml, parse_plugin_order_yml, plugin_index
+from .settings import Settings
+from .simulation import apply_inserts_to_base
+from .sort_data import build_data_before_anchors, sort_data_paths
+from .sort_plugins import sort_plugins
+from .state import CustomState
+from .toml_writer import build_toml
+
+
+@dataclass
+class SortResult:
+    grouped_data: dict = field(default_factory=dict)
+    grouped_plugins: dict = field(default_factory=dict)
+    unresolved: list = field(default_factory=list)
+    toml: str = ""
+    sorted_data: list = field(default_factory=list)
+    sorted_plugins: list = field(default_factory=list)
+    base_data_raw: list = field(default_factory=list)
+    base_plugins: list = field(default_factory=list)
+    sim_data: list = field(default_factory=list)
+    sim_plugins: list = field(default_factory=list)
+    data_forced: dict = field(default_factory=dict)
+    plugin_forced: dict = field(default_factory=dict)
+    stats: dict = field(default_factory=dict)
+
+
+def active_pack(cfg_data):
+    """Return (pack_name, mods_dir, pack_root) for the list being customized."""
+    settings = Settings()
+    name = ""
+    doc, _err = read_toml()
+    for c in customizations(doc):
+        if c.get("listName"):
+            name = c["listName"]
+            break
+    if not name:
+        name = settings["active_list"] or "expanded-vanilla"
+    mods_dir = settings["mods_dir"] or str(discovery.guess_mwmods(cfg_data) or "")
+    root = os.path.join(mods_dir, name) if mods_dir else ""
+    return name, mods_dir, root
+
+
+def collect_lists(state=None, progress=None):
+    """Base skeleton from the baseline snapshot; custom lists from an
+    incremental scan plus the persisted enable/disable state."""
+    cfg_data, cfg_content = read_cfg(OPENMW_CFG_PATH)
+    name, mods_dir, root = active_pack(cfg_data)
+    state = state if state is not None else CustomState()
+    state.set_active_pack(target_list() or name)
+
+    if mods_dir:
+
+        def report(done, total):
+            if progress:
+                progress(
+                    0.05 + 0.30 * (done / max(1, total)),
+                    "Checking custom mods %d/%d" % (done, total),
+                )
+
+        paths, plugins, _homes, cache, _changed, _total = scan_incremental(
+            mods_dir, state.cache, report
+        )
+        state.cache = cache
+        for p in paths:
+            state.ensure(True, p)
+        for n in plugins:
+            state.ensure(False, n)
+        state.prune_paths(set(paths))
+    state.flush()
+
+    snap = baseline_store.load(name)
+    base_paths, base_content = baseline_store.base_lists(snap, mods_dir)
+    if not base_paths:
+        pack_prefix = (root + os.sep) if root else None
+        mods_prefix = (mods_dir + os.sep) if mods_dir else None
+        seen = set()
+        for p in cfg_data:
+            if pack_prefix and p.startswith(pack_prefix):
+                if p not in seen:
+                    seen.add(p)
+                    base_paths.append(p)
+            elif mods_prefix and not p.startswith(mods_prefix):
+                if p not in seen:
+                    seen.add(p)
+                    base_paths.insert(0, p)
+        base_content = list(cfg_content)
+
+    mods_prefix = (mods_dir + os.sep) if mods_dir else None
+    pack_prefix = (root + os.sep) if root else None
+    cfg_custom = [
+        p
+        for p in cfg_data
+        if mods_prefix
+        and p.startswith(mods_prefix)
+        and not (pack_prefix and p.startswith(pack_prefix))
+    ]
+    custom_paths = sorted(set(cfg_custom) | state.all(True))
+    custom_paths = [p for p in custom_paths if state.enabled(True, p)]
+
+    custom_names = {n.lower() for n in state.all(False)}
+    base_plugins = [n for n in base_content if n.lower() not in custom_names]
+    custom_plugins = sorted(
+        {n for n in cfg_content if n.lower() in custom_names} | state.all(False)
+    )
+    custom_plugins = [n for n in custom_plugins if state.enabled(False, n)]
+
+    return base_plugins, base_paths, custom_plugins, custom_paths
+
+
+def target_list():
+    """The list the app intends to configure, from the persisted selection.
+
+    active_pack() describes whichever pack the current cfg happens to contain. The
+    configurator is invoked for the selected list, so the TOML block must be that
+    list's, otherwise a switch writes one pack's rules into another's block.
+    """
+    import json
+    from pathlib import Path
+
+    from .config import STATE_FILE
+
+    path = Path(STATE_FILE).parent / "settings.json"
+    try:
+        return json.loads(path.read_text("utf-8")).get("active_list") or ""
+    except (OSError, ValueError):
+        return ""
+
+
+def run(progress=None):
+    """Load lists and rules, sort, group inserts, build TOML, simulate."""
+
+    def report(fraction, label):
+        if progress:
+            progress(fraction, label)
+
+    report(0.03, "Reading lists")
+    replace_map = load_replace_map()
+    (base_plugins_list, base_data_raw, custom_plugins_list, custom_data_list) = (
+        collect_lists(progress=progress)
+    )
+
+    base_plugins_set = {p.lower() for p in base_plugins_list}
+    base_data_list, replaced_dests = apply_replacements(base_data_raw, replace_map)
+    base_data_set = set(base_data_list)
+    custom_plugins_set = set(custom_plugins_list)
+    custom_data_set = set(custom_data_list) - replaced_dests
+
+    report(0.40, "Parsing rules")
+    _order_blocks, standard_ne, my_ne = parse_mlox_rules(rule_paths.plugin_rule_files())
+    my_order_blocks, _, _ = parse_mlox_rules([rule_paths.my_rules_file()])
+    yml_index = plugin_index(parse_plugin_order_yml(rule_paths.plugin_order_file()))
+    yaml_order = parse_data_rules_yaml(rule_paths.data_rules_file())
+    data_patterns, near_end_patterns = [], []
+    for file in rule_paths.data_path_rule_files():
+        blocks, near = parse_data_path_order_blocks(file)
+        data_patterns.extend(blocks)
+        near_end_patterns.extend(near)
+
+    all_data = list(base_data_list)
+    for p in sorted(custom_data_set):
+        if p not in all_data:
+            all_data.append(p)
+    all_plugins = list(base_plugins_list)
+    for p in sorted(custom_plugins_set):
+        if p.lower() not in base_plugins_set:
+            all_plugins.append(p)
+
+    data_rules_blocks = expand_data_rule_blocks(data_patterns, all_data)
+    data_near_end = expand_data_near_end(near_end_patterns, all_data)
+    near_end_set = set(data_near_end)
+
+    report(0.55, "Sorting paths and plugins")
+    sorted_data = sort_data_paths(
+        all_data,
+        base_data_set,
+        yaml_order,
+        replace_map,
+        data_rules_blocks,
+        data_near_end,
+    )
+    sorted_plugins, plugin_forced = sort_plugins(
+        all_plugins, base_plugins_set, yml_index, my_order_blocks, standard_ne, my_ne
+    )
+    data_forced = build_data_before_anchors(
+        data_rules_blocks, custom_data_set, base_data_set
+    )
+
+    # The last base element is the only anchor that guarantees a tail position.
+    from . import config
+    from .disabled import read_removed
+
+    # Entries listed in removeData/removeContent are part of the clean snapshot,
+    # so they sit in base_*_set, yet they are gone when inserts are applied.
+    # Anchors must be filtered by presence as well as by uniqueness; base_*_set
+    # itself stays complete so the walk still knows where the vanished entries
+    # were and can pick the closest surviving neighbour.
+    toml_path = getattr(config, "TOML_PATH", "") or ""
+    removed = read_removed(toml_path) if toml_path else None
+    data_gone = removed.data_hit if removed else None
+
+    # The anchor must be the last base entry as it stands in openmw.cfg, not the
+    # last one in sorted_data. sort_data_paths moves every [NearEnd] entry to the
+    # tail, base paths included, so a base path listed there would be picked as
+    # "last" while sitting mid-file in the real config - dropping the whole tail
+    # block into the middle of the order instead of the end.
+    last_base = None
+    for p in base_data_raw:
+        if p in base_data_set and not (data_gone(p) if data_gone else False):
+            last_base = p
+
+    report(0.70, "Grouping insert blocks")
+
+    from . import config
+    from .disabled import read_removed
+    from .mlox_rules import resolve_pattern
+
+    # Hard [NearEnd] comes only from mlox_my_rules.txt and mlox_*.d.txt. In
+    # mlox_base.txt / mlox_user.txt the rule merely biases an entry toward the end
+    # ("move this plugin closer to the end, where possible"), so those files never
+    # trigger the relocation below.
+    plugin_hard_order = []
+    for pattern in my_ne:
+        for name in resolve_pattern(pattern, all_plugins):
+            if name not in plugin_hard_order:
+                plugin_hard_order.append(name)
+    plugin_hard_lower = {n.lower() for n in plugin_hard_order}
+    plugin_rank = {n.lower(): i for i, n in enumerate(plugin_hard_order)}
+    data_hard = set(near_end_set)
+
+    toml_path = getattr(config, "TOML_PATH", "") or ""
+    _cfg_data, _cfg_content = read_cfg(OPENMW_CFG_PATH)
+    _pack_name, _mods_dir, pack_root = active_pack(_cfg_data)
+    removed = (
+        read_removed(toml_path, target_list() or _pack_name) if toml_path else None
+    )
+
+    def data_absent(entry):
+        # A hard [NearEnd] entry is removed and written back at the tail, so it is
+        # gone before inserts run - exactly like a removeData entry. Anything
+        # anchored to it must move to the nearest surviving neighbour.
+        if entry in data_hard:
+            return True
+        if not removed:
+            return False
+        if removed.data_hit(entry):
+            return True
+        # removeData rules are pack-relative fragments while sorted entries are
+        # absolute; relativize against the pack root so the fragment matches.
+        if pack_root:
+            rel = os.path.relpath(entry, pack_root)
+            if not rel.startswith(".."):
+                return removed.data_hit(rel)
+        return False
+
+    def plugin_absent(entry):
+        if entry.lower() in plugin_hard_lower:
+            return True
+        return bool(removed and removed.plugin_hit(entry))
+
+    # Base entries caught by a hard rule are the exception: an insert block cannot
+    # move them, so their lines are removed and re-inserted last.
+    data_relocate = [p for p in base_data_list if p in data_hard]
+    plugin_relocate = [p for p in base_plugins_list if p.lower() in plugin_hard_lower]
+
+    # Tail anchors come from the base order as it stands in openmw.cfg, skipping
+    # everything that will be absent. Taking them from sorted_* would pick a
+    # relocated entry that sits mid-file in the real config.
+    last_base = None
+    for p in base_data_list:
+        if p in base_data_set and not data_absent(p):
+            last_base = p
+    last_plugin = None
+    for p in base_plugins_list:
+        if p.lower() in base_plugins_set and not plugin_absent(p):
+            last_plugin = p
+
+    grouped_data = defaultdict(list)
+    grouped_plugins = defaultdict(list)
+    unresolved = []
+
+    for path in sorted_data:
+        if path not in custom_data_set and path not in data_hard:
+            continue
+        if path in near_end_set and last_base is not None:
+            anchor = ("after", last_base)
+        else:
+            anchor = get_anchor(
+                path, sorted_data, base_data_set, is_plugin=False,
+                forced=data_forced, unavailable=data_absent,
+            )
+        if anchor:
+            kind, target = anchor
+            target_norm = os.path.normpath(target)
+            if target_norm in replace_map:
+                target = replace_map[target_norm]
+            grouped_data[(kind, target)].append(path)
+        else:
+            unresolved.append(
+                f'[[Customizations.insert]]\ninsert = "{path}"\n# after/before = "?"\n'
+            )
+
+    # Inside the tail block, [NearEnd] entries come after everything else, in the
+    # order the rule file lists them.
+    if last_base is not None:
+        key = ("after", last_base)
+        if key in grouped_data:
+            items = grouped_data[key]
+            grouped_data[key] = [p for p in items if p not in near_end_set] + [
+                p for p in data_near_end if p in items
+            ]
+
+    for plugin in sorted_plugins:
+        hard = plugin.lower() in plugin_hard_lower
+        if plugin not in custom_plugins_set and not hard:
+            continue
+        if hard and last_plugin is not None:
+            anchor = ("after", last_plugin)
+        else:
+            anchor = get_anchor(
+                plugin, sorted_plugins, base_plugins_set, is_plugin=True,
+                forced=plugin_forced, unavailable=plugin_absent,
+            )
+        if anchor:
+            kind, target = anchor
+            if target in replace_map:
+                target = replace_map[target]
+            grouped_plugins[(kind, target)].append(plugin)
+        else:
+            unresolved.append(
+                f'[[Customizations.insert]]\ninsert = "{plugin}"\n# after/before = "?"\n'
+            )
+
+    if last_plugin is not None:
+        key = ("after", last_plugin)
+        if key in grouped_plugins:
+            items = grouped_plugins[key]
+            tail = sorted(
+                (p for p in items if p.lower() in plugin_hard_lower),
+                key=lambda p: plugin_rank.get(p.lower(), len(plugin_rank)),
+            )
+            grouped_plugins[key] = [
+                p for p in items if p.lower() not in plugin_hard_lower
+            ] + tail
+
+    report(0.85, "Building TOML")
+    # Name the target block explicitly: with several lists in the file, guessing
+    # from the first block would write one pack's inserts into another.
+    _cfg_data, _cfg_content = read_cfg(OPENMW_CFG_PATH)
+    _cfg_pack, _mods_dir, _root = active_pack(_cfg_data)
+    pack_name = target_list() or _cfg_pack
+    toml = build_toml(grouped_data, grouped_plugins, unresolved,
+                      remove_data=data_relocate, remove_content=plugin_relocate,
+                      list_name=pack_name)
+
+    report(0.93, "Simulating result")
+    # The preview keeps removed entries visible (MergeDialog labels them OFF); only
+    # hard [NearEnd] entries are stripped here and re-added by the insert groups.
+    sim_data = apply_inserts_to_base([p for p in base_data_raw if p not in data_hard], grouped_data)
+    sim_data, _ = apply_replacements(sim_data, replace_map)
+    sim_plugins = apply_inserts_to_base([p for p in base_plugins_list if p.lower() not in plugin_hard_lower], grouped_plugins)
+
+    total = sum(len(v) for v in grouped_data.values()) + sum(
+        len(v) for v in grouped_plugins.values()
+    )
+    stats = {
+        "total": total,
+        "blocks": len(grouped_data) + len(grouped_plugins),
+        "data_blocks": len(grouped_data),
+        "plugin_blocks": len(grouped_plugins),
+        "unresolved": len(unresolved),
+        "nearend_paths": len(near_end_set),
+        # Base paths cannot be reordered by insert blocks; surface them.
+        "nearend_base": sorted(p for p in near_end_set if p in base_data_set),
+    }
+
+    report(1.0, "Dry-run complete")
+    return SortResult(
+        grouped_data=dict(grouped_data),
+        grouped_plugins=dict(grouped_plugins),
+        unresolved=unresolved,
+        toml=toml,
+        sorted_data=sorted_data,
+        sorted_plugins=sorted_plugins,
+        base_data_raw=base_data_raw,
+        base_plugins=base_plugins_list,
+        sim_data=sim_data,
+        sim_plugins=sim_plugins,
+        data_forced=data_forced,
+        plugin_forced=plugin_forced,
+        stats=stats,
+    )

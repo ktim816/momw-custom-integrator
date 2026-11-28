@@ -1,0 +1,361 @@
+"""MergeDialog preview and the drop-cell renderer, split out of mods.py."""
+
+import math
+
+import gi
+
+gi.require_version("Pango", "1.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Gdk, Gtk
+
+from gui.strike import StrikeCellRenderer
+from gui.widgets import (
+    dim,
+    scrolled,
+    short_path,
+)
+from momw_integrator.theme import C
+
+def _color(spec):
+    rgba = Gdk.RGBA()
+    rgba.parse(spec)
+    return rgba
+
+
+def _blend(a, b, t):
+    out = Gdk.RGBA()
+    out.red = a.red + (b.red - a.red) * t
+    out.green = a.green + (b.green - a.green) * t
+    out.blue = a.blue + (b.blue - a.blue) * t
+    out.alpha = 1.0
+    return out
+
+
+def _rounded_rect(cr, x, y, w, h, r):
+    r = min(r, w / 2.0, h / 2.0)
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, 1.5 * math.pi)
+    cr.close_path()
+
+
+class DropCellRenderer(Gtk.CellRenderer):
+    """A neutral square chip carrying a cross, with its own hover fill.
+
+    Row height is never dictated here: the preferred height is taken from a plain
+    text cell, so every table keeps identical rows. The square is fitted into
+    whatever height the row already has.
+
+    Padding is tuned in one place:
+      PAD_X / PAD_Y  gap between the chip and the cell edges
+      GLYPH_PAD      fraction of the side kept clear around the cross;
+                     raising it grows the padding without touching row height
+      MAX_SIDE       ceiling so the chip stays a tidy square
+    """
+
+    PAD_X = 4
+    PAD_Y = 2
+    GLYPH_PAD = 0.34
+    MAX_SIDE = 18
+    MIN_SIDE = 10
+
+    def __init__(self, on_drop=None):
+        super().__init__()
+        self.on_drop = on_drop
+        self.hover_path = None
+        self._text_probe = Gtk.CellRendererText()
+        self.set_property("mode", Gtk.CellRendererMode.ACTIVATABLE)
+        self.set_property("xalign", 0.5)
+        self.set_property("yalign", 0.5)
+
+    def do_get_preferred_width(self, widget):
+        # One source of truth: the chip plus its side padding, so the column
+        # can be sized from the same numbers instead of a magic constant.
+        side = self.MAX_SIDE + 2 * self.PAD_X
+        return (side, side)
+
+    def do_get_preferred_height(self, widget):
+        # Defer to a text cell so this column cannot inflate the row.
+        try:
+            minimum, natural = self._text_probe.get_preferred_height(widget)
+        except (TypeError, ValueError):
+            minimum, natural = 0, 0
+        if natural <= 0:
+            minimum, natural = 0, 20
+        return (minimum, natural)
+
+    def do_activate(self, event, widget, path, background_area, cell_area, flags):
+        if self.on_drop is not None:
+            self.on_drop(path)
+        return True
+
+    def do_render(self, cr, widget, background_area, cell_area, flags):
+        # Square side driven by the tighter axis, then centred in the cell.
+        side = min(
+            cell_area.width - 2 * self.PAD_X,
+            cell_area.height - 2 * self.PAD_Y,
+            self.MAX_SIDE,
+        )
+        if side < self.MIN_SIDE:
+            return
+        x = cell_area.x + (cell_area.width - side) / 2.0
+        y = cell_area.y + (cell_area.height - side) / 2.0
+
+        hovered = False
+        if self.hover_path:
+            probe = widget.get_path_at_pos(
+                int(cell_area.x + cell_area.width / 2),
+                int(cell_area.y + cell_area.height / 2),
+            )
+            hovered = bool(probe and probe[0].to_string() == self.hover_path)
+        focused = bool(flags & Gtk.CellRendererState.FOCUSED)
+
+        surface = _color(C["panel"])
+        ink = _color(C["text"])
+        fill = _blend(surface, ink, 0.16 if hovered else 0.06)
+        edge = _blend(surface, ink, 0.40 if hovered else 0.22)
+        glyph = _blend(surface, ink, 0.95 if hovered else 0.68)
+
+        radius = max(3.0, side * 0.22)
+        _rounded_rect(cr, x + 0.5, y + 0.5, side - 1, side - 1, radius)
+        cr.set_source_rgba(fill.red, fill.green, fill.blue, 1.0)
+        cr.fill_preserve()
+        cr.set_line_width(1.0)
+        cr.set_source_rgba(edge.red, edge.green, edge.blue, 1.0)
+        cr.stroke()
+
+        if focused:
+            _rounded_rect(
+                cr, x + 2.5, y + 2.5, side - 5, side - 5, max(2.0, radius - 2)
+            )
+            cr.set_line_width(1.0)
+            cr.set_source_rgba(glyph.red, glyph.green, glyph.blue, 0.55)
+            cr.stroke()
+
+        # The cross occupies what is left after the glyph padding is reserved.
+        arm = max(1.5, (side - 2 * side * self.GLYPH_PAD) / 2.0)
+        cx = x + side / 2.0
+        cy = y + side / 2.0
+        cr.set_line_width(1.3)
+        cr.set_line_cap(1)  # cairo.LINE_CAP_ROUND
+        cr.set_source_rgba(glyph.red, glyph.green, glyph.blue, 1.0)
+        cr.move_to(cx - arm, cy - arm)
+        cr.line_to(cx + arm, cy + arm)
+        cr.move_to(cx + arm, cy - arm)
+        cr.line_to(cx - arm, cy + arm)
+        cr.stroke()
+
+
+def _row_tint(widget, accent, amount=0.16):
+    """Subtle band from an accent, for palettes without a matching row tone."""
+    a = Gdk.RGBA()
+    if not accent or not a.parse(accent):
+        return None
+    ctx = widget.get_style_context()
+    found, b = ctx.lookup_color("theme_base_color")
+    if not found:
+        found, b = ctx.lookup_color("theme_bg_color")
+    if not found:
+        return None
+    parts = [
+        max(0, min(255, int(round((x + (y - x) * amount) * 255))))
+        for x, y in ((b.red, a.red), (b.green, a.green), (b.blue, a.blue))
+    ]
+    return "#%02x%02x%02x" % tuple(parts)
+
+
+def _entry_lines(_column, cell, model, it, _data):
+    """Feed the renderer plain lines; the tag decides on the strike."""
+    raw = model.get_value(it, 2) or ""
+    cell.lines = raw.split("\n")
+    cell.strike_first = model.get_value(it, 1) == "REPLACED"
+    # Keep the inherited text property in step for anything that reads it.
+    cell.set_property("text", raw)
+
+
+class MergeDialog(Gtk.Dialog):
+    """Dry-run result: merged order with colour-coded inserts."""
+
+    def __init__(self, app, result):
+        super().__init__(
+            title="Sort result (dry-run)", transient_for=app.win, modal=True
+        )
+        self.app, self.result = app, result
+        self.set_default_size(820, 600)
+        close = self.add_button("Close", Gtk.ResponseType.CLOSE)
+        close.set_tooltip_text("Leave the file untouched - this was a dry run")
+        apply_btn = self.add_button("Apply changes", Gtk.ResponseType.OK)
+        apply_btn.get_style_context().add_class("suggested-action")
+        apply_btn.set_tooltip_text(
+            "Write the insert blocks to momw-customizations.toml, keeping a .bak copy first"
+        )
+
+        area = self.get_content_area()
+        area.set_spacing(10)
+        area.set_border_width(14)
+        s = result.stats
+        area.pack_start(
+            dim(
+                "Path blocks: %d - plugin blocks: %d - unresolved: %d. Only the insert "
+                "section is replaced; removeData, removeContent, replace and append are "
+                "preserved. A .bak copy is written first."
+                % (s["data_blocks"], s["plugin_blocks"], s["unresolved"]),
+                wrap=True,
+            ),
+            False,
+            False,
+            0,
+        )
+        stuck = s.get("nearend_base") or []
+        if stuck:
+            area.pack_start(
+                dim(
+                    "%d [NearEnd] entry(ies) are base paths. Insert blocks only move custom "
+                    "entries, so these stay where openmw.cfg already puts them."
+                    % len(stuck),
+                    wrap=True,
+                ),
+                False,
+                False,
+                0,
+            )
+        summary_note = dim("", wrap=True)
+        summary_note.set_no_show_all(True)
+        area.pack_start(summary_note, False, False, 0)
+
+        nb = Gtk.Notebook()
+        replaces = app.replace_map
+        cl = app.custom_lists
+        off_d = {p for p in cl.all(True) if not cl.enabled(True, p)}
+        off_p = {p for p in cl.all(False) if not cl.enabled(False, p)}
+
+        # A base entry switched off by removeData/removeContent is not in the
+        # tracked custom lists, so the TOML is read here as the second source.
+        from momw_integrator.disabled import read_removed
+
+        removed = read_removed(app.settings["customizations"], app.current_list())
+        # A relocated [NearEnd] entry is written into removeData/removeContent AND
+        # re-inserted at the tail, so it is active, not OFF. Anything the insert
+        # groups add back is excluded from the disabled labeling.
+        inserted = set()
+        for items in result.grouped_data.values():
+            inserted.update(items)
+        for items in result.grouped_plugins.values():
+            inserted.update(items)
+        off_total = 0
+        replaced_total = 0
+
+        for title, sim, base, off, is_path in (
+            ("Paths", result.sim_data, result.base_data_raw, off_d, True),
+            ("Plugins", result.sim_plugins, result.base_plugins, off_p, False),
+        ):
+            store = Gtk.ListStore(str, str, str, str, str)
+            tree = Gtk.TreeView(model=store)
+            tree.get_selection().set_mode(Gtk.SelectionMode.NONE)
+            # yalign 0 keeps the number and the tag level with the first line of a
+            # two-line REPLACED entry instead of centring them across both.
+            ir = Gtk.CellRendererText()
+            ir.set_property("xalign", 1.0)
+            ir.set_property("yalign", 0.0)
+            ic = Gtk.TreeViewColumn("#", ir, text=0, foreground=3, background=4)  # pyright: ignore[reportCallIssue]
+            ic.set_min_width(56)
+            tree.append_column(ic)
+            tr = Gtk.CellRendererText()
+            tr.set_property("yalign", 0.0)
+            tc = Gtk.TreeViewColumn("Tag", tr, text=1, foreground=3, background=4)  # pyright: ignore[reportCallIssue]
+            tc.set_min_width(96)
+            tree.append_column(tc)
+            nr = StrikeCellRenderer()
+            nc = Gtk.TreeViewColumn("Entry", nr, foreground=3, background=4)  # pyright: ignore[reportCallIssue]
+            nc.set_cell_data_func(nr, _entry_lines)
+            nc.set_expand(True)
+            nc.set_resizable(True)
+            tree.append_column(nc)
+
+            base_set = set(base)
+            insert_bg = C.get("row_ok") or _row_tint(tree, C["ok"])
+
+            def display(value):
+                if not is_path:
+                    return value
+                text = short_path(value, app.root_dir)
+                # INSERT already says this is a custom mod, so the marker prefix
+                # carries no information here and only eats column width.
+                marker = "custom/umo/"
+                if text.startswith(marker):
+                    return text[len(marker) :]
+                return text
+
+            n = 0
+            for item in sim:
+                n += 1
+                shown = display(item)
+                if is_path:
+                    hit = removed.data_hit(item) or removed.data_hit(shown)
+                else:
+                    hit = removed.plugin_hit(item)
+                if item in off:
+                    tag, fg, bg = "OFF", C["bad"], C["row_bad"]
+                    entry = shown
+                    off_total += 1
+                elif item in replaces:
+                    tag, fg, bg = "REPLACED", C["info"], C["row_info"]
+                    other = replaces[item]
+                    if isinstance(other, (list, tuple, set)):
+                        others = [display(o) for o in other]
+                    else:
+                        others = [display(other)]
+                    # The map may be keyed either way round; whichever side is a
+                    # base path is the original that gets struck through.
+                    if item in base_set:
+                        old_lines, new_line = [shown], "  ".join(others)
+                    else:
+                        old_lines, new_line = others, shown
+                    entry = "%s\n%s" % ("  ".join(old_lines), new_line)
+                    replaced_total += 1
+                elif hit and item in base_set and item not in inserted:
+                    tag, fg, bg = "OFF", C["bad"], C["row_bad"]
+                    entry = shown
+                    off_total += 1
+                elif item in base_set:
+                    tag, fg, bg = "BASE", None, None
+                    entry = shown
+                else:
+                    tag, fg, bg = "INSERT", C["ok"], insert_bg
+                    entry = shown
+                store.append([str(n), tag, entry, fg, bg])
+            nb.append_page(scrolled(tree), Gtk.Label(label=title))
+
+        notes = []
+        if off_total:
+            notes.append(
+                "%d entry(ies) are OFF: switched off in the tracked custom lists or by "
+                "removeData/removeContent in the customization file, so momw-configurator "
+                "drops them when it writes the config." % off_total
+            )
+        if replaced_total:
+            notes.append(
+                "%d REPLACED row(s) show the original path struck through above the path "
+                "that takes its place." % replaced_total
+            )
+        if notes:
+            summary_note.set_text(" ".join(notes))
+            summary_note.show()
+
+        view = Gtk.TextView()
+        view.set_editable(False)
+        view.set_cursor_visible(False)
+        view.set_monospace(True)
+        view.set_left_margin(8)
+        view.set_top_margin(6)
+        view.get_buffer().set_text(result.toml)
+        nb.append_page(scrolled(view), Gtk.Label(label="TOML"))
+        area.pack_start(nb, True, True, 0)
+        from gui.icons import decorate_dialog
+
+        decorate_dialog(self)
+        self.show_all()

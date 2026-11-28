@@ -1,0 +1,90 @@
+"""Sorting of data= paths. Base paths never move relative to each other."""
+
+import heapq
+
+
+def sort_data_paths(
+    paths, base_paths_set, yaml_order, replace_map, rules_blocks, near_end
+):
+    from .matching import get_data_path_yaml_index
+
+    original_indices = {p: i for i, p in enumerate(paths)}
+    path_to_yaml = {
+        p: get_data_path_yaml_index(p, yaml_order, replace_map) for p in paths
+    }
+
+    near_end_set = set(near_end)
+    normal = [p for p in paths if p not in near_end_set]
+    fixed = [p for p in normal if p in base_paths_set or path_to_yaml[p] is None]
+    managed = [
+        p for p in normal if p not in base_paths_set and path_to_yaml[p] is not None
+    ]
+    managed.sort(key=lambda p: (path_to_yaml[p] or (9999, 9999), original_indices[p]))
+
+    fixed_with_y = []
+    last_y = (-1, -1)
+    for p in fixed:
+        y = path_to_yaml[p]
+        if y is not None:
+            last_y = y
+        fixed_with_y.append((last_y, p))
+
+    yaml_sorted = []
+    mi = 0
+    for y_F, F in fixed_with_y:
+        while mi < len(managed) and (path_to_yaml[managed[mi]] or (9999, 9999)) < y_F:
+            yaml_sorted.append(managed[mi])
+            mi += 1
+        yaml_sorted.append(F)
+    while mi < len(managed):
+        yaml_sorted.append(managed[mi])
+        mi += 1
+
+    graph = {p: set() for p in yaml_sorted}
+    in_degree = {p: 0 for p in yaml_sorted}
+    for block in rules_blocks:
+        for i in range(len(block) - 1):
+            u, v = block[i], block[i + 1]
+            if u in graph and v in graph and v not in graph[u]:
+                graph[u].add(v)
+                in_degree[v] += 1
+
+    yaml_indices = {p: i for i, p in enumerate(yaml_sorted)}
+    priority = {p: float(yaml_indices[p]) for p in yaml_sorted}
+    heap = [(priority[p], p) for p in yaml_sorted if in_degree[p] == 0]
+    heapq.heapify(heap)
+
+    final_sorted = []
+    while heap:
+        _, u = heapq.heappop(heap)
+        final_sorted.append(u)
+        for v in graph[u]:
+            in_degree[v] -= 1
+            if in_degree[v] == 0:
+                if priority[v] > priority[u]:
+                    priority[v] = priority[u] + 0.001
+                heapq.heappush(heap, (priority[v], v))
+
+    if len(final_sorted) != len(yaml_sorted):
+        print("⚠️ Цикл в путях! Остаток добавлен в конец.")
+        for p in yaml_sorted:
+            if p not in final_sorted:
+                final_sorted.append(p)
+
+    final_near_end = [p for p in near_end if p in original_indices]
+    return final_sorted + final_near_end
+
+
+def build_data_before_anchors(rules_blocks, custom_set, base_set):
+    """Custom path BEFORE a base path -> explicit before anchor (walk backwards)."""
+    forced = {}
+    for block in rules_blocks:
+        for i in range(len(block) - 2, -1, -1):
+            u, v = block[i], block[i + 1]
+            if u not in custom_set:
+                continue
+            if v in base_set:
+                forced[u] = ("before", v)
+            elif v in forced:
+                forced[u] = forced[v]
+    return forced

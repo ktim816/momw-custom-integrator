@@ -1,0 +1,231 @@
+"""Button and menu icons that follow the desktop's icon visibility settings.
+
+Cinnamon's Themes panel drives gtk-button-images and gtk-menu-images in
+GtkSettings. A Gtk.Button carrying both a label and an image shows that image
+only while the setting is on, provided always-show-image stays False. Menu items
+are assembled by hand for the same reason: Gtk.ImageMenuItem resets its image to
+icon-size MENU, which discards any explicit pixel size.
+"""
+
+from gi.repository import GObject, Gtk
+
+# Standard symbolic names, present in Mint-Y, Mint-X and Adwaita alike.
+ICON_BY_LABEL = {
+    "Refresh & Rebuild": "view-refresh-symbolic",
+    "Apply changes": "document-save-symbolic",
+    # step 1 - paths
+    "Browse": "folder-symbolic",
+    "Auto-detect": "edit-find-symbolic",
+    "Reload saved": "document-revert-symbolic",
+    "Pull MLOX rules": "folder-download-symbolic",
+    "Pull MOMW seeds": "folder-download-symbolic",
+    "Rule order": "view-list-symbolic",
+    # step 2 - packs
+    "Add pack": "list-add-symbolic",
+    "Update custom mods": "view-refresh-symbolic",
+    "Check for updates": "view-refresh-symbolic",
+    "Update": "software-update-available-symbolic",
+    "Download & Install": "folder-download-symbolic",
+    "Fetch & Install": "folder-download-symbolic",
+    "Install": "folder-download-symbolic",
+    "Remove": "user-trash-symbolic",
+    # step 3 - mods
+    "Rebuild CFG": "preferences-system-symbolic",
+    "Sort": "view-sort-ascending-symbolic",
+    "Accept changes": "emblem-ok-symbolic",
+    "Reject changes": "process-stop-symbolic",
+    # umo flags dialog
+    "Reset to defaults": "document-revert-symbolic",
+    "Run": "media-playback-start-symbolic",
+    # rule order dialog
+    "Up": "go-up-symbolic",
+    "Down": "go-down-symbolic",
+    "Default order": "document-revert-symbolic",
+    "Save order": "document-save-symbolic",
+    # dialogs and generic actions
+    "Add": "list-add-symbolic",
+    "Apply": "emblem-ok-symbolic",
+    "OK": "emblem-ok-symbolic",
+    "Save": "document-save-symbolic",
+    "Open": "document-open-symbolic",
+    "Retry": "view-refresh-symbolic",
+    "Close": "window-close-symbolic",
+    "Cancel": "window-close-symbolic",
+    "Move to Trash": "user-trash-symbolic",
+    "Delete Permanently": "edit-delete-symbolic",
+    # navigation
+    "Previous": "go-previous-symbolic",
+    "Next": "go-next-symbolic",
+}
+
+# Tried in order when the primary name is missing from the active icon theme.
+# An entry that exhausts its chain ends up with no icon rather than a blank slot.
+ICON_FALLBACKS = {
+    "Refresh & Rebuild": ("view-refresh-symbolic", "emblem-synchronizing-symbolic"),
+    "Apply changes": ("document-save-as-symbolic", "emblem-ok-symbolic"),
+    "Browse": ("folder-open-symbolic", "document-open-symbolic"),
+    "Auto-detect": ("system-search-symbolic",),
+    "Reload saved": ("view-refresh-symbolic",),
+    "Pull MLOX rules": ("document-save-symbolic",),
+    "Pull MOMW seeds": ("document-save-symbolic",),
+    "Rule order": ("view-sort-ascending-symbolic",),
+    "Check for updates": (
+        "emblem-synchronizing-symbolic",
+        "software-update-available-symbolic",
+    ),
+    "Update": ("view-refresh-symbolic",),
+    "Download & Install": ("document-save-symbolic", "emblem-downloads-symbolic"),
+    "Fetch & Install": ("document-save-symbolic", "emblem-downloads-symbolic"),
+    "Install": ("document-save-symbolic", "emblem-downloads-symbolic"),
+    "Rebuild CFG": ("document-properties-symbolic",),
+    "Run": ("system-run-symbolic", "media-playback-start-symbolic"),
+    "Reset to defaults": ("edit-clear-symbolic", "view-refresh-symbolic"),
+    "Up": ("pan-up-symbolic",),
+    "Down": ("pan-down-symbolic",),
+    "Default order": ("view-sort-ascending-symbolic", "edit-clear-symbolic"),
+    "Save order": ("document-save-as-symbolic", "emblem-ok-symbolic"),
+}
+
+# Forward navigation reads better with the arrow trailing the word.
+TRAILING = {"Next"}
+
+# Stock IconSize.BUTTON renders at 16px and reads oversized beside the label.
+# Icon sizes are an enum with no intermediate step, so an exact pixel size is set
+# instead: 14px is about 12% smaller and stays crisp for symbolic icons.
+ICON_PIXELS = 14
+
+# window-close-symbolic draws its cross well inside the canvas, so at 14px the
+# mark reads as a speck. These keep the stock size where the glyph needs it.
+LABEL_PIXELS = {"Cancel": 16, "Close": 16}
+
+# The button's internal box takes its image spacing from the theme, and Mint-X
+# sets it to zero, so a small gap is carried by the image widget itself.
+ICON_GAP = 2
+
+# Menus keep a wider gap than buttons; 2px would glue the glyph to the word.
+MENU_GAP = 6
+
+
+def enabled():
+    """Current button-icon setting, for code that needs to branch explicitly."""
+    settings = Gtk.Settings.get_default()
+    if settings is None:
+        return False
+    return bool(settings.get_property("gtk-button-images"))
+
+
+def menu_images_enabled():
+    """Current menu-icon setting, the counterpart of enabled()."""
+    settings = Gtk.Settings.get_default()
+    if settings is None:
+        return False
+    return bool(settings.get_property("gtk-menu-images"))
+
+
+def _normalise(label):
+    """Tolerate mnemonic underscores and a trailing ellipsis in labels."""
+    return (label or "").replace("_", "").replace("\u2026", "").strip()
+
+
+def _resolve(label, theme):
+    """First name in the chain that the active theme actually carries."""
+    primary = ICON_BY_LABEL.get(label)
+    if not primary:
+        return None
+    extra = ICON_FALLBACKS.get(label, ())
+    if isinstance(extra, str):
+        extra = (extra,)
+    for name in (primary,) + tuple(extra):
+        if theme.has_icon(name):
+            return name
+    return None
+
+
+def _pixels(label):
+    return LABEL_PIXELS.get(label, ICON_PIXELS)
+
+
+def decorate(btn, icon_name=None):
+    """Attach a downscaled icon, leaving visibility to gtk-button-images.
+
+    always-show-image is deliberately untouched: forcing it True would show the
+    icon even to users who turned the desktop option off.
+    """
+    label = _normalise(btn.get_label())
+    theme = Gtk.IconTheme.get_default()
+    if theme is None:
+        return btn
+    if icon_name is None:
+        icon_name = _resolve(label, theme)
+    elif not theme.has_icon(icon_name):
+        return btn
+    if not icon_name:
+        return btn
+    image = Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.BUTTON)
+    image.set_pixel_size(_pixels(label))
+    trailing = label in TRAILING
+    if trailing:
+        image.set_margin_start(ICON_GAP)
+    else:
+        image.set_margin_end(ICON_GAP)
+    btn.set_image(image)
+    if trailing:
+        btn.set_image_position(Gtk.PositionType.RIGHT)
+    return btn
+
+
+def decorate_menu_item(item, icon_name=None):
+    """Build icon plus label by hand inside a plain Gtk.MenuItem.
+
+    Gtk.ImageMenuItem forces its image back to icon-size MENU on style updates,
+    so an explicit pixel size never survives there. Owning the child box keeps
+    the size, and binding the image's visible property to gtk-menu-images gives
+    the same live behaviour the buttons get. no-show-all keeps show_all() from
+    overriding that binding. The enum is BindingFlags, matching GBindingFlags.
+    """
+    theme = Gtk.IconTheme.get_default()
+    if theme is None or not isinstance(item, Gtk.MenuItem):
+        return item
+    text = _normalise(item.get_label())
+    if icon_name is None:
+        icon_name = _resolve(text, theme)
+    if not icon_name or not theme.has_icon(icon_name):
+        return item
+    image = Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.MENU)
+    image.set_pixel_size(_pixels(text))
+    image.set_no_show_all(True)
+    settings = Gtk.Settings.get_default()
+    if settings is not None:
+        settings.bind_property(
+            "gtk-menu-images", image, "visible", GObject.BindingFlags.SYNC_CREATE
+        )
+    else:
+        image.show()
+    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=MENU_GAP)
+    box.pack_start(image, False, False, 0)
+    box.pack_start(Gtk.Label(label=text, xalign=0.0), True, True, 0)
+    child = item.get_child()
+    if child is not None:
+        item.remove(child)
+    item.add(box)
+    box.show_all()
+    return item
+
+
+def decorate_dialog(dlg):
+    """Icons for add_button children, each sized to its own content.
+
+    A Gtk.ButtonBox makes its children homogeneous, so one long label stretches
+    every other button to match; opting out lets Cancel hug its own text.
+    """
+    area = dlg.get_action_area()
+    if area is None:
+        return dlg
+    for child in area.get_children():
+        if isinstance(child, Gtk.Button):
+            decorate(child)
+            try:
+                area.set_child_non_homogeneous(child, True)
+            except (AttributeError, TypeError):
+                pass
+    return dlg

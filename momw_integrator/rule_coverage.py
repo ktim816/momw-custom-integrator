@@ -1,0 +1,132 @@
+"""Cached rule-coverage indexes for one pack model: relative keys, plugin homes,
+validation reports. GTK-free; the GUI keeps thin delegates over a Caches instance.
+"""
+
+import os
+from dataclasses import dataclass, field
+
+from . import baseline, rule_migration
+
+
+@dataclass
+class Caches:
+    isdir: dict = field(default_factory=dict)
+    rel: tuple | None = None
+    rule_index: tuple | None = None
+    rule_report: tuple | None = None
+    plugin_index: tuple | None = None
+    plugin_raw: dict = field(default_factory=dict)
+
+
+def isdir(path, caches):
+    """Cached stat. Toggling a checkbox must not hit the disk again."""
+    hit = caches.isdir.get(path)
+    if hit is None:
+        hit = os.path.isdir(path)
+        caches.isdir[path] = hit
+    return hit
+
+
+def base_rel_keys(base_paths, root, caches):
+    key = (
+        root,
+        len(base_paths),
+        base_paths[0] if base_paths else "",
+        base_paths[-1] if base_paths else "",
+    )
+    cache = caches.rel
+    if cache is not None and cache[0] == key:
+        return cache[1]
+    pairs = baseline.rel_keys(base_paths, root)
+    caches.rel = (key, pairs)
+    return pairs
+
+
+def base_rule_index(base_paths, root, caches):
+    """Covering-key index, cached alongside the relative keys."""
+    key = (
+        root,
+        len(base_paths),
+        base_paths[0] if base_paths else "",
+        base_paths[-1] if base_paths else "",
+    )
+    cache = caches.rule_index
+    if cache is not None and cache[0] == key:
+        return cache[1]
+    index = baseline.rule_index(
+        base_paths, root, rel=base_rel_keys(base_paths, root, caches)
+    )
+    caches.rule_index = (key, index)
+    return index
+
+
+def invalidate(caches):
+    # plugin_raw survives: it is rebuilt by plugin_locations, not by invalidate.
+    caches.isdir = {}
+    caches.rel = None
+    caches.rule_index = None
+    caches.rule_report = None
+    caches.plugin_index = None
+
+
+def plugin_locations(model, root, caches):
+    """lowercase plugin name -> [containing folders], across the whole pack.
+
+    Built lazily on first need and cached: plugins sit at the top level of a
+    data directory, so this is one scandir per known path, no recursion.
+    """
+    m = model
+    if not m:
+        return {}
+    base = m.get("base_paths") or []
+    custom = m.get("custom_paths") or []
+    key = (
+        root,
+        len(base),
+        len(custom),
+        base[0] if base else "",
+        base[-1] if base else "",
+        custom[0] if custom else "",
+        custom[-1] if custom else "",
+    )
+    cache = caches.plugin_index
+    if cache is not None and cache[0] == key:
+        return cache[1]
+    index = rule_migration.plugin_index(list(base) + list(custom))
+    locations = {}
+    for name, hits in index.items():
+        seen, folders = set(), []
+        for _actual, folder in hits:
+            if folder not in seen:
+                seen.add(folder)
+                folders.append(folder)
+        locations[name] = folders
+    caches.plugin_index = (key, locations)
+    caches.plugin_raw = index
+    return locations
+
+
+def rule_report(model, root, caches, force=False):
+    """Validation snapshot for both rule lists and the custom data paths."""
+    m = model
+    if not m:
+        return []
+    base = m.get("base_paths") or []
+    custom = m.get("custom_paths") or []
+    key = (
+        root,
+        len(base),
+        len(custom),
+        tuple(m["disk_remove_data"]),
+        tuple(m["disk_remove_content"]),
+    )
+    cache = caches.rule_report
+    if not force and cache is not None and cache[0] == key:
+        return cache[1]
+    report = rule_migration.analyze(m["disk_remove_data"], base, root)
+    plugin_locations(model, root, caches)
+    index = caches.plugin_raw or {}
+    report += rule_migration.analyze_content(m["disk_remove_content"], index)
+    report += rule_migration.analyze_paths(custom)
+    caches.rule_report = (key, report)
+    return report

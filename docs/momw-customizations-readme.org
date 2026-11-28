@@ -1,0 +1,409 @@
+** Customize the =openmw.cfg= file
+
+_WARNING: This is an experimental feature that is intended for advanced users! Please note that custom configurations are not supported by the Modding-OpenMW.com team, you are on your own to ensure that any customizations you make are valid and don't break your setup!_
+
+The Configurator allows for emitting a customized =openmw.cfg= file using rules defined in the =momw-customizations.toml= configuration file (create this file if one doesn't already exist), for example:
+
+#+begin_src toml
+[[Customizations]]
+listName = "i-heart-vanilla"
+removeData = [
+"UnusedMod",
+]
+removeContent = [
+"LightFixes.esp",
+]
+removeFallback = [
+"OMWAyembedt",
+]
+removeGroundcover = [
+"lush_synthesis_AI.esp",
+]
+
+[[Customizations.insert]]
+insert = """$HOME/games/openmw/umo/custom/Gameplay/GoHome"""
+after = "CantonsontheGlobalMap"
+
+[[Customizations.insert]]
+insert = "go-home.omwscripts"
+before = "Cantons_on_the_Global_Map_v1.1.esp"
+
+[[Customizations.replace]]
+source = "Dynamic Distant Details"
+dest = """$HOME/games/openmw/umo/custom/Fixes/DistantFixesLuaEdition"""
+
+[[Customizations.replace]]
+source = "HM_DDD_Strongholds_T_v1.0.esp"
+dest = "distant-fixes-lua-edition.omwscripts"
+
+[[Customizations.append]]
+append = "resources=/home/pandorable"
+
+[[Customizations.append]]
+appendBlock = """
+groundcover=Rem_BC.esp
+groundcover=Rem_AC.esp
+"""
+#+end_src
+
+/Please note the above is just a sample and _should not be used in your own setup_! See further down below for some functional examples./
+
+The above snippet does the following for the =i-heart-vanilla= mod list:
+
+1. Removes a ~data=~ path that contains =UnusedMod=
+2. Removes a ~content=~ line that contains =LightFixes.esp=
+3. Removes a ~fallback=~ line that contains =OMWAyembedt=
+4. Removes a ~groundcover=~ line that contains =lush_synthesis_AI.esp=
+5. Inserts ~data="$HOME/games/openmw/umo/custom/Gameplay/GoHome"~ after an entry containing =CantonsontheGlobalMap=
+
+- It knows to add the ~data=~ prefix and quotes because the line it inserts after has these
+- Environment variables such as =$HOME= will be expanded (but they _must_ be enclosed with triple quotes)
+
+6. Inserts ~content=go-home.omwscripts~ before an entry containing =Cantons_on_the_Global_Map_v1.1.esp=
+7. Replaces a line containing =Dynamic Distant Details= with ~data="$HOME/games/openmw/umo/custom/Fixes/DistantFixesLuaEdition"~
+
+- As above, it knows to add the ~data=~ prefix and quotes because the line it inserts after has these
+
+8. Replaces a line containing =HM_DDD_Strongholds_T_v1.0.esp= with ~content=distant-fixes-lua-edition.omwscripts~
+
+- Similar to above, it knows to add the ~content=~ prefix and quotes because the line it inserts before has these
+
+Customizations _must_ be valid TOML, please use a text editor with error-checking capabilities when writing them.
+
+_Also note that all backslashes (=\=) MUST be escaped e.g., =\\=._
+
+If you have defined customizations but do not wish to apply them, you may skip them with the =--no-customizations= option:
+
+#+begin_src bash
+
+# Change the path and executable name below as needed
+
+# for your system.
+
+cd C:\games\OpenMWMods\Tools\MOMWConfigurator
+./momw-configurator config expanded-vanilla --no-customizations
+#+end_src
+
+*** Detailed explanations for each customization option
+
+**** ~[[Customizations]]~
+
+Each set of customizations for a given mod list must be under a top-level ~[[Customizations]]~ heading. You may have multiple, one for each mod list you wish to customize.
+
+**** =listName=
+
+_Required_. Specifies which mod list you intend to customize.
+
+The value must be a string under a top-level =[[Customizations]]= heading.
+
+**** =removeData= / =removeContent= / =removeFallback=
+
+As the names imply, they remove ~data=~, ~content=~, and/or ~fallback=~ lines.
+
+The value must be an array of strings under a top-level =[[Customizations]]= heading.
+
+**** =[[Customizations.insert]]=
+
+Inserts a ~fallback=~, ~data=~, or ~content=~ line (the =insert= value) either before or after another line that matches the given =after= or =before= value.
+
+One of =after= or =before= are required (but not both!) as well as an =insert= or =insertBlock= entry.
+
+Use =insert= for single line inserts and =insertBlock= for multi-line inserts. _NOTE:_ Multi-line inserts should be enclosed in triple quotes (see the example below).
+
+_NOTE:_ You _should not_ include the ~fallback=~, ~data=~, or ~content=~ part of the thing you wish to insert, this will be added by the Configurator.
+
+The =[[Customizations.insert]]= heading must be under a top-level =[[Customizations]]= heading that defines the =listName= of the mod list you wish to apply the insertions to.
+
+**** =[[Customizations.replace]]=
+
+Replaces a ~fallback=~, ~data=~, or ~content=~ line (the =source= value) with another line that matches the given =dest= value.
+
+You _should not_ include the ~fallback=~, ~data=~, or ~content=~ part of the thing you wish to replace something with, this will be added by the Configurator.
+
+The =[[Customizations.replace]]= heading must be under a top-level =[[Customizations]]= heading that defines the =listName= of the mod list you wish to apply the insertions to.
+
+*** Customization ordering
+
+Customizations are applied in this order, every time:
+
+1. Insertions
+2. Replacements
+3. Removals
+
+Please keep this in mind when writing yours!
+
+*** Customization rules of thumb
+
+Below is a list of things to keep in mind when writing Customizations. Many of these have already been mentioned but are worth highlighting again.
+
+1. The =momw-customizations.toml= file must be valid TOML syntax
+
+- Please use a text editor that has a TOML linter, or use an online checker such as [[https://www.toml-lint.com/][this one]]
+
+2. Backslashes (=\=) _must_ be escaped (e.g., written twice like this: =\\=)
+
+- It's also perfectly valid to use forward slashes (=/=) on Windows
+
+3. Environment variables such as =$HOME= may be used, but they _must_ be enclosed in triple quotes (e.g., ="""$HOME/your/path"""=)
+4. It may in rare cases be necessary to provide a very specific line to match when doing a customization (versus a small part of a ~data=~ path or what have you). An error will be emitted when this is the case, specifying the line that has more than one match
+
+- For example, in an example below we use =MonochromeUserInterface= as a =source= value for a replacement. If there were multiple ~data=~ paths that contained =MonochromeUserInterface= you'd need to contain a larger portion of the source line to be replaced
+
+5. As mentioned above, Customizations are applied in a specific order
+
+*** Functional customization examples
+
+This snippet removes the Bethesda/Zenimax intro videos so that you go straight to the main menu when loading OpenMW:
+
+#+begin_src toml
+[[Customizations]]
+listName = "total-overhaul"
+removeFallback = [
+"Movies_Company_Logo,bethesda logo.bik",
+"Movies_Morrowind_Logo,mw_logo.bik",
+]
+#+end_src
+
+This snippet would replace [[https://www.nexusmods.com/morrowind/mods/45174][Monochrome User Interface]] mod with [[https://www.nexusmods.com/morrowind/mods/43076][Chocolate UI]] for Total Overhaul and Graphics Overhaul:
+
+#+begin_src toml
+[[Customizations]]
+listName = "total-overhaul"
+removeFallback = [
+"FontColor_color_normal,255,255,255",
+"FontColor_color_normal_over,192,192,192",
+"FontColor_color_normal_pressed,128,128,128",
+"FontColor_color_active,255,255,255",
+"FontColor_color_active_over,192,192,192",
+"FontColor_color_active_pressed,128,128,128",
+"FontColor_color_disabled,128,128,128",
+"FontColor_color_disabled_over,192,192,292",
+"FontColor_color_disabled_pressed,255,255,255",
+"FontColor_color_link,105,129,255",
+"FontColor_color_link_over,91,112,222",
+"FontColor_color_link_pressed,97,106,156",
+"FontColor_color_journal_link,37,49,112",
+"FontColor_color_journal_link_over,58,77,175",
+"FontColor_color_journal_link_pressed,112,126,207",
+"FontColor_color_journal_topic,0,0,0",
+"FontColor_color_journal_topic_over,58,77,175",
+"FontColor_color_journal_topic_pressed,112,126,207",
+"FontColor_color_answer,230,80,80",
+"FontColor_color_answer_over,181,58,58",
+"FontColor_color_answer_pressed,155,80,80",
+"FontColor_color_header,255,255,255",
+"FontColor_color_notify,100,100,100",
+"FontColor_color_big_normal,200,200,200",
+"FontColor_color_big_normal_over,255,255,255",
+"FontColor_color_big_normal_pressed,150,150,150",
+"FontColor_color_big_link,255,255,255",
+"FontColor_color_big_link_over,255,255,255",
+"FontColor_color_big_link_pressed,150,150,150",
+"FontColor_color_big_answer,200,200,200",
+"FontColor_color_big_answer_over,255,255,255",
+"FontColor_color_big_answer_pressed,150,150,150",
+"FontColor_color_big_header,200,200,200",
+"FontColor_color_big_notify,200,200,200",
+"FontColor_color_background,0,0,0",
+"FontColor_color_focus,80,80,80",
+"FontColor_color_health,198,65,57",
+"FontColor_color_magic,83,91,112",
+"FontColor_color_fatigue,111,128,111",
+"FontColor_color_misc,255,255,255",
+"FontColor_color_weapon_fill,198,65,57",
+"FontColor_color_magic_fill,83,91,112",
+"FontColor_color_positive,111,128,111",
+"FontColor_color_negative,198,65,57",
+"FontColor_color_count,255,255,255",
+]
+[[Customizations.replace]]
+source = "MonochromeUserInterface"
+dest = "C:\\games\\OpenMWMods\\UserInterface\\ChocolateUI"
+
+[[Customizations]]
+listName = "graphics-overhaul"
+removeFallback = [
+"FontColor_color_normal,255,255,255",
+"FontColor_color_normal_over,192,192,192",
+"FontColor_color_normal_pressed,128,128,128",
+"FontColor_color_active,255,255,255",
+"FontColor_color_active_over,192,192,192",
+"FontColor_color_active_pressed,128,128,128",
+"FontColor_color_disabled,128,128,128",
+"FontColor_color_disabled_over,192,192,292",
+"FontColor_color_disabled_pressed,255,255,255",
+"FontColor_color_link,105,129,255",
+"FontColor_color_link_over,91,112,222",
+"FontColor_color_link_pressed,97,106,156",
+"FontColor_color_journal_link,37,49,112",
+"FontColor_color_journal_link_over,58,77,175",
+"FontColor_color_journal_link_pressed,112,126,207",
+"FontColor_color_journal_topic,0,0,0",
+"FontColor_color_journal_topic_over,58,77,175",
+"FontColor_color_journal_topic_pressed,112,126,207",
+"FontColor_color_answer,230,80,80",
+"FontColor_color_answer_over,181,58,58",
+"FontColor_color_answer_pressed,155,80,80",
+"FontColor_color_header,255,255,255",
+"FontColor_color_notify,100,100,100",
+"FontColor_color_big_normal,200,200,200",
+"FontColor_color_big_normal_over,255,255,255",
+"FontColor_color_big_normal_pressed,150,150,150",
+"FontColor_color_big_link,255,255,255",
+"FontColor_color_big_link_over,255,255,255",
+"FontColor_color_big_link_pressed,150,150,150",
+"FontColor_color_big_answer,200,200,200",
+"FontColor_color_big_answer_over,255,255,255",
+"FontColor_color_big_answer_pressed,150,150,150",
+"FontColor_color_big_header,200,200,200",
+"FontColor_color_big_notify,200,200,200",
+"FontColor_color_background,0,0,0",
+"FontColor_color_focus,80,80,80",
+"FontColor_color_health,198,65,57",
+"FontColor_color_magic,83,91,112",
+"FontColor_color_fatigue,111,128,111",
+"FontColor_color_misc,255,255,255",
+"FontColor_color_weapon_fill,198,65,57",
+"FontColor_color_magic_fill,83,91,112",
+"FontColor_color_positive,111,128,111",
+"FontColor_color_negative,198,65,57",
+"FontColor_color_count,255,255,255",
+]
+[[Customizations.replace]]
+source = "MonochromeUserInterface"
+dest = "C:\\games\\OpenMWMods\\UserInterface\\ChocolateUI"
+#+end_src
+
+This snippet would remove [[https://modding-openmw.gitlab.io/ncgdmw-lua/][NCGDMW Lua Edition]] from Expanded Vanilla and Total Overhaul (with dev build options enabled):
+
+#+begin_src toml
+[[Customizations]]
+listName = "expanded-vanilla"
+removeData = [
+"NCGDMWLuaEdition/00 Core",
+"NCGDMWLuaEdition/01 NCGD - Normal",
+"NCGDMWLuaEdition/02 OpenMW DevBuild",
+]
+removeContent = [
+"ncgdmw.omwaddon",
+"ncgdmw.omwscripts",
+"ncgdmw-dev.omwscripts",
+]
+
+[[Customizations]]
+listName = "total-overhaul"
+removeData = [
+"NCGDMWLuaEdition/00 Core",
+"NCGDMWLuaEdition/01 NCGD - Normal",
+"NCGDMWLuaEdition/02 OpenMW DevBuild",
+]
+removeContent = [
+"ncgdmw.omwaddon",
+"ncgdmw.omwscripts",
+"ncgdmw-dev.omwscripts",
+]
+#+end_src
+
+This snippet adds [[https://modding-openmw.gitlab.io/go-home/][Go Home!]] to Just Good Morrowind:
+
+#+begin_src toml
+[[Customizations]]
+listName = "just-good-morrowind"
+[[Customizations.insert]]
+insert = "C:\\games\\OpenMWMods\\Gameplay\\GoHome"
+after = "AttendMe/AttendMe_1.8"
+[[Customizations.insert]]
+insert = "go-home.omwscripts"
+after = "AttendMe.omwscripts"
+[[Customizations.insert]]
+insert = "go-home.omwaddon"
+after = "go-home.omwscripts"
+#+end_src
+
+This snippet replaces [[https://www.nexusmods.com/morrowind/mods/45174][Monochrome User Interface]] with [[https://www.nexusmods.com/morrowind/mods/48987][Kezyma's UI Remastered]] and adds Gonzo's custom FontColor ~fallback=~ values for Total Overhaul:
+
+#+begin_src toml
+[[Customizations]]
+listName = "total-overhaul"
+removeData = [
+"MonochromeUserInterface",
+]
+[[Customizations.insert]]
+insert = "D:\\OpenMW Mods\\UserInterface\\KezymasUIRemastered"
+after = "04 WareyaOpenMWShaders"
+[[Customizations.insert]]
+insert = "D:\\OpenMW Mods\\Fixes\\KezymasUIGonzoColorFix"
+after = "KezymasUIRemastered"
+[[Customizations.insert]]
+insertBlock = """FontColor_color_normal,202,165,96
+FontColor_color_normal_over,142,116,68
+FontColor_color_normal_pressed,96,79,46
+FontColor_color_active,112,126,207
+FontColor_color_active_over,74,84,135
+FontColor_color_active_pressed,175,184,228
+FontColor_color_disabled,142,116,68
+FontColor_color_disabled_over,96,79,46
+FontColor_color_disabled_pressed,68,56,33
+FontColor_color_link,74,84,135
+FontColor_color_link_over,112,126,207
+FontColor_color_link_pressed,175,184,228
+FontColor_color_journal_link,74,84,135
+FontColor_color_journal_link_over,47,54,86
+FontColor_color_journal_link_pressed,28,32,51
+FontColor_color_journal_topic,27,22,12
+FontColor_color_journal_topic_over,47,54,86
+FontColor_color_journal_topic_pressed,28,32,51
+FontColor_color_answer,181,58,58
+FontColor_color_answer_over,230,80,80
+FontColor_color_answer_pressed,155,80,80
+FontColor_color_header,202,165,96
+FontColor_color_notify,202,165,96
+FontColor_color_big_normal,202,165,96
+FontColor_color_big_normal_over,142,116,68
+FontColor_color_big_normal_pressed,96,79,46
+FontColor_color_big_link,74,84,135
+FontColor_color_big_link_over,112,126,207
+FontColor_color_big_link_pressed,47,54,86
+FontColor_color_big_answer,181,58,58
+FontColor_color_big_answer_over,230,80,80
+FontColor_color_big_answer_pressed,155,80,80
+FontColor_color_big_header,142,116,68
+FontColor_color_big_notify,142,116,68
+FontColor_color_background,0,0,0
+FontColor_color_focus,80,80,80
+FontColor_color_health,200,60,30
+FontColor_color_magic,53,69,159
+FontColor_color_fatigue,0,150,60
+FontColor_color_misc,204,116,204
+FontColor_color_weapon_fill,198,65,57
+FontColor_color_magic_fill,198,65,57
+FontColor_color_positive,142,116,68
+FontColor_color_negative,198,65,57
+FontColor_color_count,142,116,68"""
+after = "Weather_Rain_Rain_Diameter,1200"
+#+end_src
+
+** Universally Shareable Customizations for either in-list content or UMO custom content.
+Since everything except user modlist location is the same for everybody and OpenMW does not care about slash direction, we can utilize {{.ModBaseDir}} to resolve the differences in file systems followed by a RELATIVE path if used before after= allowing work to be shared and not de-duplicated.
+
+#+begin_src toml
+[[Customizations]]
+listName = "i-heart-vanilla"
+
+[[Customizations.insert]]
+insert = "{{.ModBaseDir}}/i-heart-vanilla/Performance/MorrowindOptimizationPatch/04 Better Vanilla Textures"
+after = "/Tools/MOMWToolsPack"
+#+end_src
+
+Also if you utilize UMO custom feature to download anything, UMO will always place the mod in the following format. {{.ModBaseDir}}/umo/custom/NexusModNameWithNoSpacesOrSpecialCharacters/nexusfilenamenospacesorspecialcharacters/datapathscontainedinmod.
+
+An example below to share [[https://www.nexusmods.com/morrowind/mods/57355?tab=files][Uncompressed Morrowind Textures]] by borok with the File Name morrowind_vanilla_textures_uncompressed
+
+#+begin_src toml
+[[Customizations]]
+listName = "i-heart-vanilla"
+
+[[Customizations.insert]]
+insert = "{{.ModBaseDir}}/custom/umo/UncompressedMorrowindTextures/morrowindvanillatexturesuncompressed"
+after = "/CantonsontheGlobalMap/Data Files"
+#+end_src

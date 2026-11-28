@@ -1,0 +1,1669 @@
+"""Main window: three-step wizard with a statusbar progress bar.
+
+Every command is preceded by its flag dialog, which carries the Run button.
+"""
+
+import os
+import queue
+import threading
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk
+
+from gui.screens.mods import ModsScreen
+from gui.screens.packs import PacksScreen, RemoveDialog
+from gui.screens.paths import PathsScreen
+from gui.widgets import TerminalProgressDialog, ensure_card_style, vbox
+from momw_integrator import baseline as baseline_store
+from momw_integrator import (
+    commands,
+    custom_scan,
+    discovery,
+    model,
+    pending_rules,
+    pipeline,
+    replacements,
+    rule_coverage,
+    rule_migration,
+    rule_paths,
+    rules_updater,
+    run_log,
+    theme,
+)
+from momw_integrator.blacklist import scan_plugin_homes
+from momw_integrator.config import TOML_PATH
+from momw_integrator.custom_scan import scan_incremental
+from momw_integrator.customizations import collect_removes, load_replace_map, read_toml
+from momw_integrator.openmw_cfg import read_cfg
+from momw_integrator.pending import PendingEdits
+from momw_integrator.session import PackSession
+from momw_integrator.settings import Settings
+from momw_integrator.state import CustomState
+from momw_integrator.terminal import TerminalJob, classify_outcome
+from momw_integrator.toml_edit import set_removes
+from momw_integrator.tools import ToolSet
+from momw_integrator.window_state import WindowState
+
+STEPS = (("paths", "Paths"), ("packs", "Mod Packs"), ("mods", "Mods"))
+
+
+class App:
+    def __init__(self):
+        self.settings = Settings()
+        if not self.settings["customizations"] and TOML_PATH.is_file():
+            self.settings["customizations"] = str(TOML_PATH)
+        self.session = PackSession(self.settings)
+        self.window_state = WindowState(self.settings)
+        self.custom_lists = CustomState()
+        self.tools = ToolSet("")
+        self.packs = []
+        self.model = None
+        self._caches = rule_coverage.Caches()
+        self.root_dir = str(Path.home())
+        self.mods_dir = self.settings["mods_dir"]
+        self.replace_map = {}
+        self.cfg_data = []
+        self.index_scope = "custom"
+        self._cfg_content = []
+        self._remove_data = []
+        self._remove_content = []
+        self._job = None
+        self._loading = False
+        self._packs_loaded = False
+        self._mods_loaded = False
+        self._scan_q = queue.Queue()
+        self._scan_poll = None
+        self._scanning = False
+        self._custom_scanned = False
+        self._pulling = False
+        self._sorting = False
+        self._tasking = False
+        self._progress_hide = None
+
+        self.win = Gtk.Window(title="MOMW Custom Integrator")
+        # Returning from the terminal is the completion signal for umo.
+        self.win.connect("focus-in-event", self._poll_freshness)
+        self.win.connect("destroy", self._quit)
+        self.win.connect("key-press-event", self._key)
+        self.window_state.attach(self.win)
+        theme.init(self.win)
+        self.win.connect("realize", lambda *_: theme.init(self.win))
+
+        hb = Gtk.HeaderBar()
+        hb.set_show_close_button(True)
+        hb.set_title("MOMW Custom Integrator")
+        hb.set_subtitle("no pack selected")
+        self.hb = hb
+        self.spinner = Gtk.Spinner()
+        hb.pack_start(self.spinner)
+        self.win.set_titlebar(hb)
+
+        root = vbox(spacing=0)
+        self.win.add(root)
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+        self.stack.set_transition_duration(180)
+        self.screens = {
+            "paths": PathsScreen(self),
+            "packs": PacksScreen(self),
+            "mods": ModsScreen(self),
+        }
+        for key, _title in STEPS:
+            self.stack.add_named(self.screens[key], key)
+        root.pack_start(self.stack, True, True, 0)
+
+        self.status = Gtk.Statusbar()
+        self.ctx = self.status.get_context_id("main")
+        self.progress = Gtk.ProgressBar()
+        self.progress.set_size_request(150, -1)
+        self.progress.set_valign(Gtk.Align.CENTER)
+        self.progress.set_show_text(False)
+        self.status.pack_end(self.progress, False, False, 6)
+        root.pack_start(self.status, False, False, 0)
+
+        self.win.show_all()
+        ensure_card_style(self.win)
+        self.progress.hide()
+        theme.init(self.win)
+        self.window_state.apply(self.win)
+        # No disk work here: only settings and state were read.
+        self.goto("paths" if not self.settings.ready() else "packs")
+
+    # ---------- progress ----------
+
+    def _report(self, fraction, text):
+        GLib.idle_add(self._set_progress, fraction, text)
+
+    def _set_progress(self, fraction, text):
+        if self._progress_hide is not None:
+            GLib.source_remove(self._progress_hide)
+            self._progress_hide = None
+        self.progress.show()
+        self.progress.set_fraction(max(0.0, min(1.0, fraction)))
+        if text:
+            self.say(text)
+        return False
+
+    def _finish_progress(self, text=""):
+        self._set_progress(1.0, text)
+        self._progress_hide = GLib.timeout_add(500, self._hide_progress)
+
+    def _gate_nav(self, enabled):
+        for screen in self.screens.values():
+            screen.set_nav_enabled(enabled)
+
+    # ---------- chrome ----------
+    def say(self, text):
+        """The single status line, free for foreground jobs and step changes."""
+        if getattr(self, "status", None) is None:
+            return
+        self.status.pop(self.ctx)
+        self.status.push(self.ctx, text)
+
+    def busy(self, on, owner="job"):
+        """Spinner with owner counting, so concurrent jobs cannot stop it early.
+
+        Existing callers keep the default owner; the catalog passes its own, so a
+        scan finishing no longer halts the spinner while a fetch is still running.
+        """
+        owners = getattr(self, "_spin_owners", None)
+        if owners is None:
+            owners = set()
+            self._spin_owners = owners
+        if on:
+            owners.add(owner)
+        else:
+            owners.discard(owner)
+        spinner = getattr(self, "spinner", None)
+        if spinner is None:
+            return
+        spinner.start() if owners else spinner.stop()
+
+    def _hide_progress(self):
+        self._progress_hide = None
+        self.progress.hide()
+        return False
+
+    def _ensure_bg_label(self):
+        """Background text beside the header spinner, in a fixed 260px box.
+
+        size_request sets the minimum while max_width_chars keeps the natural
+        request far below it, so minimum and natural both resolve to 260 for any
+        text. HeaderBar allocates natural width, therefore the left group never
+        changes size and neither the spinner nor the centred title can move.
+        Ellipsis is applied against the allocated 260px.
+        """
+        if getattr(self, "bg_label", None) is not None:
+            return self.bg_label
+        spinner = getattr(self, "spinner", None)
+        if spinner is None:
+            return None
+        parent = spinner.get_parent()
+        if parent is None:
+            return None
+        from gi.repository import Pango
+
+        label = Gtk.Label(xalign=0.0)
+        label.set_ellipsize(Pango.EllipsizeMode.END)
+        label.set_width_chars(0)
+        label.set_max_width_chars(1)
+        label.set_size_request(280, -1)
+        label.get_style_context().add_class("dim-label")
+        label.set_no_show_all(True)
+        if isinstance(parent, Gtk.HeaderBar):
+            parent.pack_start(label)
+        elif isinstance(parent, Gtk.Box):
+            parent.pack_start(label, False, False, 0)
+            parent.reorder_child(label, parent.get_children().index(spinner) + 1)
+        else:
+            return None
+        label.show()
+        self.bg_label = label
+        return label
+
+    def _catalog_say(self, text):
+        """Background progress belongs in the header, not the status bar."""
+        label = self._ensure_bg_label()
+        if label is not None:
+            label.set_text(text or "")
+
+    def _refresh_catalog_async(self, force=False):
+        """One job for everything upstream: catalog, shared version, tool flags.
+
+        Flag reading is fenced off separately: a broken source file must not
+        cancel a perfectly good catalog refresh.
+        """
+        from momw_integrator import momw_api
+
+        if getattr(self, "_catalog_busy", False):
+            if force:
+                self.say("Already checking Modding-OpenMW.com.")
+            return
+        self._catalog_busy = True
+        seeds = [m.name for m in getattr(self, "packs", []) or [] if m.installed]
+        screen = self.screens.get("packs")
+        if screen is not None:
+            screen.begin_fetch("Checking Modding-OpenMW.com...")
+        if screen is None or not screen.is_loading():
+            self.busy(True, "catalog")
+            self._catalog_say("Checking Modding-OpenMW.com...")
+
+        def note(done, total, label):
+            if total:
+                text = "Fetching list data %d/%d: %s" % (done, total, label)
+            else:
+                text = "Fetching list data: %s" % label
+            GLib.idle_add(self._catalog_progress, text)
+
+        def work():
+            result = version = None
+            error = ""
+            try:
+                with momw_api.forced():
+                    result = momw_api.refresh_catalog(seeds, force=True, progress=note)
+                    GLib.idle_add(self._catalog_progress, "Checking list version...")
+                    version = momw_api.update_status()
+            except Exception as exc:
+                error = "%s: %s" % (type(exc).__name__, exc)
+            try:
+                from momw_integrator import tool_flags
+
+                GLib.idle_add(self._catalog_progress, "Reading tool flags...")
+                tool_flags.refresh(force=True)
+            except Exception:
+                pass
+            GLib.idle_add(self._catalog_done, result, version, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _catalog_done(self, result, version=None, error=""):
+        self._catalog_busy = False
+        self._catalog_say("")
+        self.busy(False, "catalog")
+        screen = self.screens.get("packs")
+        if screen is not None:
+            screen.end_fetch()
+            if version:
+                screen.set_version_info(version)
+        if result:
+            self._packs_from_catalog()
+            if screen is not None:
+                screen.populate(self.packs)
+                screen.set_index_status(self.custom_summary())
+            self._say_pack_state()
+            summary = "MOMW data refreshed: %d pack(s)." % len(self.packs)
+        elif error:
+            summary = "Update failed - " + error
+        else:
+            summary = (
+                "Modding-OpenMW.com returned no list data. "
+                "Check the connection and press Check for updates."
+            )
+        if screen is not None:
+            if self.packs:
+                screen.end_load()
+            else:
+                screen.fail_load(summary)
+        self.say(summary)
+        return False
+
+    def pack_title(self, name):
+        ml = next((m for m in self.packs if m.name == name), None)
+        return ml.title if ml else name
+
+    def ensure_packs(self):
+        """Step 2: the catalog is the only source of packs.
+
+        On a cold cache the screen switches to its loading page, so the window
+        shows nothing but the header bar and a centred spinner until every card
+        can be built. The status line is cleared for the same reason.
+        """
+        if self._packs_loaded:
+            return
+        from momw_integrator import momw_api
+
+        self.tools = ToolSet(self.settings["tools_pack"])
+        self.mods_dir = self.settings["mods_dir"] or ""
+        self.packs = []
+        self._place_check_button()
+        self._packs_loaded = True
+        screen = self.screens["packs"]
+        if momw_api.catalog():
+            self._packs_from_catalog()
+            screen.populate(self.packs)
+            screen.set_index_status(self.custom_summary())
+            self._say_pack_state()
+        else:
+            screen.begin_load("Fetching mod lists from Modding-OpenMW.com...")
+            self.say("")
+            self._refresh_catalog_async(force=True)
+
+    def _packs_from_catalog(self):
+        self.packs = discovery.packs_from_catalog(
+            self.mods_dir, self.settings.custom_packs()
+        )
+
+    def _say_pack_state(self):
+        self.say(
+            "Installed packs: %d - configurator: %s - umo: %s"
+            % (
+                sum(1 for m in self.packs if m.installed),
+                "ready" if self.tools.get("configurator") else "MISSING",
+                "ready" if self.tools.get("umo") else "MISSING",
+            )
+        )
+
+    def _catalog_progress(self, text):
+        """Centred note during the first load, header text for later refreshes."""
+        screen = self.screens.get("packs")
+        if screen is not None and screen.is_loading():
+            screen.update_load(text)
+        else:
+            self._catalog_say(text)
+        return False
+
+    def _place_check_button(self):
+        """Host the catalog action in a header menu beside the window controls.
+
+        pack_end keeps the left side of the HeaderBar untouched, so the busy
+        spinner is never displaced. A plain MenuItem is used because
+        ImageMenuItem resets its icon to 16px; decorate_menu_item builds the
+        icon and label itself and honours gtk-menu-images through a binding.
+        """
+        if getattr(self, "_check_placed", False):
+            return
+        screen = self.screens.get("packs")
+        if screen is None or getattr(screen, "check_btn", None) is None:
+            return
+        bar = self.win.get_titlebar()
+        if not isinstance(bar, Gtk.HeaderBar):
+            screen.pack_check_fallback()
+            self._check_placed = True
+            return
+
+        from gui.icons import ICON_PIXELS, decorate_menu_item
+
+        item = Gtk.MenuItem(label="Check for updates")
+        item.set_tooltip_text(
+            "Fetch list names, descriptions, mod counts and the shared list "
+            "version from Modding-OpenMW.com now, ignoring the cache"
+        )
+        item.connect("activate", lambda *_: self.refresh_catalog_now())
+        decorate_menu_item(item)
+        menu = Gtk.Menu()
+        menu.append(item)
+        menu.show_all()
+
+        burger = Gtk.MenuButton()
+        burger.set_popup(menu)
+        burger.set_tooltip_text("More actions")
+        theme = Gtk.IconTheme.get_default()
+        if theme is not None and theme.has_icon("open-menu-symbolic"):
+            glyph = Gtk.Image.new_from_icon_name(
+                "open-menu-symbolic", Gtk.IconSize.BUTTON
+            )
+            glyph.set_pixel_size(ICON_PIXELS)
+            burger.set_image(glyph)
+        else:
+            burger.set_label("\u22ee")
+        bar.pack_end(burger)
+        burger.show_all()
+
+        screen.check_item = item
+        self._check_placed = True
+
+    def refresh_catalog_now(self):
+        """Header menu action: fetch again regardless of cache freshness."""
+        self._refresh_catalog_async(force=True)
+
+    def ensure_mods(self):
+        """Step 3 is the only place openmw.cfg and the TOML are read."""
+        if self._mods_loaded or self._loading:
+            return
+        if not self.settings.ready():
+            self.say("Set the config paths on step 1 first.")
+            return
+        self._loading = True
+        self._gate_nav(False)
+        self.busy(True)
+        self._set_progress(0.10, "Reading openmw.cfg")
+        cfg_path = self.settings["openmw_cfg"]
+        pack = self.current_list()
+        known_custom = {}
+        for entry in (self.custom_lists.cache.get("mods") or {}).values():
+            for low, dirs in (entry.get("homes") or {}).items():
+                known_custom.setdefault(low, []).extend(dirs)
+
+        def runner():
+            try:
+                cfg_data, cfg_content = read_cfg(cfg_path)
+                GLib.idle_add(self._set_progress, 0.45, "Reading customizations")
+                doc, err = read_toml()
+                rd, rc, _rg, _rf = collect_removes(doc, pack)
+                replaces = load_replace_map()
+                pairs = replacements.pairs_from_doc(doc)
+                _root, _snap, base_paths, _bc = self._base_paths_for(
+                    pack, cfg_data, cfg_content
+                )
+                scan_plugin_homes(
+                    base_paths,
+                    progress=lambda i, t: GLib.idle_add(
+                        self._set_progress,
+                        0.5 + 0.4 * i / max(1, t),
+                        "Locating base plugins",
+                    ),
+                    known=known_custom,
+                    pack=pack,
+                )
+            except (OSError, ValueError) as exc:
+                GLib.idle_add(self._mods_failed, str(exc))
+                return
+            GLib.idle_add(
+                self._mods_ready,
+                {
+                    "cfg_data": cfg_data,
+                    "cfg_content": cfg_content,
+                    "remove_data": rd,
+                    "remove_content": rc,
+                    "replaces": replaces,
+                    "replace_pairs": pairs,
+                    "toml_error": err,
+                    "scan_pack": pack,
+                },
+            )
+
+        threading.Thread(target=runner, daemon=True).start()
+
+    def _mods_ready(self, data):
+        self.cfg_data = data["cfg_data"]
+        self._cfg_content = data["cfg_content"]
+        self._remove_data = data["remove_data"]
+        self._remove_content = data["remove_content"]
+        self.replace_map = data["replaces"]
+        self.replace_pairs = data["replace_pairs"]
+        self.invalidate_caches()
+        self.settings["configured_packs"] = discovery.configured_packs(
+            self.packs, self.cfg_data, self.mods_dir, self.current_list(),
+            self.settings.data.get("configured_packs") or [],
+        )
+        self.settings.save()
+        self._loading = False
+        self._mods_loaded = True
+        self._gate_nav(True)
+        self.busy(False)
+        self.index_scope = (
+            "full" if data.get("scan_pack") == self.current_list() else "custom"
+        )
+        self._build_model()
+        if self._packs_loaded:
+            self.screens["packs"].populate(self.packs)
+        if data["toml_error"]:
+            self._finish_progress("TOML parse problem: " + data["toml_error"])
+        else:
+            self._finish_progress(
+                "Loaded %d data paths, %d content entries."
+                % (len(self.cfg_data), len(self._cfg_content))
+            )
+        GLib.idle_add(self.maybe_offer_migration)
+        return False
+
+    def _mods_failed(self, message):
+        self._loading = False
+        self._gate_nav(True)
+        self.busy(False)
+        self._finish_progress("Could not read configuration: " + message)
+        return False
+
+    def invalidate_mods(self):
+        """Force step 3 to re-read files on the next visit."""
+        self._mods_loaded = False
+        self.invalidate_caches()
+
+    def goto(self, key):
+        """Switch step. Disk reads happen lazily, per step."""
+        if self._loading:
+            self.say("Still loading - please wait.")
+            return
+        if key == "mods" and not self.current_list():
+            self.say("Select an installed mod pack first.")
+            return
+        self.stack.set_visible_child_name(key)
+        titles = dict(STEPS)
+        idx = [k for k, _ in STEPS].index(key) + 1
+        label = titles[key]
+        if key == "mods":
+            name = self.current_list()
+            if name:
+                label += " (%s)" % self.pack_title(name)
+        self.hb.set_subtitle("Step %d of %d - %s" % (idx, len(STEPS), label))
+        if key == "packs":
+            self.ensure_packs()
+        if key == "mods":
+            if self._mods_loaded:
+                self._sync_actions()
+            else:
+                # Do not guess the state before the config is read.
+                self.screens["mods"].show_loading()
+            self.ensure_mods()
+
+    def _key(self, _w, event):
+        ctrl = event.state & Gdk.ModifierType.CONTROL_MASK
+        k = event.keyval
+        if (
+            ctrl
+            and k in (Gdk.KEY_f, Gdk.KEY_F)
+            and self.stack.get_visible_child_name() == "mods"
+        ):
+            self.screens["mods"].focus_search()
+            return True
+        if ctrl and k in (Gdk.KEY_z, Gdk.KEY_Z):
+            self.screens["mods"].undo()
+            return True
+        if k == Gdk.KEY_F5 and not self._loading:
+            self.refresh_all(keep_screen=True)
+            return True
+        return False
+
+    def _quit(self, *_):
+        self.window_state.flush()
+        if self._job:
+            self._job.cancel()
+        Gtk.main_quit()
+
+    # ---------- state ----------
+    def current_list(self):
+        return self.settings["active_list"] or ""
+
+    def _require_sync(self, operation):
+        status = self.session.sync_status()
+        if status.in_sync:
+            return True
+        self.say(
+            "%s blocked: %s is out of sync with openmw.cfg (%s) - "
+            "run Refresh & Rebuild on step 2."
+            % (operation, status.selected or "selection", status.cfg_pack)
+        )
+        screen = self.screens.get("packs")
+        hook = getattr(screen, "refresh_rebuild_state", None)
+        if callable(hook):
+            hook()
+        return False
+
+    def _after_select(self, status):
+        if status.in_sync:
+            self.say("Active pack: " + status.selected)
+        else:
+            self.say(
+                "Active pack: %s - out of sync with openmw.cfg (%s); "
+                "Refresh & Rebuild required before applying changes."
+                % (status.selected or "(none)", status.cfg_pack)
+            )
+        screen = self.screens.get("packs")
+        hook = getattr(screen, "refresh_rebuild_state", None)
+        if callable(hook):
+            hook()
+
+    def custom_index_ready(self):
+        """Custom plugin locations are known only after a scan has run."""
+        return bool(self.custom_lists.cache.get("mods"))
+
+    def pack_configured(self, pack):
+        """True when the pack already has data= entries. Works before the cfg
+        is read, using the baseline snapshot and a cached marker."""
+        ml = next((m for m in self.packs if m.name == pack), None)
+        if not ml or not ml.root:
+            return False
+        if self.cfg_data:
+            prefix = ml.root + os.sep
+            return any(p.startswith(prefix) for p in self.cfg_data)
+        snap = baseline_store.load(pack)
+        if snap and snap.get("data"):
+            return True
+        return pack in (self.settings.data.get("configured_packs") or [])
+
+    def add_custom_pack(self, name, title=""):
+        if not self.settings.add_custom_pack(name, title):
+            self.say("Invalid list name: use lowercase letters, digits, dot, dash.")
+            return False
+        self.refresh_all(keep_screen=True)
+        return True
+
+    def forget_custom_pack(self, name):
+        self.settings.forget_custom_pack(name)
+        if self.session.active_list == name:
+            self.session.clear()
+            self.model = None
+        self.refresh_all(keep_screen=True)
+        self.say("Forgot list name: " + name)
+
+    def refresh_all(self, keep_screen=False, then=None):
+        """Invalidate everything and reload only the step being shown."""
+
+        self._packs_loaded = False
+        self.invalidate_mods()
+        self.custom_lists.load()
+        self.custom_lists.set_active_pack(self.current_list())
+        target = then or self.stack.get_visible_child_name() or "paths"
+        if target == "packs":
+            self.ensure_packs()
+        self.goto(target)
+
+    def _sync_actions(self):
+        name = self.current_list()
+        self.screens["mods"].set_pack(
+            name,
+            self.pack_configured(name),
+            bool(self.tools.get("configurator")),
+            bool(self.tools.get("umo")),
+        )
+        self.refresh_rules_status()
+
+    def refresh_rules_status(self):
+        st = rule_paths.status()
+        self.screens["mods"].set_rules_ready(st["ready"], st["missing"])
+        return st
+
+    def pull_rules(self, group):
+        """Download one rule group in a worker thread, driving the progress bar."""
+        if self.is_busy():
+            self.say("Busy - wait for the current task to finish.")
+            return
+        key = "mlox_dir" if group == "mlox" else "order_dir"
+        dest = self.settings[key]
+        if not dest:
+            self.say("Set the %s folder first." % key.replace("_", " "))
+            return
+        self._pulling = True
+        self._gate_nav(False)
+        self.busy(True)
+        label = rules_updater.LABELS.get(group, group)
+        self._set_progress(0.0, "Pulling " + label)
+
+        def report(done, total, name):
+            GLib.idle_add(
+                self._set_progress,
+                done / max(1, total),
+                "Pulling %s (%d/%d)" % (name, done, total),
+            )
+
+        def work():
+            ok, results = rules_updater.pull(group, dest, report)
+            GLib.idle_add(self._pull_done, group, ok, results)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def is_busy(self):
+        return (
+            self._loading
+            or self._pulling
+            or self._scanning
+            or self._sorting
+            or getattr(self, "_tasking", False)
+        )
+
+    def run_sort_async(self, on_done):
+        """Dry-run sort off the UI thread, with progress and gated navigation."""
+        if self.is_busy():
+            self.say("Busy - wait for the current task to finish.")
+            return
+        self._sorting = True
+        self._gate_nav(False)
+        self.busy(True)
+        self._set_progress(0.0, "Sorting (dry-run)")
+
+        def report(fraction, label):
+            GLib.idle_add(self._set_progress, fraction, label)
+
+        def work():
+            try:
+                result = pipeline.run(progress=report)
+            except (OSError, ValueError) as exc:
+                GLib.idle_add(self._sort_failed, str(exc))
+                return
+            GLib.idle_add(self._sort_ready, result, on_done)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _sort_ready(self, result, on_done):
+        self._sorting = False
+        self._gate_nav(True)
+        self.busy(False)
+        note = "Dry-run ready: %d blocks." % result.stats["blocks"]
+        stuck = result.stats.get("nearend_base") or []
+        if stuck:
+            note += (
+                " %d [NearEnd] entry(ies) are base paths and cannot be moved "
+                "by insert blocks." % len(stuck)
+            )
+        self._finish_progress(note)
+        on_done(result)
+        return False
+
+    def _sort_failed(self, message):
+        self._sorting = False
+        self._gate_nav(True)
+        self.busy(False)
+        self._finish_progress("Sort failed: " + message)
+        return False
+
+    def _pull_done(self, group, ok, results):
+        self._pulling = False
+        self._gate_nav(True)
+        self.busy(False)
+        failed = ["%s (%s)" % (n, d) for n, good, d in results if not good]
+        if ok:
+            self._finish_progress(
+                "Pulled %s: %s"
+                % (
+                    rules_updater.LABELS.get(group, group),
+                    ", ".join(n for n, _g, _d in results),
+                )
+            )
+        else:
+            self._finish_progress("Pull failed: " + "; ".join(failed))
+        self.screens["paths"].refresh_rule_state()
+        self.refresh_rules_status()
+        return False
+
+    def select_pack(self, name):
+        status = self.session.select(name)
+        self.custom_lists.set_active_pack(name)
+        if self.model and self.model.get("name") != name:
+            self.model = None
+            self._mods_loaded = False
+            self.index_scope = "custom"
+            self.invalidate_caches()
+        if self._mods_loaded:
+            self._build_model()
+        self._after_select(status)
+
+    def _base_paths_for(self, name, cfg_data, cfg_content):
+        return model.base_paths_for(
+            self.packs, self.mods_dir, name, cfg_data, cfg_content
+        )
+
+    def _build_model(self, only=None):
+        name = self.current_list()
+        if not name:
+            return
+        self.root_dir, self.replace_index, self.model = model.build_model(
+            name, self.packs, self.mods_dir, self.settings.data,
+            self.cfg_data, self._cfg_content, self._remove_data, self._remove_content,
+            getattr(self, "replace_pairs", []), self.custom_lists,
+            self.model, self.pending_edits(),
+        )
+        self._sync_actions()
+        if only == "base_paths" and getattr(self, "index_scope", "custom") == "full":
+            self.screens["mods"].load()
+        else:
+            self.screens["mods"].load(only=only)
+        self.screens["mods"].refresh_pending()
+
+    def reload_mods(self, quiet=False):
+        self.invalidate_mods()
+        if self.stack.get_visible_child_name() == "mods":
+            self.ensure_mods()
+        elif not quiet:
+            self.say("Lists will be re-read on the next visit to step 3.")
+
+    # ---------- indexing ----------
+
+    def custom_summary(self):
+        return custom_scan.custom_summary(self.custom_lists)
+
+    def scan_custom_mods(self):
+        """Update the custom list through umo, then walk it and re-snapshot.
+
+        Mirrors update_pack: flags modal first, Run in the terminal, and only then
+        the folder scan. The custom list lives in mods_dir/custom, which umo fills
+        as custom/umo.
+        """
+        if self.is_busy():
+            self.say("Busy - wait for the current task to finish.")
+            return
+        if not self.mods_dir:
+            self.say("Set the mods folder on step 1 first.")
+            return
+        if not self._require("umo", "umo"):
+            return
+        pack = "custom"
+        if not self._confirm_umo(pack, "Update"):
+            self.say("Update cancelled.")
+            return
+        self._run_terminal(
+            "Update custom mods",
+            self.umo_command("install", pack),
+            self._after_custom_update,
+            note="Runs umo install for the custom list. Afterwards custom/umo is "
+            "walked again and newly appeared mods are grouped as New.",
+        )
+
+    def _after_custom_update(self):
+        """umo finished: drop the signature cache so every folder is walked again."""
+        self._custom_scanned = False
+        self.index_scope = "custom"
+        self._packs_loaded = False
+        self._goto_mods_after_scan = True
+        self.invalidate_caches()
+        cl = self.custom_lists
+        if cl is not None:
+            custom_scan.reset_cache(cl)
+        self._run_custom_scan()
+
+    def _run_custom_scan(self):
+        """Incremental walk: only mod folders whose signature changed."""
+        if self.is_busy():
+            self.say("Busy - wait for the current task to finish.")
+            return
+        if not self.mods_dir:
+            self.say("Set the mods folder on step 1 first.")
+            return
+        self._scanning = True
+        self.index_scope = "custom"
+        self._gate_nav(False)
+        self.busy(True)
+        self._set_progress(0.0, "Checking custom mod folders")
+        cache = self.custom_lists.cache
+
+        def work():
+            result = scan_incremental(
+                self.mods_dir, cache, lambda i, t: self._scan_q.put(("p", (i, t)))
+            )
+            self._scan_q.put(("custom", result))
+
+        threading.Thread(target=work, daemon=True).start()
+        if self._scan_poll is None:
+            self._scan_poll = GLib.timeout_add(120, self._scan_drain)
+
+    def _scan_drain(self):
+        done = False
+        payload = None
+        kind_done = ""
+        try:
+            while True:
+                kind, data = self._scan_q.get_nowait()
+                if kind == "p":
+                    i, t = data
+                    self._set_progress(
+                        i / max(1, t), "Checking custom mods %d/%d" % (i, t)
+                    )
+                else:
+                    kind_done, payload = kind, data
+                    done = True
+        except queue.Empty:
+            pass
+        if not done:
+            return True
+        assert payload is not None
+        self._scan_poll = None
+        self._scanning = False
+        self._gate_nav(True)
+        self.busy(False)
+        self.invalidate_caches()
+        if kind_done == "custom":
+            merged, note = custom_scan.apply_scan(
+                self.custom_lists, payload, self.model, self.current_list()
+            )
+            if merged:
+                # Base homes only arrive now; bring their plugins along at once.
+                self.follow_path_blocks("remove_data", False, patch=False)
+                self.screens["mods"].refresh_pending()
+            self._custom_scanned = True
+            self._build_model()
+            self.screens["packs"].set_index_status(self.custom_summary())
+            screen = self.screens["mods"]
+            fresh_n = len(getattr(screen, "fresh_paths", ()) or ())
+            fresh_p = len(getattr(screen, "fresh_plugins", ()) or ())
+            if fresh_n or fresh_p:
+                note += " New: %d path(s), %d plugin(s)." % (fresh_n, fresh_p)
+            self._finish_progress(note)
+            if getattr(self, "_goto_mods_after_scan", False):
+                self._goto_mods_after_scan = False
+                self.goto("mods")
+        return False
+
+    # ---------- commands ----------
+    def _tool_name(self, key, fallback):
+        return commands.tool_name(self.tools, key, fallback)
+
+    def umo_command(self, action, pack=""):
+        return commands.umo_command(self.tools, self.settings, action, pack)
+
+    def configurator_command(self, pack, baseline_refresh=False):
+        return commands.configurator_command(
+            self.tools, self.settings, self.mods_dir, pack, baseline_refresh
+        )
+
+    def _confirm_umo(self, pack, action):
+        from gui.screens.flags import UmoFlagsDialog
+
+        dlg = UmoFlagsDialog(self, pack, action)
+        answer = dlg.run()
+        dlg.destroy()
+        return answer == Gtk.ResponseType.OK
+
+    def _confirm_config(self, pack):
+        from gui.screens.flags import ConfiguratorFlagsDialog
+
+        dlg = ConfiguratorFlagsDialog(self, pack)
+        answer = dlg.run()
+        dlg.destroy()
+        return answer == Gtk.ResponseType.OK
+
+    def _cfg_file(self):
+        return commands.cfg_file(self.settings)
+
+    @staticmethod
+    def _artifact_stamp(path):
+        return commands.artifact_stamp(path)
+
+    def _run_terminal(
+        self,
+        title,
+        command,
+        on_ok,
+        note="",
+        artifact=None,
+        on_partial=None,
+        capture_log=False,
+        log_check=None,
+    ):
+        if self._job:
+            self.say("A terminal job is already running.")
+            return
+        dlg = TerminalProgressDialog(self.win, title, note)
+        before = self._artifact_stamp(artifact) if artifact else None
+
+        def done(code, error):
+            dlg.destroy()
+            self.busy(False)
+            job, self._job = self._job, None
+            after = self._artifact_stamp(artifact) if artifact else None
+            artifact_changed = bool(artifact and after is not None and after != before)
+            # Lazy side effects, in the original order: the partial-sync poll and the
+            # log classifier only run when the exit code and artifact did not decide.
+            partial_ok = False
+            verdict = ""
+            if code != 0 and not artifact_changed:
+                if on_partial is not None:
+                    partial_ok = bool(on_partial())
+                if not partial_ok and capture_log and log_check is not None and job is not None:
+                    verdict = log_check(job.read_log())
+            outcome, message = classify_outcome(
+                title, code, error, artifact_changed, partial_ok, verdict
+            )
+            self.say(message)
+            if outcome in ("ok", "warn"):
+                on_ok()
+            else:
+                self.refresh_all(keep_screen=True)
+
+        self._job = TerminalJob(
+            title,
+            self.settings["tools_pack"],
+            command,
+            done,
+            self.tools.env_path(),
+            capture_log=capture_log,
+        )
+        dlg.connect_cancel(self._job.cancel)
+        dlg.show_all()
+        self.busy(True)
+        if not self._job.start():
+            dlg.destroy()
+            self.busy(False)
+            self._job = None
+
+    def _require(self, key, label):
+        if commands.has_tool(self.tools, key):
+            return True
+        self.say("%s not found inside the tools pack - fix step 1." % label)
+        self.goto("paths")
+        return False
+
+    # ---------- workflow ----------
+    def install_pack(self, pack):
+        if not self._require("umo", "umo"):
+            return
+        if not self._confirm_umo(pack, "Install"):
+            self.say("Install cancelled.")
+            return
+        self.session.select(pack)
+        if not self.settings["umo_ready"]:
+            self._run_terminal(
+                "umo setup",
+                self.umo_command("setup"),
+                lambda: self._after_setup(pack),
+                note="First run: authorise umo in the browser, then set the "
+                "mods and cache folders. Install starts afterwards.",
+            )
+        else:
+            self._umo_install(pack)
+
+    def _after_setup(self, pack):
+        self.settings["umo_ready"] = True
+        self.settings.save()
+        self._umo_install(pack)
+
+    def _pack_root(self, pack):
+        return commands.pack_root(self.packs, self.settings["mods_dir"], pack)
+
+    def _after_umo(self, pack):
+        """Record what the update changed, then redraw from the freshly stamped version.
+
+        Order matters: _after_pack_job calls mark_installed(), which writes the
+        version into the cache. Reading it beforehand returns the pre-update
+        verdict, which is why the button used to flip only after leaving step 2
+        and coming back. The disk delta is still taken first, before anything
+        re-reads the tree.
+        """
+        from momw_integrator import freshness
+
+        freshness.tracker().poll(pack, self._pack_root(pack))
+        self._after_pack_job(pack)
+        from momw_integrator import momw_api
+
+        # The ModList objects still carry pre-job installed flags; re-check the
+        # disk so the redrawn card becomes selectable and offers Remove.
+        if momw_api.catalog():
+            self._packs_from_catalog()
+        screen = self.screens.get("packs")
+        mark = getattr(screen, "mark_updated", None)
+        if callable(mark):
+            mark(pack)
+        elif screen is not None and getattr(self, "packs", None):
+            screen.populate(self.packs)
+        hook = getattr(screen, "refresh_rebuild_state", None)
+        if callable(hook):
+            hook()
+
+    def update_pack(self, pack):
+        if not pack or not self._require("umo", "umo"):
+            return
+        if not self._confirm_umo(pack, "Update"):
+            self.say("Update cancelled.")
+            return
+        self.session.select(pack)
+        from momw_integrator import freshness
+
+        # Baseline taken before umo touches anything, so the delta afterwards is
+        # exactly what this update brought in.
+        freshness.tracker().mark(pack, self._pack_root(pack))
+        self._run_terminal(
+            "Update " + pack,
+            self.umo_command("install", pack),
+            lambda: self._after_umo(pack),
+            on_partial=lambda: freshness.tracker().poll(pack, self._pack_root(pack)),
+            log_check=run_log.umo_current,
+        )
+
+    def _umo_install(self, pack):
+        from momw_integrator import freshness
+
+        freshness.tracker().mark(pack, self._pack_root(pack))
+        self._run_terminal(
+            "Install " + pack,
+            self.umo_command("install", pack),
+            lambda: self._after_umo(pack),
+            on_partial=lambda: freshness.tracker().poll(pack, self._pack_root(pack)),
+            log_check=run_log.umo_current,
+            note="Without Nexus Premium, click Slow Download in every "
+            "browser tab that opens.",
+        )
+
+    def refresh_baseline(self, pack, confirm=True):
+        """Capture the clean order, then immediately reapply customizations.
+
+        The clean run is the only way to observe base order, because removeData
+        and removeContent erase entries along with their positions. It is followed
+        at once by the full run, so openmw.cfg is never left without the custom
+        entries and the insert blocks in the TOML stay valid - no re-sort needed.
+
+        Success is judged from the log, not from the artifact stamp: a rewritten
+        openmw.cfg does not prove the run was sound, whereas the load-order line
+        plus a validator-only failure does.
+        """
+        if not pack:
+            self.say("Select a mod pack on step 2 first.")
+            self.goto("packs")
+            return
+        if not self._require("configurator", "momw-configurator"):
+            return
+        if confirm and not self._confirm_config(pack):
+            self.say("Refresh cancelled.")
+            return
+        self.session.select(pack)
+
+        from momw_integrator import freshness
+
+        freshness.tracker().mark_attempted(pack)
+        screen = self.screens.get("packs")
+        hook = getattr(screen, "refresh_rebuild_state", None)
+        if callable(hook):
+            hook()
+        self._run_terminal(
+            "Baseline " + pack,
+            self.configurator_command(pack, baseline_refresh=True),
+            lambda: self._after_baseline(pack),
+            note="Step 1 of 2. Runs with --no-customizations to capture the clean "
+            "pack order. Step 2 then reapplies momw-customizations.toml, so the "
+            "custom mods stay in openmw.cfg.",
+            capture_log=True,
+            log_check=run_log.configurator_ok,
+        )
+
+    def _after_baseline(self, pack):
+        snap = baseline_store.capture(pack, self.mods_dir)
+        stale = baseline_store.stale_paths(snap)
+        note = "Baseline captured: %d paths, %d plugins." % (
+            len(snap["data"]),
+            len(snap["content"]),
+        )
+        if stale:
+            note += " %d path(s) still missing on disk." % len(stale)
+        self.say(note)
+        self._custom_scanned = False
+        self.index_scope = "custom"
+        self._packs_loaded = False
+        self.invalidate_mods()
+        self._run_terminal(
+            "Configure " + pack,
+            self.configurator_command(pack),
+            lambda: self._after_rebuild(pack),
+            note="Step 2 of 2. Reapplies removeData, removeContent and the insert "
+            "blocks, restoring the custom mods and their order.",
+            capture_log=True,
+            log_check=run_log.configurator_ok,
+        )
+
+    def _after_rebuild(self, pack):
+        """openmw.cfg is complete again: reload the model and show the result."""
+        from momw_integrator import freshness
+
+        # End of the two-step configurator chain, so the pack tree and openmw.cfg
+        # agree again. This is the only place the rebuild debt is settled: an
+        # interrupted chain leaves it standing across restarts, which is what
+        # keeps the chip and the Refresh & Rebuild button in place.
+        freshness.tracker().acknowledge(pack, self._pack_root(pack))
+        self.session.select(pack)
+        self._packs_loaded = False
+        self.invalidate_mods()
+        screen = self.screens.get("packs")
+        hook = getattr(screen, "refresh_rebuild_state", None)
+        if callable(hook):
+            hook()
+        self.goto("mods")
+
+    def run_configurator(self, pack):
+        """Reapply the TOML only, without recapturing the baseline."""
+        if not pack:
+            self.say("Select a mod pack on step 2 first.")
+            self.goto("packs")
+            return
+        if not self._require("configurator", "momw-configurator"):
+            return
+        if not self._confirm_config(pack):
+            self.say("Rebuild cancelled.")
+            return
+        self.session.select(pack)
+
+        from momw_integrator import freshness
+
+        freshness.tracker().mark_attempted(pack)
+        screen = self.screens.get("packs")
+        hook = getattr(screen, "refresh_rebuild_state", None)
+        if callable(hook):
+            hook()
+        self._run_terminal(
+            "Configure " + pack,
+            self.configurator_command(pack),
+            lambda: self._after_rebuild(pack),
+            note="You may be asked for openmw-iniimporter and "
+            "openmw-navmeshtool paths. Navmesh generation can "
+            "take several minutes.",
+            capture_log=True,
+            log_check=run_log.configurator_ok,
+        )
+
+    def _after_pack_job(self, pack):
+        """After Install/Update the layout changed: reload, then wait for the user.
+
+        The configurator is deliberately not started here. The pack now carries a
+        rebuild debt, which turns Next into Refresh & Rebuild on step 2; running it
+        is the user's decision. Its own completion already moves on to step 3 via
+        _after_rebuild, so no extra navigation is needed.
+        """
+        from momw_integrator import momw_api
+
+        momw_api.mark_installed()
+        screen = self.screens.get("packs")
+        if screen is not None and hasattr(screen, "_version_done"):
+            screen._version_done(momw_api.update_status(cached_only=True))
+        self._after_select(self.session.select(pack))
+        self._custom_scanned = False
+        self.index_scope = "custom"
+        self._packs_loaded = False
+        self.invalidate_mods()
+
+    def remove_pack(self, pack):
+        ml = next((m for m in self.packs if m.name == pack), None)
+        if not ml or not ml.root:
+            self.say("Pack folder not found.")
+            return
+        dlg = RemoveDialog(self, pack, ml.root)
+        answer = dlg.run()
+        dlg.destroy()
+        if answer == RemoveDialog.TRASH:
+            mode = "trash"
+        elif answer == RemoveDialog.DELETE:
+            mode = "delete"
+        else:
+            return
+        command, title = commands.remove_command(ml.root, pack, mode)
+        if self.session.active_list == pack:
+            self.session.clear()
+            self.model = None
+
+        def done():
+            self.refresh_all(then="packs")
+
+        self._run_terminal(
+            title,
+            command,
+            done,
+            note="Folder: %s. The terminal closes on success." % ml.root,
+        )
+
+    def isdir(self, path):
+        return rule_coverage.isdir(path, self._caches)
+
+    def base_rel_keys(self, base_paths):
+        return rule_coverage.base_rel_keys(base_paths, self.root_dir, self._caches)
+
+    def base_rule_index(self, base_paths):
+        return rule_coverage.base_rule_index(base_paths, self.root_dir, self._caches)
+
+    def invalidate_caches(self):
+        rule_coverage.invalidate(self._caches)
+
+    def plugin_locations(self):
+        return rule_coverage.plugin_locations(self.model, self.root_dir, self._caches)
+
+    def rule_report(self, force=False):
+        return rule_coverage.rule_report(self.model, self.root_dir, self._caches, force)
+
+    def maybe_offer_migration(self):
+        """Re-validate rules and custom data paths whenever the pack changes.
+
+        The TOML is an input to momw-configurator, so Refresh baseline and Rebuild
+        CFG leave every rule in place while folders may have moved, been renamed
+        or lost files. A changed pack fingerprint forces a fresh diagnosis and
+        clears the anti-nag guard.
+        """
+        if not self.model:
+            return False
+        if not self.session.sync_status().in_sync:
+            return False
+        fingerprint = self._pack_fingerprint()
+        if fingerprint != getattr(self, "_pack_seen", None):
+            self._pack_seen = fingerprint
+            self._migration_prompted = None
+            self._migration_silence = False
+            report = self.rule_report(force=True)
+        else:
+            report = self.rule_report()
+
+        problems = [r for r in report if r["status"] != "ok"]
+        if not problems:
+            return False
+        if getattr(self, "_migration_silence", False):
+            return False
+        signature = "|".join(
+            sorted(
+                "%s:%s:%s:%s" % (r["field"], r["rule"], r["status"], r["proposal"])
+                for r in problems
+            )
+        )
+        if getattr(self, "_migration_prompted", None) == signature:
+            return False
+        self._migration_prompted = signature
+
+        from gui.screens.rule_migration import RuleAdaptDialog
+
+        dlg = RuleAdaptDialog(self, problems)
+        answer = dlg.run()
+        dlg.destroy()
+        if answer != Gtk.ResponseType.OK:
+            self.say("Customizations left unchanged.")
+            return False
+
+        decisions = []
+        for record in problems:
+            if record["status"] in ("missing", "empty"):
+                decisions.append((record["field"], record["rule"], None))
+            elif record["proposal"] and record["proposal"] != record["rule"]:
+                decisions.append((record["field"], record["rule"], record["proposal"]))
+        self.apply_migration(decisions)
+        return False
+
+    def apply_migration(self, decisions):
+        if not self._require_sync("Adapt"):
+            return
+        if not decisions:
+            self.say("Nothing to adapt.")
+            return
+        toml = [d for d in decisions if d[0] != rule_migration.PATH_FIELD]
+        paths = [d for d in decisions if d[0] == rule_migration.PATH_FIELD]
+        if toml:
+            rule_migration.apply(
+                self.settings["customizations"], toml, self.current_list()
+            )
+        if paths:
+            rule_migration.apply_paths(self.custom_lists, paths)
+        self.say("Adapted %d entry(ies)." % len(decisions))
+        # Stay quiet about whatever is left until the pack itself changes again.
+        self._migration_silence = True
+        self.invalidate_mods()
+        self.ensure_mods()
+
+    def run_task(self, label, work, on_done):
+        """Heavy work off the UI thread, with the progress bar and gated nav."""
+        if self.is_busy():
+            self.say("Busy - wait for the current task to finish.")
+            return
+        self._tasking = True
+        self._gate_nav(False)
+        self.busy(True)
+        self._set_progress(0.2, label)
+
+        def runner():
+            try:
+                result = work()
+            except (OSError, ValueError) as exc:
+                GLib.idle_add(self._task_failed, str(exc))
+                return
+            GLib.idle_add(self._task_done, result, on_done, label)
+
+        threading.Thread(target=runner, daemon=True).start()
+
+    def _task_done(self, result, on_done, label):
+        self._tasking = False
+        self._gate_nav(True)
+        self.busy(False)
+        self._finish_progress(label + ": done.")
+        on_done(result)
+        return False
+
+    def _task_failed(self, message):
+        self._tasking = False
+        self._gate_nav(True)
+        self.busy(False)
+        self._finish_progress("Failed: " + message)
+        return False
+
+    def custom_enabled(self, is_path, value):
+        return pending_rules.custom_enabled(
+            self.model, self.custom_lists, is_path, value
+        )
+
+    def pending_edits(self):
+        name = self.current_list()
+        if getattr(self, "_pending", None) is None or self._pending.pack != name:
+            from momw_integrator import plugin_follow as _follow
+            _follow.set_active_list(name)
+            self.custom_lists.set_active_pack(name)
+            self._pending = PendingEdits(name)
+        return self._pending
+
+    def _refresh_effective(self):
+        # Guard stays here: pending_edits() scopes the follow registries.
+        if not self.model:
+            return
+        pending_rules.refresh_effective(self.model, self.pending_edits())
+
+    def _rel_key(self, path):
+        return pending_rules.rel_key(path, self.root_dir)
+
+    def _rule_ancestors(self, path, disk):
+        return pending_rules.rule_ancestors(path, disk, self.root_dir)
+
+    def _expand_for_enable(self, values, disk):
+        return pending_rules.expand_for_enable(
+            values, disk, self.model["base_paths"] if self.model else [], self.root_dir
+        )
+
+    def _collapse_for_disable(self, values, pending):
+        return pending_rules.collapse_for_disable(
+            values, pending, self.model["base_paths"] if self.model else [], self.root_dir
+        )
+
+    def set_pending(self, kind, values, enable):
+        """Stage edits, then patch only the affected rows. No tree rebuild."""
+        m = self.model
+        if not m:
+            return
+        pending = self.pending_edits()
+        if kind == "remove_data":
+            disabled_now = m["disk_remove_data"]
+        elif kind == "remove_content":
+            disabled_now = m["disk_remove_content"]
+        elif kind == "custom_paths":
+            disabled_now = m["disk_off_paths"]
+        else:
+            disabled_now = m["disk_off_plugins"]
+
+        expanded = []
+        if kind == "remove_data":
+            if enable:
+                # Effective list, not the disk one: after the first expansion the
+                # ancestor is already lifted in Pending, so later clicks must see
+                # the explicit per-child entries.
+                rules, siblings = self._expand_for_enable(values, m["remove_data"])
+                if rules:
+                    pending.set_many("remove_data", rules, True, disabled_now)
+                    if siblings:
+                        pending.set_many("remove_data", siblings, False, disabled_now)
+                    expanded = rules + siblings
+            else:
+                cancelled, covered = self._collapse_for_disable(values, pending)
+                if cancelled:
+                    expanded = cancelled + covered
+                    gone = set(covered)
+                    values = [v for v in values if self._rel_key(v) not in gone]
+
+        pending.set_many(kind, values, enable, disabled_now)
+        self._refresh_effective()
+        screen = self.screens["mods"]
+        screen.patch_pending(kind, list(values) + expanded)
+
+        if kind in ("remove_content", "custom_plugins") and enable:
+            self.refuse_follow(values, kind)
+
+        followed = self.follow_path_blocks(
+            kind,
+            enable,
+            paths_changed=values if kind in ("custom_paths", "remove_data") else None,
+        )
+        screen.refresh_pending()
+        note = "Staged changes: %d" % pending.count()
+        if followed:
+            note += " (%d plugin(s) followed the path)" % followed
+        self.say(note)
+
+    def refuse_follow(self, values, kind=None):
+        from momw_integrator import plugin_follow as follow
+
+        return follow.refuse_follow(values, kind)
+
+    def follow_path_blocks(self, kind, enable, patch=True, paths_changed=None):
+        if kind not in ("custom_paths", "remove_data"):
+            return 0
+        m = self.model
+        if not m:
+            return 0
+        if not (m.get("plugin_homes") or {}):
+            return 0
+        from momw_integrator import plugin_follow as follow
+
+        count, touched = follow.follow_path_blocks(
+            m, self.pending_edits(), enable, paths_changed
+        )
+        if touched:
+            self._refresh_effective()
+            if patch:
+                screen = self.screens["mods"]
+                for pk, names in touched.items():
+                    screen.patch_pending(pk, names)
+        return count
+
+    def drop_pending_entries(self, items):
+        """Forget specific staged edits, then restore the affected rows.
+
+        items: [(kind, action, value)]. Files on disk are never touched.
+        """
+        # Dropping an automatic block is a refusal, not a manual rule: keep it
+        # refused across rebuilds until the folder itself is toggled again.
+        refused = {}
+        for kind, action, value in items:
+            if kind in ("remove_content", "custom_plugins") and action == "add":
+                refused.setdefault(kind, []).append(value)
+        for kind, values in refused.items():
+            self.refuse_follow(values, kind)
+        pending = self.pending_edits()
+        if not items:
+            return
+        removed = pending.drop_entries(items)
+        if not removed:
+            self.say("That staged change is already gone.")
+            return
+        self._refresh_effective()
+        screen = self.screens["mods"]
+        grouped = {}
+        for kind, _action, value in items:
+            grouped.setdefault(kind, []).append(value)
+        for kind, values in grouped.items():
+            screen.patch_pending(kind, values)
+        screen.refresh_pending()
+        self.say("Staged changes: %d" % pending.count())
+
+    def commit_pending(self):
+        if not self._require_sync("Apply"):
+            return
+        pending = self.pending_edits()
+        if pending.is_empty():
+            self.say("No staged changes.")
+            return
+        m = self.model
+        if not m:
+            return
+        count = pending.count()
+        data = pending.effective("remove_data", m["disk_remove_data"])
+        content = pending.effective("remove_content", m["disk_remove_content"])
+        off_paths = pending.effective("custom_paths", m["disk_off_paths"])
+        off_plugins = pending.effective("custom_plugins", m["disk_off_plugins"])
+        toml_path = self.settings["customizations"]
+        cl = self.custom_lists
+
+        def work():
+            set_removes(toml_path, data, content, m["name"])
+            cl.set_active_pack(m["name"])
+            cl.off[True] = set(off_paths)
+            cl.off[False] = set(off_plugins)
+            cl.flush()
+            pending.clear()
+            return count
+
+        def done(n):
+            self.invalidate_caches()
+            self.reload_mods(quiet=True)
+            self.say("Applied %d change(s)." % n)
+
+        self.run_task("Applying staged changes", work, done)
+
+    def reject_pending(self):
+        pending = self.pending_edits()
+        if pending.is_empty():
+            self.say("No staged changes.")
+            return
+        count = pending.count()
+
+        def work():
+            pending.clear()
+            return count
+
+        def done(n):
+            self.reload_mods(quiet=True)
+            self.say("Rejected %d staged change(s)." % n)
+
+        self.run_task("Rejecting staged changes", work, done)
+
+    def write_removes(self, remove_data, remove_content):
+        text = set_removes(
+            self.settings["customizations"], remove_data, remove_content,
+            self.current_list(),
+        )
+        self._remove_data = list(remove_data)
+        self._remove_content = list(remove_content)
+        if self.model:
+            self.model["remove_data"] = list(remove_data)
+            self.model["remove_content"] = list(remove_content)
+        return text
+
+    def custom_homes_from_cache(self, pack=None):
+        return model.homes_from_cache(
+            self.custom_lists.cache,
+            pack if pack is not None else self.current_list(),
+        )
+
+    def replacement_for(self, path):
+        """Base paths only. A custom entry is never a replacement source."""
+        return replacements.match_base(
+            path, self.root_dir, getattr(self, "replace_index", [])
+        )
+
+    def replacement_for_plugin(self, name):
+        return replacements.match_base(name, "", getattr(self, "replace_index", []))
+
+    def _poll_freshness(self, *_args):
+        """Look for a landed update when the window regains focus.
+
+        umo runs in the user's own terminal, so there is no exit code to read.
+        Coming back to the app is the signal, and only watched packs are
+        examined, which keeps this free when no update is in flight.
+        """
+        from momw_integrator import freshness
+
+        if not freshness.tracker()._watched:
+            return False
+
+        def work():
+            hits = freshness.tracker().poll_watched()
+            if hits:
+                GLib.idle_add(self._freshness_changed)
+
+        threading.Thread(target=work, daemon=True).start()
+        return False
+
+    def _freshness_changed(self):
+        """Surface the pending rebuild without writing anything."""
+        screen = self.screens.get("packs")
+        if screen is not None and getattr(self, "packs", None):
+            screen.populate(self.packs)
+            screen.set_index_status(self.custom_summary())
+        hook = getattr(screen, "refresh_rebuild_state", None)
+        if callable(hook):
+            hook()
+        self.say("Mod pack changed on disk - run Refresh & Rebuild to apply it.")
+        return False
+
+    def _pack_fingerprint(self):
+        return pending_rules.pack_fingerprint(self.model, self.root_dir)
+
+
+def main():
+    App()
+    Gtk.main()

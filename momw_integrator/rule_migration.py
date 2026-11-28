@@ -1,0 +1,343 @@
+"""Canonicalize removeData rules and prune removeContent entries.
+
+removeData: a hand-written TOML often carries bare mod names
+('OAAB_Foyada_Mamaea_Lava_Patch'). They match, but cannot be resolved to a folder
+for display or for opening in a file manager. The proposal is the
+category-qualified form taken from the real path on disk.
+
+removeContent: entries are plugin file names. One whose file no longer exists
+anywhere in the pack is dead weight and is offered for removal; one whose
+on-disk spelling differs only in case is offered the exact spelling.
+
+Both kinds are reported together and written back in a single pass, so the
+confirmation dialog covers the whole Customizations section at once.
+"""
+
+import os
+
+from .baseline import covering_keys, norm_rel, rel_keys
+from .custom_scan import PLUGIN_EXT
+from .customizations import collect_removes, read_toml
+from .text import norm_key, normalize_path_part
+from .toml_edit import set_removes
+
+DATA_FIELD = "removeData"
+CONTENT_FIELD = "removeContent"
+PATH_FIELD = "data"
+
+
+def _repair_candidate(path):
+    """A single renamed level is safe to guess; anything deeper is not.
+
+    Walks up to the nearest existing ancestor and looks for a sibling whose
+    normalized name matches the vanished component, which catches case and
+    spacing changes such as 'Data Files' -> 'Data files'.
+    """
+    missing = []
+    current = path
+    while current and not os.path.isdir(current):
+        parent = os.path.dirname(current)
+        if parent == current:
+            return ""
+        missing.append(os.path.basename(current))
+        current = parent
+    if not missing:
+        return path
+    if len(missing) != 1:
+        return ""
+    want = normalize_path_part(missing[0])
+    try:
+        with os.scandir(current) as it:
+            for entry in it:
+                if normalize_path_part(entry.name) != want:
+                    continue
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        return entry.path
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return ""
+
+
+def _dir_is_empty(path):
+    """True only for a directory with no entries at all.
+
+    This is what OpenMW-Validator means by 'Empty paths were configured'. A folder
+    holding presets, nested wrappers or any other payload is not empty and must
+    not be flagged.
+    """
+    try:
+        with os.scandir(path) as it:
+            for _entry in it:
+                return False
+    except OSError:
+        return True
+    return True
+
+
+def analyze_paths(custom_paths):
+    """Validate custom data= directories: existence and non-emptiness.
+
+    Only custom paths are checked. momw-configurator owns the pack tree and prunes
+    unused folders itself, so base entries are its business. Folders under
+    custom/ and custom/umo/ are unmanaged, and their records live in state.json,
+    which we may re-point or prune.
+    """
+    out = []
+    seen = set()
+    for path in custom_paths:
+        if not path or path in seen:
+            continue
+        seen.add(path)
+        exists = os.path.isdir(path)
+        if exists and not _dir_is_empty(path):
+            continue
+        repair = "" if exists else _repair_candidate(path)
+        if exists:
+            status = "empty"
+        else:
+            status = "moved" if repair else "missing"
+        parts = [p for p in str(path).split(os.sep) if p]
+        display = str(path)
+        for marker in ("umo", "custom"):
+            if marker in parts:
+                rest = parts[parts.index(marker) + 1 :]
+                if rest:
+                    display = os.path.join(*rest)
+                break
+        out.append(
+            {
+                "field": PATH_FIELD,
+                "rule": str(path),
+                "display": display,
+                "status": status,
+                "proposal": repair,
+                "candidates": [repair] if repair else [],
+                "counts": {repair: 1} if repair else {},
+                "matches": [repair] if repair else [],
+            }
+        )
+    return out
+
+
+def apply_paths(custom_lists, decisions):
+    """Re-point or forget custom data paths in state.json. Base paths untouched."""
+    known = custom_lists.known[True]
+    off = custom_lists.off[True]
+    touched = 0
+    for _field, old, new in decisions:
+        key = os.path.normpath(old)
+        was_known = key in known
+        was_off = key in off
+        if not (was_known or was_off):
+            continue
+        known.discard(key)
+        off.discard(key)
+        if new:
+            target = os.path.normpath(new)
+            known.add(target)
+            if was_off:
+                off.add(target)
+        touched += 1
+    if touched:
+        custom_lists.flush()
+    return touched
+
+
+def plugin_index(paths):
+    """lowercase plugin file name -> [(actual name, containing folder), ...].
+
+    Plugins sit at the top level of a data directory, so one scandir per path is
+    enough; no recursion is needed.
+    """
+    index = {}
+    for folder in paths:
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    try:
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                    except OSError:
+                        continue
+                    if os.path.splitext(entry.name)[1].lower() in PLUGIN_EXT:
+                        index.setdefault(entry.name.lower(), []).append(
+                            (entry.name, folder)
+                        )
+        except OSError:
+            continue
+    return index
+
+
+def _canonical(full, root, nr):
+    """Real relative prefix ending where the rule's component range ends."""
+    rel = os.path.relpath(full, root)
+    parts = [p for p in rel.split(os.sep) if p not in (".", "")]
+    norms = [norm_rel(p) for p in parts]
+    for i in range(len(parts)):
+        for j in range(i + 1, len(parts) + 1):
+            if "/".join(norms[i:j]) == nr:
+                return os.path.join(*parts[:j])
+    return ""
+
+
+def analyze(rules, base_paths, root):
+    """removeData records: status ok | needs_prefix | ambiguous | missing.
+
+    Candidates are ranked shallowest first: a bare mod name denotes the mod
+    root, not a same-named option nested inside a different mod.
+    """
+    # Nothing on disk to compare against: an uninstalled pack must not turn
+    # every rule into 'missing' and offer to delete the user's whole file.
+    if not base_paths:
+        return []
+    pairs = rel_keys(base_paths, root)
+    info = [(key, full, covering_keys(key)) for key, full in pairs]
+    out = []
+    for rule in rules:
+        # Rules are stored relative to the pack, but data_relocate writes an
+        # absolute path. An absolute rule normalised as-is starts with "home/..."
+        # and can never appear in covering keys built from root-relative paths, so
+        # a folder that exists was reported missing and offered for deletion.
+        source = os.path.relpath(rule, root) if os.path.isabs(rule) else rule
+        nr = norm_rel(source)
+        if not nr:
+            continue
+        hits = [full for key, full, cov in info if nr in cov]
+        counts = {}
+        for full in hits:
+            canonical = _canonical(full, root, nr)
+            if canonical:
+                counts[canonical] = counts.get(canonical, 0) + 1
+        candidates = sorted(counts, key=lambda c: (len(c.split(os.sep)), c))
+        if not candidates:
+            status, proposal = "missing", ""
+        elif len(candidates) > 1:
+            status, proposal = "ambiguous", candidates[0]
+        elif norm_rel(candidates[0]) == nr:
+            status, proposal = "ok", candidates[0]
+        else:
+            status, proposal = "needs_prefix", candidates[0]
+        out.append(
+            {
+                "field": DATA_FIELD,
+                "rule": rule,
+                "status": status,
+                "proposal": proposal,
+                "candidates": candidates,
+                "counts": counts,
+                "matches": hits,
+            }
+        )
+    return out
+
+
+def analyze_content(rules, index):
+    """removeContent records: status ok | case | missing."""
+    # Nothing on disk to compare against: an uninstalled pack must not turn
+    # every rule into 'missing' and offer to delete the user's whole file.
+    if not index:
+        return []
+    out = []
+    for rule in rules:
+        name = str(rule)
+        if not name:
+            continue
+        hits = index.get(name.lower()) or []
+        spellings = sorted({actual for actual, _folder in hits})
+        counts = {}
+        for actual, folder in hits:
+            counts[actual] = counts.get(actual, 0) + 1
+        if not hits:
+            status, proposal = "missing", ""
+        elif len(spellings) == 1 and spellings[0] != name:
+            status, proposal = "case", spellings[0]
+        else:
+            status, proposal = "ok", name
+        out.append(
+            {
+                "field": CONTENT_FIELD,
+                "rule": name,
+                "status": status,
+                "proposal": proposal,
+                "candidates": spellings,
+                "counts": counts,
+                "matches": [folder for _actual, folder in hits],
+            }
+        )
+    return out
+
+
+def _rewrite(items, mapping):
+    out, seen = [], set()
+    for item in items:
+        key = norm_key(item)
+        if key in mapping:
+            replacement = mapping[key]
+            if replacement is None:
+                continue
+            item = replacement
+        nk = norm_key(item)
+        if nk and nk not in seen:
+            seen.add(nk)
+            out.append(item)
+    return out
+
+
+def apply(toml_path, decisions, list_name=None):
+    """decisions: [(field, old_value, new_value_or_None)]. None drops the entry."""
+    doc, _err = read_toml()
+    data, content, _groups, _flags = collect_removes(doc, list_name)
+    maps = {DATA_FIELD: {}, CONTENT_FIELD: {}}
+    for field, old, new in decisions:
+        maps.setdefault(field, {})[norm_key(old)] = new
+    new_data = _rewrite(data, maps[DATA_FIELD])
+    new_content = _rewrite(content, maps[CONTENT_FIELD])
+    set_removes(toml_path, new_data, new_content, list_name)
+    return new_data, new_content
+
+
+def survey_packs(doc, mods_dir):
+    """Per-pack rule report: installed packs are analysed, the rest are skipped.
+
+    A pack that is not on disk has nothing to compare rules against. Reporting its
+    rules as missing would offer to delete a file the user is keeping for a setup
+    they have not installed yet, so those blocks are left untouched and reported
+    with a reason instead.
+    """
+    from . import baseline
+
+    out = []
+    for block in doc.get("Customizations") or []:
+        pack = block.get("listName")
+        if not pack:
+            continue
+        root = os.path.join(mods_dir, pack)
+        installed = os.path.isdir(root)
+        snapshot = baseline.load(pack) if installed else None
+        entry = {
+            "pack": pack,
+            "installed": installed,
+            "baseline": bool(snapshot),
+            "problems": [],
+            "note": "",
+        }
+        if not installed:
+            entry["note"] = "not installed, rules left untouched"
+            out.append(entry)
+            continue
+        if not snapshot:
+            entry["note"] = "installed, no baseline yet - configure it first"
+            out.append(entry)
+            continue
+        paths = snapshot.get("data") or []
+        data_rules = list(block.get("removeData") or [])
+        content_rules = list(block.get("removeContent") or [])
+        problems = analyze(data_rules, paths, root)
+        problems += analyze_content(content_rules, plugin_index(paths))
+        entry["problems"] = [r for r in problems if r.get("status") != "ok"]
+        entry["note"] = "%d rule(s) need attention" % len(entry["problems"])
+        out.append(entry)
+    return out

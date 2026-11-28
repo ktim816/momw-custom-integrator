@@ -1,0 +1,352 @@
+"""Small native GTK3 helpers shared by every screen."""
+
+import os
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk
+
+from gui.icons import decorate
+from momw_integrator.text import expand_home, normalize_path_part
+
+STEP_LABELS = ("Paths", "Mod Packs", "Mods")
+
+_CARD_STYLE_DONE = False
+
+
+def step_tip(index):
+    """Tooltip naming the destination step, e.g. 'Proceed to Step 2 - Mod Packs'."""
+    if 0 <= index < len(STEP_LABELS):
+        return "Proceed to Step %d - %s" % (index + 1, STEP_LABELS[index])
+    return "Proceed to the next step"
+
+
+def _pick_icon(*names):
+    theme = Gtk.IconTheme.get_default()
+    for name in names:
+        if theme.has_icon(name):
+            return name
+    return None
+
+
+def ensure_card_style(widget):
+    """Minimal CSS: selected-card border and loader box, themed by the desktop."""
+    global _CARD_STYLE_DONE
+    if _CARD_STYLE_DONE:
+        return
+    ctx = widget.get_style_context()
+    found, color = ctx.lookup_color("theme_selected_bg_color")
+    accent = color.to_string() if found else "#4a90d9"
+    css = (
+        ".pack-card { border: 2px solid transparent; border-radius: 8px; }"
+        ".pack-card-selected { border-color: %s; }"
+        ".loader-box { background-color: alpha(@theme_bg_color, 0.96); "
+        "border: 1px solid @borders; border-radius: 10px; }" % accent
+    )
+    provider = Gtk.CssProvider()
+    provider.load_from_data(css.encode("utf-8"))
+    screen = Gdk.Screen.get_default()
+    assert screen is not None
+    Gtk.StyleContext.add_provider_for_screen(
+        screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
+    _CARD_STYLE_DONE = True
+
+
+def vbox(spacing=10):
+    return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+
+
+def hbox(spacing=8):
+    return Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=spacing)
+
+
+def bold(text):
+    lb = Gtk.Label(label=text, xalign=0.0)
+    lb.set_markup("<b>" + GLib.markup_escape_text(text) + "</b>")
+    return lb
+
+
+def dim(text, wrap=False, lines=0):
+    from gi.repository import Pango
+
+    lb = Gtk.Label(label=text, xalign=0.0)
+    lb.get_style_context().add_class("dim-label")
+    if wrap:
+        lb.set_line_wrap(True)
+        lb.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        lb.set_max_width_chars(64)
+        if lines:
+            lb.set_lines(lines)
+            lb.set_ellipsize(Pango.EllipsizeMode.END)
+    return lb
+
+
+def frame(label, child, padding=14):
+    fr = Gtk.Frame(label=label)
+    box = vbox(spacing=12)
+    box.set_border_width(padding)
+    box.pack_start(child, True, True, 0)
+    fr.add(box)
+    return fr
+
+
+def card(child, padding=10):
+    """Native framed container, used for a single mod pack card."""
+    fr = Gtk.Frame()
+    fr.set_shadow_type(Gtk.ShadowType.IN)
+    box = vbox(spacing=6)
+    box.set_border_width(padding)
+    box.pack_start(child, True, True, 0)
+    fr.add(box)
+    return fr
+
+
+def button(text, cb=None, tip=None, style=None, icon=None):
+    b = Gtk.Button(label=text)
+    if style:
+        b.get_style_context().add_class(style)
+    if cb:
+        b.connect("clicked", cb)
+    if tip:
+        # Native tooltips also fire on insensitive widgets, which is how a
+        # disabled Sort button explains what is still missing.
+        b.set_tooltip_text(tip)
+    decorate(b, icon)
+    return b
+
+
+def nav_pair(*buttons, spacing=6):
+    row = hbox(spacing=0)
+    group = hbox(spacing=spacing)
+    for b in buttons:
+        group.pack_start(b, False, False, 0)
+    row.pack_end(group, False, False, 0)
+    return row
+
+
+def spacer():
+    b = Gtk.Box()
+    b.set_hexpand(True)
+    return b
+
+
+def scrolled(child, min_height=0):
+    sw = Gtk.ScrolledWindow()
+    sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+    sw.set_shadow_type(Gtk.ShadowType.NONE)
+    # Overlay keeps the scrollbar out of the layout (no reserved gutter).
+    sw.set_overlay_scrolling(True)
+    sw.add(child)
+    sw.set_hexpand(True)
+    sw.set_vexpand(True)
+    if min_height:
+        sw.set_min_content_height(min_height)
+
+    # The overlay slider can keep a stale position while the content scrolls
+    # inside a Stack page; it only repaints on the next focus change. Forcing a
+    # draw on every adjustment change keeps the thumb in sync.
+    bar = sw.get_vscrollbar()
+
+    def repaint(*_args):
+        sw.queue_draw()
+        if bar is not None:
+            bar.queue_draw()
+
+    for signal in ("value-changed", "changed"):
+        sw.get_vadjustment().connect(signal, repaint)
+    return sw
+
+
+def short_path(path, root=None):
+    p = str(path)
+    for base in (root, str(Path.home() / "Modding" / "mwmods"), str(Path.home())):
+        if base and p.startswith(str(base) + os.sep):
+            return p[len(str(base)) + 1 :]
+    return p
+
+
+def smart_match(query, *fields):
+    q = query.strip().lower()
+    if not q:
+        return True
+    hay = " ".join(str(f) for f in fields).lower()
+    nhay = normalize_path_part(hay)
+    for tok in q.split():
+        neg = tok.startswith("!")
+        t = tok[1:] if neg else tok
+        if not t:
+            continue
+        hit = t in hay or normalize_path_part(t) in nhay
+        if neg and hit:
+            return False
+        if not neg and not hit:
+            return False
+    return True
+
+
+class PathRow(Gtk.Box):
+    """Caption, Entry + Browse, and a status line under the field."""
+
+    def __init__(self, title, placeholder, folder=False, on_change=None, tip=None):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.folder = folder
+        self.on_change = on_change
+        self.tip = tip
+        self._state = ""
+        self._note = ""
+
+        head = hbox(spacing=6)
+        cap = bold(title)
+        if tip:
+            cap.set_tooltip_text(tip)
+        head.pack_start(cap, False, False, 0)
+        head.pack_start(spacer(), True, True, 0)
+        self.pack_start(head, False, False, 0)
+
+        row = hbox(spacing=6)
+        self.entry = Gtk.Entry()
+        self.entry.set_placeholder_text(placeholder)
+        self.entry.set_hexpand(True)
+        if tip:
+            self.entry.set_tooltip_text(tip)
+        self.entry.connect("changed", self._changed)
+        row.pack_start(self.entry, True, True, 0)
+        row.pack_start(
+            button(
+                "Browse",
+                self._browse,
+                tip="Pick a folder in the file chooser"
+                if folder
+                else "Pick a file in the file chooser",
+            ),
+            False,
+            False,
+            0,
+        )
+        self.pack_start(row, False, False, 0)
+
+        self.status = dim("")
+        self.pack_start(self.status, False, False, 0)
+
+    def set_note(self, text):
+        self._note = text or ""
+        self._refresh_icon()
+
+    def _compose(self):
+        text = self._state
+        if self._note:
+            text = (text + " - " + self._note) if text else self._note
+        return text
+
+    def _refresh_icon(self):
+        value = self.entry.get_text().strip()
+        pos = Gtk.EntryIconPosition.SECONDARY
+        if not value:
+            self._state = ""
+            self.entry.set_icon_from_icon_name(pos, None)
+            self.entry.set_icon_tooltip_text(pos, None)
+            self.status.set_text(self._compose())
+            return
+        p = Path(expand_home(value))
+        ok = p.is_dir() if self.folder else p.is_file()
+        self._state = "Found" if ok else "Path does not exist"
+        icon = (
+            _pick_icon(
+                "emblem-ok-symbolic", "emblem-default-symbolic", "emblem-default"
+            )
+            if ok
+            else _pick_icon("dialog-warning-symbolic", "dialog-warning")
+        )
+        self.entry.set_icon_from_icon_name(pos, icon)
+        self.entry.set_icon_tooltip_text(pos, self._compose())
+        self.status.set_text(self._compose())
+
+    def _changed(self, *_):
+        self._refresh_icon()
+        if self.on_change:
+            self.on_change()
+
+    def _browse(self, *_):
+        action = (
+            Gtk.FileChooserAction.SELECT_FOLDER
+            if self.folder
+            else Gtk.FileChooserAction.OPEN
+        )
+        top = self.get_toplevel()
+        dlg = Gtk.FileChooserDialog(
+            title="Select path",
+            transient_for=top if isinstance(top, Gtk.Window) else None,
+            action=action,
+        )
+        dlg.add_buttons(
+            "Cancel", Gtk.ResponseType.CANCEL, "Select", Gtk.ResponseType.OK
+        )
+        cur = self.entry.get_text().strip()
+        if cur:
+            p = Path(expand_home(cur))
+            dlg.set_current_folder(str(p if p.is_dir() else p.parent))
+        else:
+            dlg.set_current_folder(str(Path.home()))
+        if not self.folder:
+            f = Gtk.FileFilter()
+            f.set_name("openmw.cfg / *.toml")
+            f.add_pattern("*.cfg")
+            f.add_pattern("*.toml")
+            dlg.add_filter(f)
+            allf = Gtk.FileFilter()
+            allf.set_name("All files")
+            allf.add_pattern("*")
+            dlg.add_filter(allf)
+        if dlg.run() == Gtk.ResponseType.OK:
+            self.entry.set_text(dlg.get_filename() or "")
+        dlg.destroy()
+
+    def value(self):
+        v = self.entry.get_text().strip()
+        return expand_home(v) if v else ""
+
+    def set_value(self, v):
+        self.entry.set_text(v or "")
+
+
+class TerminalProgressDialog(Gtk.Dialog):
+    """Non-modal notice shown while an external terminal owns the workflow."""
+
+    def __init__(self, parent, title, note=""):
+        super().__init__(title="Running in terminal", transient_for=parent, modal=False)
+        self.set_default_size(470, 190)
+        self.set_deletable(False)
+        area = self.get_content_area()
+        area.set_spacing(10)
+        area.set_border_width(16)
+        row = hbox(spacing=10)
+        spinner = Gtk.Spinner()
+        spinner.start()
+        row.pack_start(spinner, False, False, 0)
+        row.pack_start(bold(title), True, True, 0)
+        area.pack_start(row, False, False, 0)
+        area.pack_start(
+            dim(
+                "The command runs in your own terminal window and closes automatically "
+                "on success. On failure the window stays open so you can read the log.",
+                wrap=True,
+            ),
+            False,
+            False,
+            0,
+        )
+        if note:
+            area.pack_start(dim(note, wrap=True), False, False, 0)
+        self.cancel_btn = button(
+            "Cancel", tip="Stop waiting and terminate the running command"
+        )
+        bar = hbox()
+        bar.pack_end(self.cancel_btn, False, False, 0)
+        area.pack_start(bar, False, False, 0)
+
+    def connect_cancel(self, callback):
+        self.cancel_btn.connect("clicked", lambda *_: callback())

@@ -1,0 +1,9 @@
+target-version = "py312"
+extend-exclude = ["backups", "output", "mlox", "mockup", "filters", "order"]
+
+[lint]
+# House style: percent formatting, defensive blind excepts around GTK/IO.
+# Keep pyflakes + pycodestyle errors; skip stylistic rewrites.
+select = ["E4", "E7", "E9", "F"]
+# gi.require_version() must run before gi.repository imports (PyGObject rule).
+ignore = ["E402"]

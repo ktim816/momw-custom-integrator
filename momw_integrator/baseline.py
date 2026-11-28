@@ -1,0 +1,193 @@
+"""Snapshot of the clean base load order.
+
+momw-configurator --no-customizations writes openmw.cfg without applying
+removeData, removeContent, replace or insert. That result is the authoritative
+base skeleton: no custom entries can leak into it, and every base path reflects
+the folder layout currently on disk.
+
+The snapshot is stored next to the other user state so it survives restarts and
+travels with a .deb install.
+"""
+
+import json
+import os
+import time
+from pathlib import Path
+
+from .config import APP_STATE_DIR, OPENMW_CFG_PATH
+from .openmw_cfg import read_cfg
+from .text import normalize_path_part
+
+BASELINE_FILE = APP_STATE_DIR / "baseline.json"
+VERSION = 1
+
+
+def _file(pack):
+    """Per-pack snapshot path; the shared file stays for no-pack callers."""
+    if not pack:
+        return BASELINE_FILE
+    return APP_STATE_DIR / "baseline" / ("%s.json" % pack)
+
+
+def _read(path):
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if raw.get("version") != VERSION:
+        return None
+    return raw
+
+
+def norm_rel(raw):
+    parts = [normalize_path_part(p) for p in str(raw).split(os.sep)]
+    return "/".join(p for p in parts if p)
+
+
+def capture(pack, mods_dir, cfg_path=None):
+    """Snapshot the current openmw.cfg as the baseline for one pack."""
+    source = Path(cfg_path) if cfg_path else OPENMW_CFG_PATH
+    data, content = read_cfg(source)
+    root = os.path.join(mods_dir, pack) if mods_dir and pack else ""
+    payload = {
+        "version": VERSION,
+        "pack": pack,
+        "root": root,
+        "captured": int(time.time()),
+        "source": str(source),
+        "data": data,
+        "content": content,
+    }
+    # One file per pack: capturing a second list used to overwrite the first
+    # list's baseline, which is what drift detection is measured against.
+    target = _file(pack)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(str(target) + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2), "utf-8")
+    tmp.replace(target)
+    return payload
+
+
+def load(pack=None):
+    """Return the snapshot, or None when it is missing or for another pack."""
+    if pack:
+        raw = _read(_file(pack))
+        if raw is not None:
+            return raw
+        # Pre-migration snapshot: still honour it when it belongs to this pack.
+        legacy = _read(BASELINE_FILE)
+        if legacy is not None and legacy.get("pack") == pack:
+            return legacy
+        return None
+    raw = _read(BASELINE_FILE)
+    if raw is not None:
+        return raw
+    folder = APP_STATE_DIR / "baseline"
+    newest = None
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        candidate = _read(path)
+        if candidate is not None and (
+            newest is None
+            or candidate.get("captured", 0) > newest.get("captured", 0)
+        ):
+            newest = candidate
+    return newest
+
+
+def base_lists(baseline, mods_dir):
+    """Split a snapshot into base paths and base content names."""
+    if not baseline:
+        return [], []
+    root = baseline.get("root") or ""
+    prefix = (root + os.sep) if root else None
+    mods_prefix = (mods_dir + os.sep) if mods_dir else None
+    paths, seen = [], set()
+    for p in baseline.get("data", []):
+        if prefix and p.startswith(prefix):
+            if p not in seen:
+                seen.add(p)
+                paths.append(p)
+        elif mods_prefix and not p.startswith(mods_prefix):
+            # Vanilla Morrowind Data Files: base, and first in the cfg.
+            if p not in seen:
+                seen.add(p)
+                paths.insert(0, p)
+    return paths, list(baseline.get("content", []))
+
+
+def stale_paths(baseline):
+    """Baseline entries whose folder no longer exists on disk."""
+    if not baseline:
+        return []
+    return [p for p in baseline.get("data", []) if not os.path.isdir(p)]
+
+
+def age_text(baseline):
+    if not baseline:
+        return "no baseline captured yet"
+    stamp = baseline.get("captured") or 0
+    if not stamp:
+        return "baseline captured (unknown time)"
+    return "baseline from " + time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp))
+
+
+def rel_keys(base_paths, root):
+    """Precomputed (normalized relative key, full path) pairs.
+
+    Building this is the expensive half of rule validation; the caller caches it
+    so a checkbox toggle does not re-normalize a thousand paths.
+    """
+    out = []
+    for p in base_paths:
+        key = norm_rel(os.path.relpath(p, root)) if root else norm_rel(p)
+        out.append((key, p))
+    return out
+
+
+def covering_keys(key):
+    """Every contiguous component range of a normalized relative key.
+
+    A removeData rule covers a path when it names any such range: the whole
+    path, a leading prefix, or a bare mod folder without its category.
+    """
+    parts = [p for p in key.split("/") if p]
+    out = set()
+    for i in range(len(parts)):
+        for j in range(i + 1, len(parts) + 1):
+            out.add("/".join(parts[i:j]))
+    return out
+
+
+def rule_index(base_paths, root, rel=None):
+    """Map every covering key to the paths it covers. Built once, then O(1)."""
+    pairs = rel if rel is not None else rel_keys(base_paths, root)
+    index = {}
+    for key, full in pairs:
+        for ck in covering_keys(key):
+            index.setdefault(ck, []).append(full)
+    return index
+
+
+def validate_rules(rules, base_paths, root, rel=None, index=None):
+    """Resolve removeData rules against the baseline using suffix semantics."""
+    prefix = (root + os.sep) if root else ""
+    if index is None:
+        index = rule_index(base_paths, root, rel)
+    out = []
+    for rule in rules:
+        nr = norm_rel(rule)
+        if not nr:
+            continue
+        matches = index.get(nr, [])
+        out.append(
+            {
+                "rule": rule,
+                "key": nr,
+                "matches": matches,
+                "stale": not matches,
+                "resolved": matches[0] if matches else (prefix + str(rule)),
+            }
+        )
+    return out

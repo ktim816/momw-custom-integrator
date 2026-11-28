@@ -1,0 +1,166 @@
+"""Pack model helpers: base path resolution and plugin-home cache reads. GTK-free."""
+
+import os
+from pathlib import Path
+
+from . import baseline, replacements
+
+
+def base_paths_for(packs, mods_dir, name, cfg_data, cfg_content):
+    """Root and base lists for one pack: baseline first, cfg prefix fallback."""
+    ml = next((m for m in packs if m.name == name), None)
+    root_dir = ml.root if ml and ml.root else (mods_dir or str(Path.home()))
+    prefix = root_dir + os.sep
+    mods_prefix = (mods_dir + os.sep) if mods_dir else None
+    snap = baseline.load(name)
+    base_paths, base_content = baseline.base_lists(snap, mods_dir)
+    if not base_paths:
+        seen_base = set()
+        for p in cfg_data:
+            if p.startswith(prefix):
+                if p not in seen_base:
+                    seen_base.add(p)
+                    base_paths.append(p)
+            elif mods_prefix and not p.startswith(mods_prefix):
+                if p not in seen_base:
+                    seen_base.add(p)
+                    base_paths.insert(0, p)
+        base_content = list(cfg_content)
+    return root_dir, snap, base_paths, base_content
+
+
+def homes_from_cache(custom_cache, pack):
+    """Rebuild plugin locations from both persisted scan caches.
+
+    custom_scan covers custom/ only; base folders are enumerated by
+    scan_plugin_homes into its own store. Reading just the first one left base
+    plugins without homes until a background scan finished, so blocking a base
+    path could not find the plugins living inside it.
+    """
+    import json
+    from pathlib import Path
+
+    from . import config
+    from .custom_scan import RULES_VERSION
+
+    homes = {}
+    for entry in (custom_cache.get("mods") or {}).values():
+        for low, dirs in (entry.get("homes") or {}).items():
+            homes.setdefault(low, []).extend(dirs)
+
+    raw = {}
+    if pack:
+        store = (
+            Path(config.STATE_FILE).parent / "base-plugin-homes" / (pack + ".json")
+        )
+        try:
+            raw = json.loads(store.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = {}
+    if isinstance(raw, dict) and raw.get("rules_version") == RULES_VERSION:
+        for folder, entry in (raw.get("dirs") or {}).items():
+            for name in entry.get("plugins") or []:
+                homes.setdefault(name.lower(), []).append(folder)
+    return homes
+
+
+def build_model(name, packs, mods_dir, settings_data, cfg_data, cfg_content,
+                remove_data, remove_content, replace_pairs, custom_lists,
+                old_model, pending):
+    """Assemble the pack model dict: base skeleton + custom + effective blacklists.
+
+    Returns (root_dir, replace_index, model). ensure() registers discovered entries
+    in custom_lists (memory-only); plugin_homes is reused by reference from old_model.
+    """
+    root_dir, snap, base_paths, base_content = base_paths_for(
+        packs, mods_dir, name, cfg_data, cfg_content
+    )
+    prefix = root_dir + os.sep
+    mods_prefix = (mods_dir + os.sep) if mods_dir else None
+    replace_index = replacements.build_index(replace_pairs)
+
+    # Another pack's cfg paths are not this pack's custom mods: skip every
+    # known pack root so an out-of-sync cfg cannot mix packs into the model.
+    other = set()
+    if mods_dir:
+        names = {m.name for m in packs} | set(
+            settings_data.get("configured_packs") or []
+        )
+        other = {
+            os.path.join(mods_dir, n) + os.sep
+            for n in names
+            if n not in (name, "custom", "umo")
+        }
+    custom_paths, seen_custom = [], set()
+    for p in cfg_data:
+        if p.startswith(prefix):
+            continue
+        if mods_prefix and not p.startswith(mods_prefix):
+            continue
+        if any(p.startswith(pp) for pp in other):
+            continue
+        if p not in seen_custom:
+            seen_custom.add(p)
+            custom_paths.append(p)
+    custom_paths.extend(sorted(custom_lists.all(True) - seen_custom))
+
+    homes = (
+        old_model["plugin_homes"]
+        if old_model and old_model.get("name") == name
+        else {}
+    )
+    if not homes:
+        homes = homes_from_cache(custom_lists.cache, name)
+    custom_names = {n.lower() for n in custom_lists.all(False)}
+    for plugin, dirs in homes.items():
+        # plugin_homes covers base folders as well now, the vanilla Data Files
+        # among them. Only a home inside the modding tree but outside this
+        # pack's prefix makes a plugin custom; testing the prefix alone moved
+        # Morrowind.esm, Tribunal.esm and Bloodmoon.esm out of Base Plugins.
+        if any(
+            (not mods_prefix or d.startswith(mods_prefix))
+            and not d.startswith(prefix)
+            for d in dirs
+        ):
+            custom_names.add(plugin)
+
+    base_plugins, custom_plugins = [], []
+    for n in base_content:
+        (custom_plugins if n.lower() in custom_names else base_plugins).append(n)
+    for n in cfg_content:
+        if n.lower() in custom_names and n not in custom_plugins:
+            custom_plugins.append(n)
+    custom_plugins = sorted(set(custom_plugins) | custom_lists.all(False))
+
+    for p in custom_paths:
+        custom_lists.ensure(True, p)
+    for n in custom_plugins:
+        custom_lists.ensure(False, n)
+
+    disk_data = list(remove_data)
+    disk_content = list(remove_content)
+    disk_off_paths = sorted(custom_lists.off[True])
+    disk_off_plugins = sorted(custom_lists.off[False])
+
+    model = {
+        "name": name,
+        "root_dir": root_dir,
+        "baseline": snap,
+        "base_content": base_content,
+        "base_paths": base_paths,
+        "custom_paths": custom_paths,
+        "base_plugins": base_plugins,
+        "custom_plugins": custom_plugins,
+        "remove_data": pending.effective("remove_data", disk_data),
+        "remove_content": pending.effective("remove_content", disk_content),
+        "disk_remove_data": disk_data,
+        "disk_remove_content": disk_content,
+        "custom_off_paths": set(pending.effective("custom_paths", disk_off_paths)),
+        "custom_off_plugins": set(
+            pending.effective("custom_plugins", disk_off_plugins)
+        ),
+        "disk_off_paths": disk_off_paths,
+        "disk_off_plugins": disk_off_plugins,
+        "plugin_homes": homes,
+    }
+    return root_dir, replace_index, model

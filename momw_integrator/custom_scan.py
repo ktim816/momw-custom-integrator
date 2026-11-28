@@ -1,0 +1,271 @@
+"""Discover custom data paths and plugins under custom/ and custom/umo/.
+
+Scanning is incremental: each top-level mod folder gets a cheap change
+signature (its own mtime plus the mtimes of its immediate subdirectories).
+Folders whose signature matches the cached one are not walked at all - their
+previous result is reused. First run walks everything; later runs walk only
+what changed, and nothing when nothing changed.
+
+RULES_VERSION must be bumped whenever detection rules change (new resource
+folder names, new plugin extensions). A mismatch invalidates the whole cache,
+otherwise unchanged folders would keep returning results produced by the old
+rules.
+"""
+
+import os
+import time
+from collections import defaultdict
+from pathlib import Path
+
+RULES_VERSION = 3
+
+RESOURCE_DIRS = {
+    "meshes",
+    "textures",
+    "icons",
+    "bookart",
+    "sound",
+    "music",
+    "video",
+    "fonts",
+    "shaders",
+    "l10n",
+    "scripts",
+    "mwse",
+    "splash",
+    "grass",
+    # OpenMW / S3maphore music playlists: a patch may ship nothing else.
+    "playlists",
+    # OpenMW UI layouts. A mod may ship nothing else: Larger MiniMap keeps its
+    # layout under vfs/mygui, and without this name vfs looks empty, so the whole
+    # mod is dropped from the scan.
+    "mygui",
+}
+PLUGIN_EXT = {".esp", ".esm", ".omwaddon", ".omwgame", ".omwscripts"}
+IGNORE_DIRS = {"__macosx", ".git", ".svn", ".hg", "dump", "ww"}
+MAX_DEPTH = 7
+
+
+def mod_dirs(mods_dir):
+    """Mod folders live at custom/<Mod> and custom/umo/<Mod>."""
+    base = Path(mods_dir) / "custom"
+    out, seen = [], set()
+    for parent in (base, base / "umo"):
+        if not parent.is_dir():
+            continue
+        try:
+            with os.scandir(parent) as it:
+                for entry in it:
+                    try:
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
+                    except OSError:
+                        continue
+                    if entry.name.lower() in IGNORE_DIRS or entry.name == "umo":
+                        continue
+                    real = os.path.realpath(entry.path)
+                    if real in seen:
+                        continue
+                    seen.add(real)
+                    out.append(entry.path)
+        except OSError:
+            continue
+    return sorted(out)
+
+
+def fingerprint(mod_root):
+    """Cheap change signature: the mod dir plus its immediate subdirectories."""
+    try:
+        newest = os.stat(mod_root).st_mtime
+    except OSError:
+        return 0.0
+    try:
+        with os.scandir(mod_root) as it:
+            for entry in it:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        newest = max(newest, entry.stat(follow_symlinks=False).st_mtime)
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return newest
+
+
+def _inspect(directory):
+    """Return (plugin_names, has_resource_dir) for one directory."""
+    plugins, resource = [], False
+    try:
+        with os.scandir(directory) as it:
+            for entry in it:
+                name = entry.name
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        if name.lower() in RESOURCE_DIRS:
+                            resource = True
+                    elif entry.is_file(follow_symlinks=False):
+                        if os.path.splitext(name)[1].lower() in PLUGIN_EXT:
+                            plugins.append(name)
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return plugins, resource
+
+
+def scan_mod(mod_root):
+    """Walk one mod folder. Returns (paths, names_by_lower, homes)."""
+    paths = set()
+    homes = defaultdict(list)
+    names = {}
+    stack = [(mod_root, 0)]
+    while stack:
+        current, depth = stack.pop()
+        plugins, resource = _inspect(current)
+        if plugins or resource:
+            norm = os.path.normpath(current)
+            paths.add(norm)
+            for name in plugins:
+                low = name.lower()
+                homes[low].append(norm)
+                names[low] = name
+        if depth >= MAX_DEPTH:
+            continue
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
+                    except OSError:
+                        continue
+                    low = entry.name.lower()
+                    if low in IGNORE_DIRS or low in RESOURCE_DIRS:
+                        continue
+                    if entry.name.startswith("._"):
+                        continue
+                    stack.append((entry.path, depth + 1))
+        except OSError:
+            continue
+    return sorted(paths), names, dict(homes)
+
+
+def scan_incremental(mods_dir, cache=None, progress=None):
+    """Walk only changed mod folders.
+
+    Returns (paths, plugins, homes, cache, changed, total).
+    """
+    cache = dict(cache or {})
+    if cache.get("rules_version") != RULES_VERSION:
+        # Detection rules changed: cached results may miss newly recognised
+        # resource folders, so walk everything once.
+        cache = {}
+    mods = dict(cache.get("mods") or {})
+    roots = mod_dirs(mods_dir)
+    total = len(roots)
+    live, changed = set(), 0
+    all_paths, all_names = set(), {}
+    all_homes = defaultdict(list)
+
+    for index, root in enumerate(roots):
+        key = os.path.normpath(root)
+        live.add(key)
+        fp = fingerprint(root)
+        entry = mods.get(key)
+        if entry and fp and entry.get("fp") == fp:
+            paths = entry.get("paths") or []
+            names = entry.get("names") or {}
+            homes = entry.get("homes") or {}
+        else:
+            paths, names, homes = scan_mod(root)
+            mods[key] = {"fp": fp, "paths": paths, "names": names, "homes": homes}
+            changed += 1
+        all_paths.update(paths)
+        all_names.update(names)
+        for low, dirs in homes.items():
+            all_homes[low].extend(dirs)
+        if progress:
+            progress(index + 1, total)
+
+    for key in list(mods):
+        if key not in live:
+            del mods[key]
+
+    cache["mods"] = mods
+    cache["rules_version"] = RULES_VERSION
+    cache["scanned_at"] = time.time()
+    return (
+        sorted(all_paths),
+        sorted(all_names.values()),
+        dict(all_homes),
+        cache,
+        changed,
+        total,
+    )
+
+
+def scan_custom(mods_dir, progress=None):
+    """Full walk, ignoring any cache. Kept for forced rescans and CLI use."""
+    paths, plugins, homes, _cache, _changed, _total = scan_incremental(
+        mods_dir, None, progress
+    )
+    return paths, plugins, homes
+
+
+def custom_summary(cl):
+    """One-line index status built from the persisted custom scan state."""
+    stamp = cl.cache.get("scanned_at") or 0
+    when = (
+        time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp)) if stamp else "never"
+    )
+    return (
+        "%d custom paths, %d plugins (%d disabled) - %d mod folder(s) cached, "
+        "last scan: %s."
+        % (
+            len(cl.all(True)),
+            len(cl.all(False)),
+            len(cl.off[True]) + len(cl.off[False]),
+            len(cl.cache.get("mods") or {}),
+            when,
+        )
+    )
+
+
+def reset_cache(cl):
+    """Drop the signature cache so every folder is walked again."""
+    cl.cache = {"scanned_at": 0, "rules_version": 0, "mods": {}}
+    cl.flush()
+
+
+def apply_scan(cl, result, model=None, active_name=None):
+    """Apply a scan_incremental result to the custom state and merge plugin homes.
+
+    flush() lands before the homes merge; the caller runs follow_path_blocks after
+    this returns (only when merged). Returns (merged, note); the GUI appends the
+    fresh-batch suffix from screen state.
+    """
+    paths, plugins, homes, cache, changed, total = result
+    cl.cache = cache
+    cl.prune_paths(set(paths))
+    cl.prune_plugins(set(plugins))
+    for p in paths:
+        cl.ensure(True, p)
+    for name in plugins:
+        cl.ensure(False, name)
+    cl.flush()
+    merged = False
+    if model and model.get("name") == active_name:
+        merged_homes = dict(model["plugin_homes"])
+        merged_homes.update(homes)
+        model["plugin_homes"] = merged_homes
+        merged = True
+    if changed:
+        note = (
+            "Custom scan: %d of %d folder(s) changed, %d paths, %d plugins."
+            % (changed, total, len(paths), len(plugins))
+        )
+    else:
+        note = (
+            "Custom scan: nothing changed in %d folder(s), cache reused." % total
+        )
+    return merged, note

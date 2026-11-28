@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.venv/
+backups/
+*.bak
+*.bak[0-9]*
+*.orig
+*.rej
+.qwen/*
+!.qwen/commands/
+
+# Local convenience symlinks into ~/.config - never publish
+/momw-customizations.toml
+/openmw.cfg
+
+# Generated cfg output contains absolute local paths
+output/
+
+# Machine-specific pyright paths; copy pyrightconfig.example.json to start
+pyrightconfig.json

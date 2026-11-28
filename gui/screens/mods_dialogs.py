@@ -186,8 +186,9 @@ class RebuildPromptDialog(Gtk.Dialog):
         super().__init__(
             title="Rebuild Config?", transient_for=app.win, modal=True
         )
-        self.set_default_size(420, 280)
+        self.set_default_size(420, 270)
         self.set_resizable(True)
+        self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         later = button(
             "Later",
             tip="Postpone the rebuild; the pack card keeps the Rebuild needed chip",

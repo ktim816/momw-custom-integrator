@@ -104,27 +104,6 @@ def _merge_removals(text, key, values, list_name=None):
     return text[:start] + _merge_chunk(text[start:end], key, values) + text[end:]
 
 
-def _infer_list(grouped_data, grouped_plugins, blocks):
-    """Pick the pack the generated inserts belong to.
-
-    run() does not pass a pack name, and defaulting to the first block would write
-    one pack's inserts into another once a second list exists. Insert values carry
-    absolute paths, so the pack folder in them identifies the target.
-    """
-    names = [b[0] for b in blocks if b[0]]
-    if len(names) <= 1:
-        return names[0] if names else None
-    scores = {n: 0 for n in names}
-    for items in list(grouped_data.values()) + list(grouped_plugins.values()):
-        for item in items:
-            text = str(item).replace("\\", "/")
-            for n in names:
-                if "/" + n + "/" in text:
-                    scores[n] += 1
-    best = max(names, key=lambda n: scores[n])
-    return best if scores[best] else names[0]
-
-
 def build_toml(
     grouped_data, grouped_plugins, unresolved, remove_data=(), remove_content=(),
     list_name=None
@@ -142,8 +121,6 @@ def build_toml(
         text = ""
 
     blocks = _blocks(text)
-    if not list_name:
-        list_name = _infer_list(grouped_data, grouped_plugins, blocks)
     span = next((b for b in blocks if b[0] == list_name), None) if list_name else None
     if span is None and not list_name:
         span = _pick_span(blocks, None)

@@ -28,22 +28,28 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 from gui.screens.mods_dialogs import DropCellRenderer, MergeDialog
 from gui.screens.mods_state import (
+    GROUP_BY_TITLE,
     KIND_TAB,
     L_ACT,
     L_BG,
     L_FG,
+    L_HEADER,
     L_IDX,
     L_INCONS,
+    L_NAME,
     L_ON,
     L_STATE,
     TABS,
     T_BG,
     T_FG,
+    T_HEADER,
     T_INCONS,
     T_KEY,
+    T_NAME,
     T_ON,
     T_STATE,
 )
+from gui.screens.rule_migration import MARKER_WIDTH
 from gui.screens.mods_view import ModsView
 from gui.widgets import (
     button,
@@ -102,6 +108,9 @@ class ModsScreen(ModsView, Gtk.Box):
         self.nodes = {key: [] for key, _t in TABS}
         self.fresh_paths = set()
         self.fresh_plugins = set()
+        self.collapsed_groups = set()
+        self._fold_last = None
+        self._fold_last_time = 0
         self.rule_report = []
         self.undo_stack = []
         self.configured = False
@@ -262,7 +271,44 @@ class ModsScreen(ModsView, Gtk.Box):
     # ---------- pages ----------
 
 
+    def _fold_click(self, tree, event, key):
+        """Left-click on a group arrow (or double-click on its row) folds it."""
+        found = tree.get_path_at_pos(int(event.x), int(event.y))
+        if not found:
+            return False
+        path, column, cell_x, _cell_y = found
+        page = self.pages[key]
+        if column is not page["name_col"]:
+            return False
+        model = tree.get_model()
+        it = model.get_iter(path)
+        is_tree = page["is_tree"]
+        if not model.get_value(it, T_HEADER if is_tree else L_HEADER):
+            return False
+        on_arrow = cell_x <= MARKER_WIDTH + 6
+        double = event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS
+        if not (on_arrow or double):
+            return False
+        name = model.get_value(it, T_NAME if is_tree else L_NAME)
+        group = GROUP_BY_TITLE.get(name)
+        if group is None:
+            return False
+        mark = (key, group)
+        # A double-click sends two presses; without the guard the second undo
+        # the first, exactly as in RuleAdaptDialog.
+        if mark == self._fold_last and event.time - self._fold_last_time < 320:
+            return True
+        self._fold_last, self._fold_last_time = mark, event.time
+        if mark in self.collapsed_groups:
+            self.collapsed_groups.discard(mark)
+        else:
+            self.collapsed_groups.add(mark)
+        self._invalidate(key)
+        return True
+
     def _click(self, tree, event, key):
+        if event.button == 1:
+            return self._fold_click(tree, event, key)
         if event.button != 3:
             return False
         found = tree.get_path_at_pos(int(event.x), int(event.y))

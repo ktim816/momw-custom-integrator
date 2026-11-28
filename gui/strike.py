@@ -24,7 +24,8 @@ class StrikeCellRenderer(Gtk.CellRendererText):
     an inherited implementation measured the parent's text property and returned a
     single line - the replacement line was then drawn outside the cell and clipped.
 
-    Markup is not interpreted: callers set `lines`, `strike_first` and `bold`.
+    Markup is not interpreted: callers set `lines`, `strike_first`, `bold`
+    and `italic`.
     """
 
     def __init__(self):
@@ -32,6 +33,7 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         self.lines = []
         self.strike_first = False
         self.bold = False
+        self.italic = False
         self.line_gap = 4
         self.ellipsize = Pango.EllipsizeMode.MIDDLE
         self.set_property("yalign", 0.0)
@@ -39,10 +41,13 @@ class StrikeCellRenderer(Gtk.CellRendererText):
     def _layout(self, widget, text, width):
         layout = widget.create_pango_layout(text)
         layout.set_ellipsize(self.ellipsize)
-        if self.bold:
+        if self.bold or self.italic:
             desc = widget.get_style_context().get_font(Gtk.StateFlags.NORMAL)
             desc = desc.copy() if desc is not None else Pango.FontDescription()
-            desc.set_weight(Pango.Weight.BOLD)
+            if self.bold:
+                desc.set_weight(Pango.Weight.BOLD)
+            if self.italic:
+                desc.set_style(Pango.Style.ITALIC)
             layout.set_font_description(desc)
         if width > 0:
             layout.set_width(width * Pango.SCALE)

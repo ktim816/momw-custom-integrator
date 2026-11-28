@@ -9,6 +9,13 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango
 
+from gui.screens.rule_migration import (
+    ARROW_OPEN,
+    ARROW_SHUT,
+    MARKER_HEIGHT,
+    MARKER_WIDTH,
+)
+from gui.strike import StrikeCellRenderer
 from gui.widgets import (
     bold,
     dim,
@@ -22,6 +29,7 @@ from momw_integrator.theme import C
 from typing import TYPE_CHECKING, Any
 
 from gui.screens.mods_state import (
+    GROUP_BY_TITLE,
     GROUP_NEW,
     GROUP_TITLE,
     HINTS,
@@ -188,19 +196,24 @@ class ModsView(ModsState):
             on_col.set_alignment(0.5)
             tree.append_column(on_col)
 
-            nr = Gtk.CellRendererText()
-            nr.set_property("ellipsize", Pango.EllipsizeMode.MIDDLE)
+            nr = StrikeCellRenderer()
+            nr.ellipsize = Pango.EllipsizeMode.MIDDLE
             base_title = "Mod folder" if is_tree else "Plugin"
-            # No weight binding: tree rows use the same face as the flat lists.
+            # The fixed marker slot keeps group and element text on one vertical;
+            # bold/italic are set per row in the data funcs, never via markup.
+            marker = Gtk.CellRendererPixbuf()
+            marker.set_fixed_size(MARKER_WIDTH, MARKER_HEIGHT)
+            name_col = Gtk.TreeViewColumn(base_title)
+            name_col.pack_start(marker, False)
+            name_col.pack_start(nr, True)
             if is_tree:
-                name_col = Gtk.TreeViewColumn(
-                    base_title, nr, text=T_NAME, foreground=T_FG, background=T_BG  # pyright: ignore[reportCallIssue]
-                )
+                name_col.add_attribute(nr, "foreground", T_FG)
+                name_col.add_attribute(nr, "background", T_BG)
             else:
-                name_col = Gtk.TreeViewColumn(
-                    base_title, nr, text=L_NAME, foreground=L_FG, background=L_BG  # pyright: ignore[reportCallIssue]
-                )
-            name_col.set_cell_data_func(nr, self._locked_tint, (is_tree, tree))
+                name_col.add_attribute(nr, "foreground", L_FG)
+                name_col.add_attribute(nr, "background", L_BG)
+            name_col.set_cell_data_func(marker, self._group_marker, (is_tree, key))
+            name_col.set_cell_data_func(nr, self._name_state, (is_tree, tree))
             name_col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
             name_col.set_fixed_width(360)
             name_col.set_expand(True)
@@ -213,19 +226,19 @@ class ModsView(ModsState):
             page["name_col"] = name_col
             page["name_title"] = base_title
 
-            sr = Gtk.CellRendererText()
-            sr.set_property("ellipsize", Pango.EllipsizeMode.END)
+            sr = StrikeCellRenderer()
+            sr.ellipsize = Pango.EllipsizeMode.END
+            state_col = Gtk.TreeViewColumn("State")
+            state_col.pack_start(sr, True)
             if is_tree:
-                state_col = Gtk.TreeViewColumn(
-                    "State", sr, text=T_STATE, foreground=T_FG, background=T_BG  # pyright: ignore[reportCallIssue]
-                )
+                state_col.add_attribute(sr, "foreground", T_FG)
+                state_col.add_attribute(sr, "background", T_BG)
                 state_col.add_attribute(sr, "xalign", T_XALIGN)
             else:
-                state_col = Gtk.TreeViewColumn(
-                    "State", sr, text=L_STATE, foreground=L_FG, background=L_BG  # pyright: ignore[reportCallIssue]
-                )
+                state_col.add_attribute(sr, "foreground", L_FG)
+                state_col.add_attribute(sr, "background", L_BG)
                 state_col.add_attribute(sr, "xalign", L_XALIGN)
-            state_col.set_cell_data_func(sr, self._locked_tint, (is_tree, tree))
+            state_col.set_cell_data_func(sr, self._state_state, (is_tree, tree))
             state_col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
             state_col.set_fixed_width(172)
             state_col.set_resizable(True)
@@ -267,6 +280,32 @@ class ModsView(ModsState):
                 fg = model.get_value(it, L_FG)
                 bg = model.get_value(it, L_BG)
             cell.set_property("foreground", _dim_hex(tree, fg, bg, LOCKED_DIM))
+
+    def _group_marker(self, _column, cell, model, it, data):
+            is_tree, key = data
+            if not model.get_value(it, T_HEADER if is_tree else L_HEADER):
+                cell.set_property("pixbuf", None)
+                return
+            name = model.get_value(it, T_NAME if is_tree else L_NAME)
+            group = GROUP_BY_TITLE.get(name)
+            shut = (key, group) in self.collapsed_groups
+            cell.set_property("pixbuf", ARROW_SHUT if shut else ARROW_OPEN)
+
+    def _name_state(self, column, cell, model, it, data):
+            is_tree, _tree = data
+            header = model.get_value(it, T_HEADER if is_tree else L_HEADER)
+            cell.lines = [model.get_value(it, T_NAME if is_tree else L_NAME)]
+            cell.bold = bool(header)
+            cell.italic = False
+            self._locked_tint(column, cell, model, it, data)
+
+    def _state_state(self, column, cell, model, it, data):
+            is_tree, _tree = data
+            header = model.get_value(it, T_HEADER if is_tree else L_HEADER)
+            cell.lines = [model.get_value(it, T_STATE if is_tree else L_STATE)]
+            cell.bold = False
+            cell.italic = bool(header)
+            self._locked_tint(column, cell, model, it, data)
 
     def _open_state_pop(self, key):
             page = self.pages[key]
@@ -567,6 +606,8 @@ class ModsView(ModsState):
                                 True,
                             ],
                         )
+                    if (key, want) in self.collapsed_groups:
+                        continue
                     emit(node, None)
                 for text in expanded:
                     tree.expand_row(Gtk.TreePath.new_from_string(text), False)
@@ -621,6 +662,8 @@ class ModsView(ModsState):
                                 True,
                             ]
                         )
+                    if (key, want) in self.collapsed_groups:
+                        continue
                     if i not in visible:
                         continue
                     fg, bg = self._plugin_colors(r)

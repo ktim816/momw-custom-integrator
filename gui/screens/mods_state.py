@@ -64,6 +64,8 @@ GROUP_OLD = "existing"
 
 GROUP_TITLE = {GROUP_NEW: "New mods", GROUP_OLD: "Existing mods"}
 
+GROUP_BY_TITLE = {title: group for group, title in GROUP_TITLE.items()}
+
 VANILLA_MASTERS = {"morrowind.esm", "tribunal.esm", "bloodmoon.esm"}
 
 KIND_TAB = {
@@ -99,6 +101,7 @@ class ModsState:
     nodes: dict
     fresh_paths: set
     fresh_plugins: set
+    collapsed_groups: set
     rule_report: list
     _categories_cache: tuple | None
 

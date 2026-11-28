@@ -89,7 +89,15 @@ PATH is never forwarded across the boundary: /app/bin does not exist on the host
 
 terminal.classify_outcome(title, code, error, artifact_changed, partial_ok, verdict)
 is the job decision ladder; _run_terminal computes lazy partial/verdict then maps
-ok/warn->on_ok, cancelled/fail->refresh_all. _check reads only the exit.code
+ok/warn->on_ok, cancelled/fail->refresh_all. Narrow validator tolerance (brief
+08B): a non-zero exit is ok only when the log verdict (run_log.configurator_ok:
+load-order line + at most an OpenMW-Validator finding, no CFG_FATALS) AND the
+openmw.cfg artifact actually changed (commands.cfg_file + artifact_stamp, passed
+as artifact= by both configurator runs). A changed artifact with an empty verdict
+stays fail, never warn - the tooling runs after the cfg write, so delta_plugin /
+Lumenaire / iniimporter / navmeshtool / gocoverify failures are not masked. The
+verdict text stays in the run report. Gate: tools/check_outcome_ladder.py.
+_check reads only the exit.code
 status file and never inspects self._proc, so a terminal client that exits
 immediately (gnome-terminal is a client of gnome-terminal-server) cannot end the
 job. _finish calls _cleanup(code == 0): the script is kept on failure because
@@ -151,10 +159,20 @@ freshness: rebuild-debt.json keyed by pack; Freshness/tracker()/mark_many().
   and owes nothing. Rebuild Config is the full run; its on_ok settles the debt
   (freshness.acknowledge) and does NOT promote the card. evaluate_sync stays
   identity-based: sync and debt are separate axes. The active pack's card shows
-  a Rebuild needed chip while any debt record stands; step 3 accents Rebuild
-  Config with the palette accent (CSS class rebuild-owed) until it settles.
-  Gates: tools/check_config_argv.py, tools/check_refresh_debt.py (record
-  terminal jobs, never launch; debt file redirected to a temp dir).
+  a Rebuild needed chip while any debt record stands; that chip is the ONLY
+  owed-rebuild signal - brief 08A removed the step 3 button accent (the
+  ensure_debt_style CSS / rebuild-owed class and mods.refresh_debt_highlight).
+  After Apply changes from the Sort dry-run really rewrite the TOML, brief 08C
+  opens a fixed 460 px RebuildPromptDialog (mods_dialogs.py): consent calls the
+  same app.run_configurator as the step 3 button (identical flags modal, argv,
+  outcome, debt settlement); Later/Escape postpones and owes the debt so the
+  chip reminds. Empty Apply (file already matches), cancel and a bare dry-run
+  never prompt; a _rebuild_prompt_open guard prevents stacked windows. Owner
+  decisions: trigger is the Sort Apply only (not Pending Accept); decline marks
+  the debt; any real Apply prompts regardless of which file changed.
+  Gates: tools/check_config_argv.py (also asserts the prompt argv equals the
+  button argv byte-for-byte), tools/check_refresh_debt.py (record terminal
+  jobs, never launch; debt file redirected to a temp dir).
 - A constant that no live module reads is dead even when it looks authoritative.
   config.RULE_SOURCES duplicated what rules_updater builds from GITLAB_DATA via
   rule_paths; GITLAB_DATA itself is live. Gate deletions on a consumer search
@@ -165,7 +183,8 @@ freshness: rebuild-debt.json keyed by pack; Freshness/tracker()/mark_many().
 GTK3 (show_all/pack_start/set_border_width exist). gi versions pinned first.
 ModsScreen = ModsView(ModsState) mixin composition: mods_state.py owns constants
 node/row state + data builders; mods_view.py owns page builders/filters/renderers;
-mods_dialogs.py holds MergeDialog + DropCellRenderer; mods.py keeps handlers,
+mods_dialogs.py holds MergeDialog + RebuildPromptDialog + DropCellRenderer;
+mods.py keeps handlers,
 pending tab, staged edits, sort. Mixins declare bare attribute annotations only.
 RuleAdaptDialog: flat ListStore, one 18 px marker slot serves group arrows and
 entry action glyphs so text aligns; group rows bold; fixed 607x(table 268).

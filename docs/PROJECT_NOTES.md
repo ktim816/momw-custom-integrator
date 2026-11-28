@@ -127,5 +127,13 @@ Read on demand. AGENTS.md carries the short contract; this file carries detail.
   and nothing reads it; delete the file manually once packs have their own stores.
 - _custom_scanned is write-only (set in several places, never read); drop it.
 - atomic tmp+replace is duplicated across seven modules; extract a shared writer.
-- Rejected UI ideas that must not reappear: Reason column, native TreeStore
+- - tools.py picks a tool by static candidate order (amd64 first) while the Tools
+  Pack ships amd64 and arm64 side by side: on arm64 the amd64 binary can win.
+  gocoverify/lumenaire/validator/delta_plugin have no arm64 candidate at all, and
+  commands.py:32 falls back to an amd64-only name. has_tool() only checks that a
+  path is set, so a wrong-arch pick fails at runtime instead of reporting clearly.
+- The Tools Pack ships version.txt (pack 1.58, configurator 1.28, umo 0.11.4).
+  Reading it is offline and cheaper than the GitLab tag query in momw_api.json;
+  consider it the primary version source.
+Rejected UI ideas that must not reappear: Reason column, native TreeStore
   expanders, blank-line subgroup spacing, per-field tally line.

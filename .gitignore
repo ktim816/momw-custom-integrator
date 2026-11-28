@@ -19,3 +19,9 @@ output/
 
 # Machine-specific pyright paths; copy pyrightconfig.example.json to start
 pyrightconfig.json
+
+# Packaging output
+build/
+
+# Personal workflow notes, not for publication
+docs/AGENT_PLAYBOOK.md

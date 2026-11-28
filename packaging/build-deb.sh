@@ -5,8 +5,8 @@
 # package named `gui` into site-packages would collide with anything else using
 # that name. Debian's convention for applications is a private tree under
 # /usr/lib plus a wrapper in /usr/bin: `gui` stays private and no import needs
-# rewriting. The launcher resolves its root as parent.parent, which still holds
-# inside the installed tree.
+# rewriting. The wrapper sets PYTHONPATH to the app dir and runs
+# `python3 -m momw_integrator`, so no launcher script or sys.path hack is needed.
 set -euo pipefail
 
 VERSION="${1:-0.1.0}"
@@ -40,7 +40,7 @@ find "$STAGE" -name '*.pyc' -delete
 
 cat > "$STAGE/usr/bin/momw-gui" <<'WRAPPER'
 #!/bin/sh
-exec /usr/bin/python3 /usr/lib/momw-custom-integrator/scripts/momw-gui.py "$@"
+exec env PYTHONPATH=/usr/lib/momw-custom-integrator /usr/bin/python3 -m momw_integrator "$@"
 WRAPPER
 chmod 0755 "$STAGE/usr/bin/momw-gui"
 
@@ -59,7 +59,7 @@ DESKTOP
 # umask leaves group-writable bits, which lintian flags.
 find "$STAGE" -type d -exec chmod 0755 {} +
 find "$STAGE" -type f -exec chmod 0644 {} +
-chmod 0755 "$STAGE/usr/bin/momw-gui" "$STAGE$APPDIR/scripts/momw-gui.py"
+chmod 0755 "$STAGE/usr/bin/momw-gui"
 
 SIZE=$(du -sk "$STAGE/usr" | cut -f1)
 cat > "$STAGE/DEBIAN/control" <<CONTROL

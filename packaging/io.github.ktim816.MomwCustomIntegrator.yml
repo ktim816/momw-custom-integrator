@@ -28,7 +28,7 @@ modules:
       # source validation: ostree normalizes mtimes on checkout, which would
       # invalidate a timestamp-based .pyc on every launch.
       - python3 -m compileall -q --invalidation-mode unchecked-hash /app/lib/momw-custom-integrator
-      - printf '#!/bin/sh\nexec /usr/bin/python3 /app/lib/momw-custom-integrator/scripts/momw-gui.py "$@"\n' > /app/bin/momw-gui
+      - printf '#!/bin/sh\nexec env PYTHONPATH=/app/lib/momw-custom-integrator /usr/bin/python3 -m momw_integrator "$@"\n' > /app/bin/momw-gui
       - chmod 0755 /app/bin/momw-gui
       - printf '[Desktop Entry]\nType=Application\nName=MOMW Custom Integrator\nComment=Manage Modding-OpenMW pack customizations\nExec=momw-gui\nTerminal=false\nCategories=Game;Utility;\n' > /app/share/applications/io.github.ktim816.MomwCustomIntegrator.desktop
     sources:

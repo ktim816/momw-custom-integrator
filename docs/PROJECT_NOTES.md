@@ -157,7 +157,14 @@ pending tab, staged edits, sort. Mixins declare bare attribute annotations only.
 RuleAdaptDialog: flat ListStore, one 18 px marker slot serves group arrows and
 entry action glyphs so text aligns; group rows bold; fixed 607x(table 268).
 StrikeCellRenderer (gui/strike.py) owns do_render; markup is NOT interpreted;
-set .lines / .strike_first / .bold. Hairline snapped to half pixel.
+set .lines / .strike_first / .bold / .italic. Hairline snapped to half pixel.
+Mods screen name/state columns render through StrikeCellRenderer: group names
+bold, group counts italic, per-row via _name_state/_state_state. New/Existing
+groups fold through a fixed 18 px marker slot (arrows and MARKER_WIDTH shared
+with rule_migration, never copied); native tree expanders stay for folders and
+GTK reserves their slot uniformly per level, so group and element text share
+one x. Fold state: ModsScreen.collapsed_groups, keyed (tab, group), default
+expanded, deliberately not persisted. Gate: tools/check_mods_fold.py.
 Rejected designs: third Reason column; native TreeStore expanders (indent);
 blank-line subgroup spacing; per-field tally line under the heading.
 Startup auto-update check: App.__init__ schedules _auto_update_check via

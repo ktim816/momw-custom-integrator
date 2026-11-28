@@ -299,6 +299,13 @@ The .deb is the primary format for this hardware: warm first idle 0.37s.
   source too, so it is NOT packaging and NOT the host-spawn shim. SIGTERM is not
   the kernel OOM killer (that sends SIGKILL): suspect a userspace OOM daemon
   (earlyoom/nohang) or a configurator timeout. See goals/01-delta-plugin-sigterm.md.
+- Custom inserts can carry two casings of one plugin name ("Logs on Fire.esp" and
+  "logs on Fire.esp" both land in the insertBlock after RP_fireflies.ESP): the scan
+  registers each casing as a separate known plugin and pipeline.run inserts both.
+  They are distinct content lines, not the exact duplicate delta_plugin rejects,
+  but on a case-sensitive filesystem one casing may fail to resolve. Surfaced by
+  tools/check_duplicate_content.py as a case-collision hint; dedupe custom plugin
+  names case-insensitively, keeping one canonical casing. Out of scope for brief 04.
 
 Rejected UI ideas that must not reappear: Reason column, native TreeStore
 expanders, blank-line subgroup spacing, per-field tally line.

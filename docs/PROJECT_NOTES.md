@@ -141,7 +141,7 @@ freshness: rebuild-debt.json keyed by pack; Freshness/tracker()/mark_many().
 - current_list() is the persisted UI selection, not derived from cfg; after a
   pack switch the two diverge until Refresh & Rebuild. session.PackSession owns
   every active_list write; app._require_sync() gates Apply/Adapt/Sort on the
-  live verdict (session.evaluate_sync, shared with scripts/check_switch.py).
+  live verdict (session.evaluate_sync, shared with tools/check_switch.py).
 - A constant that no live module reads is dead even when it looks authoritative.
   config.RULE_SOURCES duplicated what rules_updater builds from GITLAB_DATA via
   rule_paths; GITLAB_DATA itself is live. Gate deletions on a consumer search
@@ -167,7 +167,7 @@ blank-line subgroup spacing; per-field tally line under the heading.
   /usr/bin/momw-gui wrapper and a .desktop entry. Rationale: the repo has two
   top-level packages and `gui` is too generic for site-packages; a private app
   dir avoids rewriting ~150 imports.
-- packaging/build-deb.sh stages gui/, momw_integrator/, scripts/ and docs (minus
+- packaging/build-deb.sh stages gui/, momw_integrator/, tools/ and docs (minus
   the personal playbook), normalizes modes to 0644/0755 (the builder umask leaves
   group-writable bits), and fails the build if the builder's $HOME appears in any
   staged file.
@@ -189,7 +189,7 @@ blank-line subgroup spacing; per-field tally line under the heading.
   paths are settings mlox_dir/order_dir. rules_updater resolves destinations via
   rule_paths, so downloads and reads always agree. A fallback must not guess the
   user's modding layout.
-- scripts/snapshot_state.py copies ~/.config/openmw, ~/.config/momw-custom-integrator
+- tools/snapshot_state.py copies ~/.config/openmw, ~/.config/momw-custom-integrator
   and any mlox_dir/order_dir outside the repo into backups/state/<stamp>; keeps
   the newest 10; --tag/--list/--restore. It excludes run/ (terminal scripts and
   logs, not state).
@@ -240,14 +240,14 @@ far started INSIDE Python. Measure with /usr/bin/time on a bare
 `flatpak run --command=python3 <id> -c pass`, and check portal activation
 (busctl get-property org.freedesktop.portal.Desktop ... Settings version).
 Cold cost is page cache on 8 GB RAM + HDD, plus the first launch competing with
-related-ref installation I/O. Bare Gtk.Window probe (scripts/probe_gtk_cost.py,
+related-ref installation I/O. Bare Gtk.Window probe (scratch/probe_gtk_cost.py,
 no app imports): cold gi 3.65s / show_all 0.75s vs warm 0.11s / 0.01s - 30x.
 Do NOT optimize gui/ startup or make screens lazy: warm show_all is 0.21s.
 83% of the apparent cost sat in win.show_all() and vanished once warm.
 cProfile charges C-library time to the calling Python frame's tottime, which
-inflated App.**init** to 6.3s. Use scripts/profile_lines.py (wall-clock line
-sampler, stops at first idle) and scripts/probe_gtk_cost.py instead;
-scripts/profile_startup.py only for import timing. In a sampler, the frame from
+inflated App.**init** to 6.3s. Use scratch/profile_lines.py (scratch/ is gitignored, local-only; wall-clock line
+sampler, stops at first idle) and scratch/probe_gtk_cost.py instead;
+scratch/profile_startup.py only for import timing. In a sampler, the frame from
 sys._current_frames() IS the innermost one; f_back walks toward the caller.
 Ruled out by measurement: fontconfig (263 families in 0.00s), theme CSS, icon
 lookup (faster in the sandbox), discovery, TOML reads, GitLab network.
@@ -288,11 +288,12 @@ The .deb is the primary format for this hardware: warm first idle 0.37s.
 - No app icon and no AppStream metainfo. Flathub requires metainfo, and without an
   icon the menu shows a placeholder. Metainfo needs <project_license>, blocked on
   the LICENSE choice (README still says "To be decided").
-- The GUI entry point is still scripts/momw-gui.py with a sys.path hack; the plan
-  is momw_integrator/**main**.py plus PYTHONPATH in both wrappers. Diagnostic
-  scripts may move to tools/ (tracked, referenced by Verify) and scratch/
-  (ignored); snapshot_state.py must stay tracked. Ignoring a script that README
-  or a commit's Verify line references breaks the contract for a fresh clone.
+- GUI entry point is momw_integrator/__main__.py (python3 -m momw_integrator);
+  both wrappers set PYTHONPATH to the private app dir, no sys.path hack.
+  Diagnostics live in tools/ (tracked, referenced by Verify); profilers live in
+  scratch/ (gitignored, local-only, not shipped); snapshot_state.py stays tracked
+  in tools/. A fresh clone runs the Verify tools from tools/; scratch/ profilers
+  are deliberately absent, so nothing tracked may depend on them.
 - Delta Plugin gets SIGTERM during expanded-vanilla baseline generation (~22-28s,
   varying, so not a fixed timeout) while i-heart-vanilla succeeds. Reproduces from
   source too, so it is NOT packaging and NOT the host-spawn shim. SIGTERM is not

@@ -1,8 +1,8 @@
 """Audit the customizations TOML and app state for multi-list readiness.
 
 Run from the project root:
-    python3 scripts/audit_lists.py
-    python3 scripts/audit_lists.py --mods ~/Modding/mwmods
+    python3 tools/audit_lists.py
+    python3 tools/audit_lists.py --mods ~/Modding/mwmods
 """
 
 import argparse

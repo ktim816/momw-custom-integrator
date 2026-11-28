@@ -27,7 +27,7 @@ MANUAL = {
 
 def imported_modules():
     found = set()
-    for folder in ("gui", "momw_integrator", "scripts"):
+    for folder in ("gui", "momw_integrator", "tools"):
         for path in (ROOT / folder).rglob("*.py"):
             for line in path.read_text(encoding="utf-8").splitlines():
                 hit = re.match(r"\s*(?:from|import)\s+([A-Za-z_][A-Za-z0-9_]*)", line)

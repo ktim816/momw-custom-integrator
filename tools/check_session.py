@@ -3,7 +3,7 @@
 Never calls PackSession.select() - that writes settings.json.
 
 Run from the project root:
-    python3 scripts/check_session.py
+    python3 tools/check_session.py
 """
 
 import sys

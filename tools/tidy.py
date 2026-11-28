@@ -5,8 +5,8 @@ Git is the backup now (AGENTS.md Git workflow), so this tool no longer moves
 with `git restore <path>`, not a copy. Only __pycache__ (a regenerable cache, not
 a backup) is removed. Everything else is a read-only report.
 
-    python3 scripts/tidy.py            # clean cache + report
-    python3 scripts/tidy.py --check    # exit 1 if any .bak copies exist (lint)
+    python3 tools/tidy.py            # clean cache + report
+    python3 tools/tidy.py --check    # exit 1 if any .bak copies exist (lint)
 """
 import argparse
 import ast
@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC_DIRS = [ROOT / "gui", ROOT / "momw_integrator", ROOT / "scripts"]
+SRC_DIRS = [ROOT / "gui", ROOT / "momw_integrator", ROOT / "tools"]
 NOISE = ("backups", "__pycache__", ".git")
 BAK = re.compile(r"\.bak\d*$|\.orig$|\.old$|~$")
 

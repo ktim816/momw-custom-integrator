@@ -33,7 +33,7 @@ from _paths import mods_dir, require_mods
 def _find_root(start):
     """Directory holding gui/screens/rule_migration.py.
 
-    The harness may sit in the project root or under scripts/, so the package is
+    The harness may sit in the project root or under tools/, so the package is
     searched upward rather than assumed at a fixed depth.
     """
     for candidate in [start] + list(start.parents):

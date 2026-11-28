@@ -1,8 +1,8 @@
 """Explain why one removeData rule is reported as missing while its folder exists.
 
 Run from the project root:
-    python3 scripts/diagnose_rule.py
-    python3 scripts/diagnose_rule.py --rule "ModPatches/MonosMinorModdities/..."
+    python3 tools/diagnose_rule.py
+    python3 tools/diagnose_rule.py --rule "ModPatches/MonosMinorModdities/..."
 """
 
 import argparse

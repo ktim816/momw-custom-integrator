@@ -1,7 +1,7 @@
 """Report whether the UI's pack and openmw.cfg agree, and what a switch owes.
 
 Run from the project root:
-    python3 scripts/check_switch.py
+    python3 tools/check_switch.py
 """
 
 import json

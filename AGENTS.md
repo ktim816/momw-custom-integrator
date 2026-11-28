@@ -17,7 +17,9 @@ momw_integrator/     core: pipeline, toml_writer, customizations, baseline,
                      discovery, custom_scan
 momw_integrator/rule_paths.py  live rule dirs and file names; settings first
 momw_integrator/sandbox.py     host-spawn shim; the only way to start a process
-scripts/             read-only diagnostics + GUI launcher (momw-gui.py)
+momw_integrator/__main__.py  GUI entry point: python3 -m momw_integrator
+tools/               read-only diagnostics + snapshot_state.py (tracked)
+scratch/             local-only profilers; gitignored, never shipped
 packaging/           build-deb.sh, check-deps.py, Flatpak manifest
 docs/PROJECT_NOTES.md  durable architecture facts; read before core changes
 goals/               local AI-agent briefs; gitignored, never shipped
@@ -54,11 +56,11 @@ goals/               local AI-agent briefs; gitignored, never shipped
   names. Anchor replacements on verbatim source and ast.parse() the result.
 - Repo files: git is the backup. Commit a checkpoint before a risky change;
   undo with `git restore <path>`, never with a file copy.
-- Out-of-repo state: run `python3 scripts/snapshot_state.py` before writing
+- Out-of-repo state: run `python3 tools/snapshot_state.py` before writing
   ~/.config. It also snapshots mlox_dir/order_dir when they live outside the
   repo, so rule files keep a backup git cannot give them. Diagnostics stay
   read-only (baseline.load, never capture).
-- Verify with scripts/ after every core change.
+- Verify with tools/ after every core change.
 - Deliver complete files, not fragments; the user applies them by hand.
 - GTK3 only. Pin gi.require_version Gtk/Gdk "3.0", Pango "1.0", PangoCairo "1.0"
   before imports.
@@ -66,11 +68,11 @@ goals/               local AI-agent briefs; gitignored, never shipped
 ## Verify
 
 ```
-python3 scripts/audit_lists.py              # TOML blocks + state scoping
-python3 scripts/survey_packs.py             # per-pack installed/baseline/rules
-python3 scripts/diagnose_rule.py --sweep    # exit 1 on a false "missing"
-python3 scripts/check_switch.py             # selection vs cfg verdict
-python3 scripts/check_session.py            # PackSession verdicts (read-only)
+python3 tools/audit_lists.py              # TOML blocks + state scoping
+python3 tools/survey_packs.py             # per-pack installed/baseline/rules
+python3 tools/diagnose_rule.py --sweep    # exit 1 on a false "missing"
+python3 tools/check_switch.py             # selection vs cfg verdict
+python3 tools/check_session.py            # PackSession verdicts (read-only)
 python3 packaging/check-deps.py             # every runtime dep declared
 ./packaging/build-deb.sh 0.1.0              # deb build + home-path leak gate
 ```
@@ -130,10 +132,10 @@ The body names the verify command that passed.
   files to see what changed.
 - Commit only after the relevant verify script passes. No commit on a red check.
 - One logical change per commit; never mix a refactor with a feature.
-- Out-of-repo state is NOT in git: snapshot it with `scripts/snapshot_state.py`.
+- Out-of-repo state is NOT in git: snapshot it with `tools/snapshot_state.py`.
   Never `git add` paths under ~/.config.
 - Local-only files stay untracked and out of packages: docs/AGENT_PLAYBOOK.md,
-  goals/, build/, backups/, .flatpak-builder/, pyrightconfig.json.
+  goals/, scratch/, build/, backups/, .flatpak-builder/, pyrightconfig.json.
 
 Forbidden without explicit user approval:
 `git push`, `git reset --hard`, `git clean -fd`, `git checkout .`,

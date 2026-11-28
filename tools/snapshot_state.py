@@ -5,9 +5,9 @@ the project too (settings mlox_dir/order_dir). Git backs up repo files only, so
 everything outside gets one timestamped snapshot instead of scattered copies.
 In-repo rule dirs are skipped: git already covers them.
 
-    python3 scripts/snapshot_state.py
-    python3 scripts/snapshot_state.py --list
-    python3 scripts/snapshot_state.py --restore 20261128-025406-pre-relocate
+    python3 tools/snapshot_state.py
+    python3 tools/snapshot_state.py --list
+    python3 tools/snapshot_state.py --restore 20261128-025406-pre-relocate
 """
 import argparse
 import json

@@ -31,3 +31,6 @@ docs/AGENT_PLAYBOOK.md
 
 # Local goal briefs for AI agents, not for publication
 goals/
+
+# Local-only profiling diagnostics, not for publication
+scratch/

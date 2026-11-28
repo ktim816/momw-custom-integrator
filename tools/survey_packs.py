@@ -1,7 +1,7 @@
 """Report which packs are installed and which of their rules need adapting.
 
 Run from the project root:
-    python3 scripts/survey_packs.py
+    python3 tools/survey_packs.py
 """
 
 import argparse

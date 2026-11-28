@@ -74,6 +74,7 @@ class App:
         self._remove_data = []
         self._remove_content = []
         self._job = None
+        self._last_outcome = ""
         self._loading = False
         self._packs_loaded = False
         self._mods_loaded = False
@@ -966,10 +967,10 @@ class App:
         dlg.destroy()
         return answer == Gtk.ResponseType.OK
 
-    def _confirm_config(self, pack):
+    def _confirm_config(self, pack, baseline=False):
         from gui.screens.flags import ConfiguratorFlagsDialog
 
-        dlg = ConfiguratorFlagsDialog(self, pack)
+        dlg = ConfiguratorFlagsDialog(self, pack, baseline=baseline)
         answer = dlg.run()
         dlg.destroy()
         return answer == Gtk.ResponseType.OK
@@ -1016,9 +1017,13 @@ class App:
             outcome, message = classify_outcome(
                 title, code, error, artifact_changed, partial_ok, verdict
             )
+            self._last_outcome = outcome
             self.say(message)
             if outcome in ("ok", "warn"):
                 on_ok()
+                if outcome == "warn":
+                    # Keep the warning visible over whatever on_ok reported.
+                    self.say(message)
             else:
                 self.refresh_all(keep_screen=True)
 
@@ -1193,7 +1198,7 @@ class App:
             return
         if not self._preflight_ok(pack):
             return
-        if confirm and not self._confirm_config(pack):
+        if confirm and not self._confirm_config(pack, baseline=True):
             self.say("Refresh cancelled.")
             return
         self.session.select(pack)
@@ -1226,8 +1231,7 @@ class App:
         if stale:
             note += " %d path(s) still missing on disk." % len(stale)
         self.say(note)
-        # Only the baseline run promotes the card order; the rebuild debt stands
-        # until Rebuild Config settles it (owner decision, brief 03).
+        # Only the baseline run promotes the card order (owner decision, brief 03).
         self.settings.mark_built(pack)
         self.index_scope = "custom"
         self._packs_loaded = False
@@ -1236,6 +1240,20 @@ class App:
         hook = getattr(screen, "refresh_rebuild_state", None)
         if callable(hook):
             hook()
+        # Owner decision, brief 06: owe the rebuild and move on only on a clean
+        # ok; a warn stays on step 2 with its warning and leaves debt untouched.
+        if self._last_outcome != "ok":
+            return
+        from momw_integrator import freshness
+
+        freshness.tracker().owe(pack)
+        if callable(hook):
+            hook()
+        mods = self.screens.get("mods")
+        debt_hook = getattr(mods, "refresh_debt_highlight", None)
+        if callable(debt_hook):
+            debt_hook()
+        self.goto("mods")
 
     def _after_rebuild(self, pack):
         """openmw.cfg carries the customizations again: reload and settle debt."""
@@ -1253,6 +1271,10 @@ class App:
         hook = getattr(screen, "refresh_rebuild_state", None)
         if callable(hook):
             hook()
+        mods = self.screens.get("mods")
+        debt_hook = getattr(mods, "refresh_debt_highlight", None)
+        if callable(debt_hook):
+            debt_hook()
         self.goto("mods")
 
     def run_configurator(self, pack):
@@ -1715,6 +1737,10 @@ class App:
         hook = getattr(screen, "refresh_rebuild_state", None)
         if callable(hook):
             hook()
+        mods = self.screens.get("mods")
+        debt_hook = getattr(mods, "refresh_debt_highlight", None)
+        if callable(debt_hook):
+            debt_hook()
         self.say("Mod pack changed on disk - run Refresh Config, then Rebuild Config.")
         return False
 

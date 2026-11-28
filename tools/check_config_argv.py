@@ -44,6 +44,7 @@ class TrackerStub:
     def __init__(self):
         self.attempted = []
         self.acknowledged = []
+        self.owed = {}
         self._watched = {}
 
     def poll_watched(self):
@@ -52,8 +53,15 @@ class TrackerStub:
     def mark_attempted(self, name):
         self.attempted.append(name)
 
+    def owe(self, name):
+        self.owed.setdefault(name, {"added": [], "removed": [], "attempted": True})
+
+    def pending(self):
+        return dict(self.owed)
+
     def acknowledge(self, name, root):
         self.acknowledged.append(name)
+        self.owed.pop(name, None)
 
     def is_pending(self, name):
         return False
@@ -128,12 +136,14 @@ def main():
             "the single job runs with --no-customizations",
             len(runs) == 1 and "--no-customizations" in runs[0]["command"],
         )
+        app._last_outcome = "ok"
         if runs:
             runs[0]["on_ok"]()
             pump_briefly()
         check("no second run is chained", len(runs) == 1)
         check("baseline success promotes the card", pack in app.settings["last_built"])
-        check("baseline success leaves the debt standing", not tracker.acknowledged)
+        check("baseline success owes the debt (brief 06)", pack in tracker.owed)
+        check("baseline success does not settle the debt", not tracker.acknowledged)
         check("launch marks the debt attempted", pack in tracker.attempted)
 
         print("=== Rebuild Config: full run, settles debt, no promotion")

@@ -463,23 +463,33 @@ class PacksScreen(Gtk.Box):
         from momw_integrator import freshness
 
         label = Gtk.Label(xalign=0.0)
-        delta = freshness.tracker().delta(name)
+        tracker = freshness.tracker()
+        delta = tracker.delta(name)
         added = len(delta["added"])
         removed = len(delta["removed"])
-        if not (added or removed):
+        # Refresh Config owes a rebuild with no tree delta; only the active
+        # pack's card carries that chip, delta chips stay per-pack.
+        owed = bool(tracker.pending().get(name)) and name == self.app.current_list()
+        if not (added or removed or owed):
             label.hide()
             label.set_no_show_all(True)
             return label
-        parts = []
-        if added:
-            parts.append("%d new" % added)
-        if removed:
-            parts.append("%d removed" % removed)
         label.set_markup("<b>Rebuild needed</b>")
-        label.set_tooltip_text(
-            "%s mod folder(s) changed since the last build. Run Rebuild Config on "
-            "step 3 to apply them to openmw.cfg." % ", ".join(parts)
-        )
+        if added or removed:
+            parts = []
+            if added:
+                parts.append("%d new" % added)
+            if removed:
+                parts.append("%d removed" % removed)
+            label.set_tooltip_text(
+                "%s mod folder(s) changed since the last build. Run Rebuild Config on "
+                "step 3 to apply them to openmw.cfg." % ", ".join(parts)
+            )
+        else:
+            label.set_tooltip_text(
+                "Refresh Config left openmw.cfg without customizations. Run "
+                "Rebuild Config on step 3 to apply them."
+            )
         label.set_no_show_all(True)
         label.show()
         return label

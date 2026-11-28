@@ -56,6 +56,30 @@ def ensure_card_style(widget):
     _CARD_STYLE_DONE = True
 
 
+_DEBT_STYLE_DONE = False
+
+
+def ensure_debt_style(widget):
+    """Accent for the owed Rebuild Config button, taken from the app palette."""
+    global _DEBT_STYLE_DONE
+    if _DEBT_STYLE_DONE:
+        return
+    from momw_integrator.theme import C
+
+    css = (
+        ".rebuild-owed { background-image: none; background-color: %s; "
+        "color: #ffffff; }" % C["accent"]
+    )
+    provider = Gtk.CssProvider()
+    provider.load_from_data(css.encode("utf-8"))
+    screen = Gdk.Screen.get_default()
+    assert screen is not None
+    Gtk.StyleContext.add_provider_for_screen(
+        screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
+    _DEBT_STYLE_DONE = True
+
+
 def vbox(spacing=10):
     return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
 

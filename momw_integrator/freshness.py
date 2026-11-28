@@ -143,6 +143,18 @@ class Freshness:
             record["attempted"] = True
             self._save()
 
+    def owe(self, name):
+        """Record a rebuild obligation without a tree delta.
+
+        Refresh Config leaves openmw.cfg without customizations, so a rebuild is
+        owed even when the pack tree did not move. Attempted stays True: the
+        configurator just ran, only the full pass is outstanding. An existing
+        delta record is left alone - it already owes the same rebuild.
+        """
+        if name and name not in self._pending:
+            self._pending[name] = {"added": [], "removed": [], "attempted": True}
+            self._save()
+
     def is_pending(self, name):
         """True only while a rebuild is owed and has never been attempted."""
         record = self._pending.get(name)

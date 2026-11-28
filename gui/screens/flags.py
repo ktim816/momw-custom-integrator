@@ -172,15 +172,49 @@ class UmoFlagsDialog(_SwitchDialog):
 
 
 class ConfiguratorFlagsDialog(_SwitchDialog):
-    def __init__(self, app, pack):
-        super().__init__(
-            app,
-            pack,
-            "Rebuild flags (momw-configurator)",
-            "Tool paths from the tools pack are injected automatically. "
-            "Press Run to execute.",
-            run_label="Run",
-        )
+    def __init__(self, app, pack, baseline=False):
+        self._baseline = bool(baseline)
+        if baseline:
+            title = "Refresh flags (momw-configurator)"
+            hint = (
+                "Baseline run: --no-customizations is fixed on below. Tool paths "
+                "from the tools pack are injected automatically. Press Run to "
+                "execute."
+            )
+        else:
+            title = "Rebuild flags (momw-configurator)"
+            hint = (
+                "Sorting on step 3 before this run is recommended, not required. "
+                "Tool paths from the tools pack are injected automatically. "
+                "Press Run to execute."
+            )
+        super().__init__(app, pack, title, hint, run_label="Run")
+        if baseline:
+            pin = Gtk.Grid(row_spacing=8, column_spacing=12)
+            col = vbox(spacing=0)
+            col.pack_start(bold("--no-customizations"), False, False, 0)
+            col.pack_start(
+                dim(
+                    "Fixed on: the baseline run ignores customizations so the "
+                    "clean pack order can be captured.",
+                    wrap=True,
+                ),
+                False,
+                False,
+                0,
+            )
+            pin.attach(col, 0, 0, 1, 1)
+            fixed = Gtk.Switch()
+            fixed.set_active(True)
+            fixed.set_sensitive(False)
+            fixed.set_halign(Gtk.Align.END)
+            fixed.set_valign(Gtk.Align.CENTER)
+            fixed.set_tooltip_text(
+                "Always on for Refresh Config; clearing it would turn the "
+                "baseline into a full run"
+            )
+            pin.attach(fixed, 1, 0, 1, 1)
+            self.body.pack_start(pin, False, False, 0)
         grid, self.switches = self._switch_grid(
             FLAG_HELP, app.settings.flags(pack), self._changed
         )
@@ -198,7 +232,9 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
     def _changed(self, *_):
         for flag, sw in self.switches.items():
             self.app.settings.set_flag(self.pack, flag, sw.get_active())
-        self.preview.set_text(self.app.configurator_command(self.pack))
+        self.preview.set_text(
+            self.app.configurator_command(self.pack, baseline_refresh=self._baseline)
+        )
 
     def _reset(self, *_):
         for flag, sw in self.switches.items():

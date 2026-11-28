@@ -186,7 +186,7 @@ class RebuildPromptDialog(Gtk.Dialog):
         super().__init__(
             title="Rebuild Config?", transient_for=app.win, modal=True
         )
-        self.set_default_size(340, -1)
+        self.set_default_size(480, 400)
         self.set_resizable(False)
         later = button(
             "Later",
@@ -210,7 +210,7 @@ class RebuildPromptDialog(Gtk.Dialog):
 
         area = self.get_content_area()
         area.set_spacing(8)
-        area.set_border_width(14)
+        area.set_border_width(12)
         area.pack_start(
             dim(
                 "Apply rewrote momw-customizations.toml, but openmw.cfg still "
@@ -221,10 +221,16 @@ class RebuildPromptDialog(Gtk.Dialog):
                 "pack card so you can rebuild from step 3." % pack,
                 wrap=True,
             ),
-            True,
-            True,
+            False,
+            False,
             0,
         )
+        # Empty filler gives the box its height; a small fixed gap (not border
+        # padding) separates the description from the button row.
+        area.pack_start(Gtk.Box(), True, True, 0)
+        gap = Gtk.Box()
+        gap.set_size_request(-1, 12)
+        area.pack_start(gap, False, False, 0)
         decorate_dialog(self)
         # add_action_widget and the content row are not shown by run(); without
         # show_all the modal opens as an empty title bar (buttons and body hidden).

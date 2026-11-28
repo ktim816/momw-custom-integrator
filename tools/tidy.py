@@ -85,8 +85,8 @@ def dead_report():
         print("  (none)")
 
     # Write-only self attributes: several stores, zero reads anywhere. The
-    # single-occurrence check above misses these (e.g. _custom_scanned). Private
-    # names only, to keep framework-managed public attributes out of the report.
+    # single-occurrence check above misses these. Private names only, to keep
+    # framework-managed public attributes out of the report.
     stores, loads = set(), set()
     for tree in trees.values():
         for node in ast.walk(tree):

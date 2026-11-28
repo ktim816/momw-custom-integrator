@@ -57,6 +57,7 @@ from gui.widgets import (
     vbox,
 )
 from momw_integrator.blacklist import prepare
+from momw_integrator.display_tree import label_chain
 from momw_integrator.text import norm_key, normalize_path_part
 from momw_integrator.toml_edit import commit_toml
 
@@ -958,7 +959,21 @@ class ModsScreen(ModsView, Gtk.Box):
 
     def refresh_pending(self):
         pending = self.app.pending_edits()
-        rows = pending.rows(self._base_categories())
+        # Preorder walk: children overwrite parents, so each data path maps to
+        # its deepest visible row and Target mirrors the paths tree.
+        by_path = {}
+        for key in ("base_paths", "custom_paths"):
+            for node in self.nodes.get(key, []):
+                for p in node.paths:
+                    by_path[p] = node
+        root = self.app.root_dir
+
+        def resolve(kind, value):
+            key = os.path.join(root, value) if kind == "remove_data" else value
+            node = by_path.get(key)
+            return label_chain(node) if node is not None else None
+
+        rows = pending.rows(self._base_categories(), resolve=resolve)
         self.pending_store.clear()
         for target, label, before, after, value, kind, action in rows:
             self.pending_store.append(

@@ -7,7 +7,8 @@ own relative path (rule 'ExpansionDelay' covers 'Gameplay/ExpansionDelay').
 
 Every staged edit reads the same way: Enabled -> Disabled or Disabled -> Enabled.
 The Kind column says whether the target is a Path or a Plugin, so Target can drop
-the category. Presentation keeps only the mod folder and the final subfolder.
+the category. Presentation mirrors the display tree's visible folder chain; the
+compact fallback drops transparent leaves and repeated wrappers.
 Each row also carries its (kind, action) identity, so a single staged change can
 be forgotten without touching the others or the files on disk.
 """
@@ -16,6 +17,7 @@ import json
 from pathlib import Path
 
 from .config import STATE_FILE
+from .display_tree import TRANSPARENT
 from .text import norm_key, normalize_path_part
 
 KINDS = ("remove_data", "remove_content", "custom_paths", "custom_plugins")
@@ -38,16 +40,18 @@ def _key(kind, value):
 
 
 def _compact(parts):
-    """Mod folder plus final subfolder, with repeated wrappers removed."""
+    """Visible folder chain: transparent leaves and repeated wrappers removed."""
     if not parts:
         return ""
-    kept = [parts[0]]
-    for part in parts[1:]:
-        if normalize_path_part(part) != normalize_path_part(kept[-1]):
-            kept.append(part)
-    if len(kept) > 2:
-        return kept[0] + "/" + kept[-1]
-    return "/".join(kept)
+    kept = []
+    for part in parts:
+        norm = normalize_path_part(part)
+        if norm in TRANSPARENT:
+            continue
+        if kept and norm == normalize_path_part(kept[-1]):
+            continue
+        kept.append(part)
+    return "/".join(kept) or parts[-1]
 
 
 def short_custom(path):
@@ -213,7 +217,7 @@ class PendingEdits:
                     out.append((kind, action, value))
         return out
 
-    def rows(self, categories=None):
+    def rows(self, categories=None, resolve=None):
         """(target, kind label, before, after, value, kind, action) per row."""
         out = []
         for kind, action, value in self.entries():
@@ -221,11 +225,13 @@ class PendingEdits:
             before, after = (
                 ("Enabled", "Disabled") if action == "add" else ("Disabled", "Enabled")
             )
-            if kind == "custom_paths":
-                target = short_custom(value)
-            elif kind == "remove_data":
-                target = short_base(value, categories)
-            else:
-                target = value
+            target = resolve(kind, value) if kind in PATH_KINDS and resolve else None
+            if not target:
+                if kind == "custom_paths":
+                    target = short_custom(value)
+                elif kind == "remove_data":
+                    target = short_base(value, categories)
+                else:
+                    target = value
             out.append((target, label, before, after, value, kind, action))
         return out

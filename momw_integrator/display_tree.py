@@ -131,6 +131,7 @@ class DisplayNode:
     stale: bool = field(default=False, repr=False, compare=False)
     pairs: list = field(default_factory=list, repr=False, compare=False)
     replaced: bool = field(default=False, repr=False, compare=False)
+    parent: "DisplayNode | None" = field(default=None, repr=False, compare=False)
 
     def child(
         self,
@@ -155,6 +156,7 @@ class DisplayNode:
                 locked=locked,
                 order=order,
             )
+            node.parent = self
             self.children[key] = node
         return node
 
@@ -273,6 +275,14 @@ def build_display_tree(paths, root_dir, custom=False, extra_rules=()):
 
 def flatten(root):
     return [node for node in root.walk() if node.label]
+
+
+def label_chain(node):
+    labels = []
+    while node is not None and node.label:
+        labels.append(node.label)
+        node = node.parent
+    return "/".join(reversed(labels))
 
 
 def unrepresented_rules(rules, nodes):

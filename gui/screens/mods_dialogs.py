@@ -187,8 +187,8 @@ class RebuildPromptDialog(Gtk.Dialog):
             title="Rebuild Config?", transient_for=app.win, modal=True,
             destroy_with_parent=True,
         )
-        self.set_default_size(420, 270)
-        self.set_resizable(True)
+        self.set_default_size(420, 260)
+        self.set_resizable(False)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         later = button(
             "Later",
@@ -211,8 +211,10 @@ class RebuildPromptDialog(Gtk.Dialog):
         self.add_action_widget(run, Gtk.ResponseType.OK)
 
         area = self.get_content_area()
-        area.set_spacing(8)
-        area.set_border_width(12)
+        # Tight padding keeps the content min-height under the 260 px default;
+        # a taller default would be clamped up to the wrapped body's minimum.
+        area.set_spacing(4)
+        area.set_border_width(8)
         area.pack_start(
             dim(
                 "Apply rewrote momw-customizations.toml, but openmw.cfg still "
@@ -231,7 +233,7 @@ class RebuildPromptDialog(Gtk.Dialog):
         # padding) separates the description from the button row.
         area.pack_start(Gtk.Box(), True, True, 0)
         gap = Gtk.Box()
-        gap.set_size_request(-1, 12)
+        gap.set_size_request(-1, 8)
         area.pack_start(gap, False, False, 0)
         decorate_dialog(self)
         # add_action_widget and the content row are not shown by run(); without

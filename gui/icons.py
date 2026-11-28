@@ -11,7 +11,7 @@ from gi.repository import GObject, Gtk
 
 # Standard symbolic names, present in Mint-Y, Mint-X and Adwaita alike.
 ICON_BY_LABEL = {
-    "Refresh & Rebuild": "view-refresh-symbolic",
+    "Refresh Config": "view-refresh-symbolic",
     "Apply changes": "document-save-symbolic",
     # step 1 - paths
     "Browse": "folder-symbolic",
@@ -30,7 +30,7 @@ ICON_BY_LABEL = {
     "Install": "folder-download-symbolic",
     "Remove": "user-trash-symbolic",
     # step 3 - mods
-    "Rebuild CFG": "preferences-system-symbolic",
+    "Rebuild Config": "preferences-system-symbolic",
     "Sort": "view-sort-ascending-symbolic",
     "Accept changes": "emblem-ok-symbolic",
     "Reject changes": "process-stop-symbolic",
@@ -61,7 +61,7 @@ ICON_BY_LABEL = {
 # Tried in order when the primary name is missing from the active icon theme.
 # An entry that exhausts its chain ends up with no icon rather than a blank slot.
 ICON_FALLBACKS = {
-    "Refresh & Rebuild": ("view-refresh-symbolic", "emblem-synchronizing-symbolic"),
+    "Refresh Config": ("view-refresh-symbolic", "emblem-synchronizing-symbolic"),
     "Apply changes": ("document-save-as-symbolic", "emblem-ok-symbolic"),
     "Browse": ("folder-open-symbolic", "document-open-symbolic"),
     "Auto-detect": ("system-search-symbolic",),
@@ -77,7 +77,7 @@ ICON_FALLBACKS = {
     "Download & Install": ("document-save-symbolic", "emblem-downloads-symbolic"),
     "Fetch & Install": ("document-save-symbolic", "emblem-downloads-symbolic"),
     "Install": ("document-save-symbolic", "emblem-downloads-symbolic"),
-    "Rebuild CFG": ("document-properties-symbolic",),
+    "Rebuild Config": ("document-properties-symbolic",),
     "Run": ("system-run-symbolic", "media-playback-start-symbolic"),
     "Reset to defaults": ("edit-clear-symbolic", "view-refresh-symbolic"),
     "Up": ("pan-up-symbolic",),

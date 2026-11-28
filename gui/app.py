@@ -606,7 +606,7 @@ class App:
             return True
         self.say(
             "%s blocked: %s is out of sync with openmw.cfg (%s) - "
-            "run Refresh & Rebuild on step 2."
+            "run Refresh Config on step 2."
             % (operation, status.selected or "selection", status.cfg_pack)
         )
         screen = self.screens.get("packs")
@@ -621,7 +621,7 @@ class App:
         else:
             self.say(
                 "Active pack: %s - out of sync with openmw.cfg (%s); "
-                "Refresh & Rebuild required before applying changes."
+                "Refresh Config required before applying changes."
                 % (status.selected or "(none)", status.cfg_pack)
             )
         screen = self.screens.get("packs")
@@ -1174,12 +1174,12 @@ class App:
         return False
 
     def refresh_baseline(self, pack, confirm=True):
-        """Capture the clean order, then immediately reapply customizations.
+        """Capture the clean pack order with --no-customizations, exactly once.
 
         The clean run is the only way to observe base order, because removeData
-        and removeContent erase entries along with their positions. It is followed
-        at once by the full run, so openmw.cfg is never left without the custom
-        entries and the insert blocks in the TOML stay valid - no re-sort needed.
+        and removeContent erase entries along with their positions. openmw.cfg
+        is left describing the pack without customizations; Rebuild Config on
+        step 3 reapplies the TOML when the user decides to.
 
         Success is judged from the log, not from the artifact stamp: a rewritten
         openmw.cfg does not prove the run was sound, whereas the load-order line
@@ -1206,12 +1206,12 @@ class App:
         if callable(hook):
             hook()
         self._run_terminal(
-            "Baseline " + pack,
+            "Refresh Config " + pack,
             self.configurator_command(pack, baseline_refresh=True),
             lambda: self._after_baseline(pack),
-            note="Step 1 of 2. Runs with --no-customizations to capture the clean "
-            "pack order. Step 2 then reapplies momw-customizations.toml, so the "
-            "custom mods stay in openmw.cfg.",
+            note="Runs with --no-customizations to capture the clean pack order. "
+            "openmw.cfg is left without customizations; Rebuild Config on step 3 "
+            "reapplies momw-customizations.toml.",
             capture_log=True,
             log_check=run_log.configurator_ok,
         )
@@ -1226,31 +1226,26 @@ class App:
         if stale:
             note += " %d path(s) still missing on disk." % len(stale)
         self.say(note)
+        # Only the baseline run promotes the card order; the rebuild debt stands
+        # until Rebuild Config settles it (owner decision, brief 03).
+        self.settings.mark_built(pack)
         self.index_scope = "custom"
         self._packs_loaded = False
         self.invalidate_mods()
-        self._run_terminal(
-            "Configure " + pack,
-            self.configurator_command(pack),
-            lambda: self._after_rebuild(pack),
-            note="Step 2 of 2. Reapplies removeData, removeContent and the insert "
-            "blocks, restoring the custom mods and their order.",
-            capture_log=True,
-            log_check=run_log.configurator_ok,
-        )
+        screen = self.screens.get("packs")
+        hook = getattr(screen, "refresh_rebuild_state", None)
+        if callable(hook):
+            hook()
 
     def _after_rebuild(self, pack):
-        """openmw.cfg is complete again: reload the model and show the result."""
+        """openmw.cfg carries the customizations again: reload and settle debt."""
         from momw_integrator import freshness
 
-        # End of the two-step configurator chain, so the pack tree and openmw.cfg
-        # agree again. This is the only place the rebuild debt is settled: an
-        # interrupted chain leaves it standing across restarts, which is what
-        # keeps the chip and the Refresh & Rebuild button in place.
+        # End of the Rebuild Config run, so the pack tree and openmw.cfg agree
+        # again. This is the only place the rebuild debt is settled: an
+        # interrupted run leaves it standing across restarts, which is what
+        # keeps the chip and the Refresh Config button in place.
         freshness.tracker().acknowledge(pack, self._pack_root(pack))
-        # Success, not selection, promotes the card order; both configurator
-        # chains (Refresh & Rebuild and Rebuild CFG) end here on ok/warn.
-        self.settings.mark_built(pack)
         self.session.select(pack)
         self._packs_loaded = False
         self.invalidate_mods()
@@ -1283,7 +1278,7 @@ class App:
         if callable(hook):
             hook()
         self._run_terminal(
-            "Configure " + pack,
+            "Rebuild Config " + pack,
             self.configurator_command(pack),
             lambda: self._after_rebuild(pack),
             note="You may be asked for openmw-iniimporter and "
@@ -1297,7 +1292,7 @@ class App:
         """After Install/Update the layout changed: reload, then wait for the user.
 
         The configurator is deliberately not started here. The pack now carries a
-        rebuild debt, which turns Next into Refresh & Rebuild on step 2; running it
+        rebuild debt, which turns Next into Refresh Config on step 2; running it
         is the user's decision. Its own completion already moves on to step 3 via
         _after_rebuild, so no extra navigation is needed.
         """
@@ -1720,7 +1715,7 @@ class App:
         hook = getattr(screen, "refresh_rebuild_state", None)
         if callable(hook):
             hook()
-        self.say("Mod pack changed on disk - run Refresh & Rebuild to apply it.")
+        self.say("Mod pack changed on disk - run Refresh Config, then Rebuild Config.")
         return False
 
     def _pack_fingerprint(self):

@@ -18,9 +18,9 @@ from gui.widgets import (
 from momw_integrator import discovery, momw_api
 
 REBUILD_TIP = (
-    "Two steps in one, with the flags you choose: capture the clean pack "
-    "order using --no-customizations, then reapply momw-customizations.toml "
-    "with the same flags so custom mods stay in openmw.cfg. Afterwards Next "
+    "With the flags you choose: capture the clean pack order using "
+    "--no-customizations. openmw.cfg is left without customizations; Rebuild "
+    "Config on step 3 reapplies momw-customizations.toml. Afterwards Next "
     "returns."
 )
 SYNC_SUFFIX = (
@@ -477,7 +477,7 @@ class PacksScreen(Gtk.Box):
             parts.append("%d removed" % removed)
         label.set_markup("<b>Rebuild needed</b>")
         label.set_tooltip_text(
-            "%s mod folder(s) changed since the last build. Run Rebuild CFG on "
+            "%s mod folder(s) changed since the last build. Run Rebuild Config on "
             "step 3 to apply them to openmw.cfg." % ", ".join(parts)
         )
         label.set_no_show_all(True)
@@ -654,9 +654,8 @@ class PacksScreen(Gtk.Box):
     def _ensure_rebuild_btn(self):
         """Sibling of Next, shown in its place when a rebuild is owed.
 
-        The action is the same call the flags modal drives, so the flags chosen
-        there apply to both passes: the baseline adds --no-customizations, the
-        configure pass runs with the very same set minus that one flag.
+        The action is the same call the flags modal drives; the baseline pass
+        adds --no-customizations to the chosen flag set.
         """
         if getattr(self, "rebuild_btn", None) is not None:
             return self.rebuild_btn
@@ -664,7 +663,7 @@ class PacksScreen(Gtk.Box):
         if not isinstance(parent, Gtk.Box):
             return None
         btn = button(
-            "Refresh & Rebuild",
+            "Refresh Config",
             lambda *_: self.app.refresh_baseline(self.app.current_list()),
             tip=REBUILD_TIP,
             style="suggested-action",
@@ -680,7 +679,7 @@ class PacksScreen(Gtk.Box):
         self._sync_next_mode()
 
     def _sync_next_mode(self):
-        """Swap Next for Refresh & Rebuild while a rebuild is owed and untried.
+        """Swap Next for Refresh Config while a rebuild is owed and untried.
 
         Only one of the two occupies the navigation slot. The swap is safe because
         launching the configurator marks the debt attempted whatever its outcome:

@@ -194,14 +194,14 @@ class ModsScreen(ModsView, Gtk.Box):
 
         nav = hbox(spacing=6)
         self.baseline_btn = button(
-            "Refresh & Rebuild",
+            "Refresh Config",
             lambda *_: app.refresh_baseline(app.current_list()),
-            tip="Two steps in one: capture the clean pack order with --no-customizations, then reapply momw-customizations.toml so custom mods stay in openmw.cfg",
+            tip="Capture the clean pack order with --no-customizations. openmw.cfg is left without customizations; Rebuild Config reapplies momw-customizations.toml",
         )
         self.rebuild_btn = button(
-            "Rebuild CFG",
+            "Rebuild Config",
             lambda *_: app.run_configurator(app.current_list()),
-            tip="Phase 2: apply momw-customizations.toml on top of the baseline",
+            tip="Apply momw-customizations.toml on top of the baseline captured by Refresh Config",
         )
         nav.pack_start(self.rebuild_btn, False, False, 0)
         nav.pack_start(spacer(), True, True, 0)
@@ -1060,6 +1060,6 @@ class ModsScreen(ModsView, Gtk.Box):
                 return
             commit_toml(self.app.settings["customizations"], result.toml)
             self.app.reload_mods(quiet=True)
-            self.app.say("Applied. Press Rebuild CFG to regenerate openmw.cfg.")
+            self.app.say("Applied. Press Rebuild Config to regenerate openmw.cfg.")
         else:
             self.app.say("Dry-run finished - file unchanged.")

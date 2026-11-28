@@ -1005,11 +1005,13 @@ class App:
             job, self._job = self._job, None
             after = self._artifact_stamp(artifact) if artifact else None
             artifact_changed = bool(artifact and after is not None and after != before)
-            # Lazy side effects, in the original order: the partial-sync poll and the
-            # log classifier only run when the exit code and artifact did not decide.
+            # Lazy side effects: the partial-sync poll and the log classifier only
+            # run on a non-zero exit. The classifier still runs when the artifact
+            # changed, because a validator-only finding plus a produced artifact is
+            # an ok, while a fatal tool failure must stay a failure.
             partial_ok = False
             verdict = ""
-            if code != 0 and not artifact_changed:
+            if code != 0:
                 if on_partial is not None:
                     partial_ok = bool(on_partial())
                 if not partial_ok and capture_log and log_check is not None and job is not None:
@@ -1186,9 +1188,10 @@ class App:
         is left describing the pack without customizations; Rebuild Config on
         step 3 reapplies the TOML when the user decides to.
 
-        Success is judged from the log, not from the artifact stamp: a rewritten
-        openmw.cfg does not prove the run was sound, whereas the load-order line
-        plus a validator-only failure does.
+        Success needs both pieces of evidence: the log must show the load-order
+        line plus at most a validator-only finding, and the openmw.cfg artifact
+        must actually have been produced. A rewritten cfg alone does not prove
+        the run was sound, because the tooling runs after the write.
         """
         if not pack:
             self.say("Select a mod pack on step 2 first.")
@@ -1217,6 +1220,7 @@ class App:
             note="Runs with --no-customizations to capture the clean pack order. "
             "openmw.cfg is left without customizations; Rebuild Config on step 3 "
             "reapplies momw-customizations.toml.",
+            artifact=commands.cfg_file(self.settings),
             capture_log=True,
             log_check=run_log.configurator_ok,
         )
@@ -1298,6 +1302,7 @@ class App:
             note="You may be asked for openmw-iniimporter and "
             "openmw-navmeshtool paths. Navmesh generation can "
             "take several minutes.",
+            artifact=commands.cfg_file(self.settings),
             capture_log=True,
             log_check=run_log.configurator_ok,
         )

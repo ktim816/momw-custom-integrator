@@ -247,10 +247,14 @@ def classify_outcome(title, code, error, artifact_changed, partial_ok, verdict):
     if code == 0:
         return "ok", title + ": done."
     detail = error or ("exit code %d" % code)
-    if artifact_changed or partial_ok:
-        return "warn", title + ": completed with warnings (%s)." % detail
-    if verdict:
+    # Narrow tolerance: a log verdict (only the diagnostic validator complained)
+    # upgrades to ok solely when the artifact was actually produced. A rewritten
+    # cfg alone is not success - the tooling runs after the write - so an empty
+    # verdict with a changed artifact stays a failure, never a warning.
+    if verdict and artifact_changed:
         return "ok", title + ": " + verdict
+    if partial_ok:
+        return "warn", title + ": completed with warnings (%s)." % detail
     if code == 130:
         return "cancelled", title + ": cancelled."
     msg = error or ("Command exited with code %d. See the terminal log." % code)

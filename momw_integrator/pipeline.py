@@ -138,7 +138,10 @@ def collect_lists(state=None, progress=None):
     )
     custom_plugins = [n for n in custom_plugins if state.enabled(False, n)]
 
-    return base_plugins, base_paths, custom_plugins, custom_paths
+    # base_content is the clean snapshot before the custom-name reclassification
+    # above; the configurator still loads every name in it, so an insert naming
+    # one of them duplicates it unless a removeContent cancels the base entry.
+    return base_plugins, base_paths, custom_plugins, custom_paths, base_content
 
 
 def target_list():
@@ -169,11 +172,14 @@ def run(progress=None, state=None):
 
     report(0.03, "Reading lists")
     replace_map = load_replace_map()
-    (base_plugins_list, base_data_raw, custom_plugins_list, custom_data_list) = (
-        collect_lists(state=state, progress=progress)
-    )
+    (base_plugins_list, base_data_raw, custom_plugins_list, custom_data_list,
+     base_content_raw) = collect_lists(state=state, progress=progress)
 
     base_plugins_set = {p.lower() for p in base_plugins_list}
+    # The configurator's content list is the clean snapshot, not the reclassified
+    # base_plugins_list: a custom mod sharing a base plugin's name does not remove
+    # that name from the base order. Inserts must be checked against this set.
+    base_content_lower = {n.lower() for n in base_content_raw}
     base_data_list, replaced_dests = apply_replacements(base_data_raw, replace_map)
     base_data_set = set(base_data_list)
     custom_plugins_set = set(custom_plugins_list)
@@ -294,7 +300,7 @@ def run(progress=None, state=None):
     # Base entries caught by a hard rule are the exception: an insert block cannot
     # move them, so their lines are removed and re-inserted last.
     data_relocate = [p for p in base_data_list if p in data_hard]
-    plugin_relocate = [p for p in base_plugins_list if p.lower() in plugin_hard_lower]
+    plugin_relocate = [p for p in base_content_raw if p.lower() in plugin_hard_lower]
 
     # Tail anchors come from the base order as it stands in openmw.cfg, skipping
     # everything that will be absent. Taking them from sorted_* would pick a
@@ -345,6 +351,12 @@ def run(progress=None, state=None):
 
     for plugin in sorted_plugins:
         hard = plugin.lower() in plugin_hard_lower
+        # An insert may name a base entry only with a paired removeContent (the
+        # hard [NearEnd] relocation writes one). A custom mod sharing a base
+        # plugin's name is resolved by data= priority, not a second content line;
+        # an insert here would duplicate the base entry on every configurator run.
+        if plugin.lower() in base_content_lower and not hard:
+            continue
         if plugin not in custom_plugins_set and not hard:
             continue
         if hard and last_plugin is not None:
@@ -391,7 +403,7 @@ def run(progress=None, state=None):
     # hard [NearEnd] entries are stripped here and re-added by the insert groups.
     sim_data = apply_inserts_to_base([p for p in base_data_raw if p not in data_hard], grouped_data)
     sim_data, _ = apply_replacements(sim_data, replace_map)
-    sim_plugins = apply_inserts_to_base([p for p in base_plugins_list if p.lower() not in plugin_hard_lower], grouped_plugins)
+    sim_plugins = apply_inserts_to_base([p for p in base_content_raw if p.lower() not in plugin_hard_lower], grouped_plugins)
 
     total = sum(len(v) for v in grouped_data.values()) + sum(
         len(v) for v in grouped_plugins.values()
@@ -416,7 +428,7 @@ def run(progress=None, state=None):
         sorted_data=sorted_data,
         sorted_plugins=sorted_plugins,
         base_data_raw=base_data_raw,
-        base_plugins=base_plugins_list,
+        base_plugins=base_content_raw,
         sim_data=sim_data,
         sim_plugins=sim_plugins,
         data_forced=data_forced,

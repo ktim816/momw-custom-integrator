@@ -15,7 +15,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from . import baseline as baseline_store
-from . import discovery, rule_paths
+from . import discovery, model, rule_paths
 from .anchors import get_anchor
 from .config import OPENMW_CFG_PATH
 from .custom_scan import scan_incremental
@@ -79,8 +79,12 @@ def collect_lists(state=None, progress=None):
     incremental scan plus the persisted enable/disable state."""
     cfg_data, cfg_content = read_cfg(OPENMW_CFG_PATH)
     name, mods_dir, root = active_pack(cfg_data)
+    # Resolve the base by the SELECTED list - the same source the writer uses for
+    # list_name. The first TOML block's pack must not leak into another's sort.
+    name = target_list() or name
+    root = os.path.join(mods_dir, name) if mods_dir else root
     state = state if state is not None else CustomState()
-    state.set_active_pack(target_list() or name)
+    state.set_active_pack(name)
 
     if mods_dir:
 
@@ -102,31 +106,22 @@ def collect_lists(state=None, progress=None):
         state.prune_paths(set(paths))
     state.flush()
 
-    snap = baseline_store.load(name)
-    base_paths, base_content = baseline_store.base_lists(snap, mods_dir)
-    if not base_paths:
-        pack_prefix = (root + os.sep) if root else None
-        mods_prefix = (mods_dir + os.sep) if mods_dir else None
-        seen = set()
-        for p in cfg_data:
-            if pack_prefix and p.startswith(pack_prefix):
-                if p not in seen:
-                    seen.add(p)
-                    base_paths.append(p)
-            elif mods_prefix and not p.startswith(mods_prefix):
-                if p not in seen:
-                    seen.add(p)
-                    base_paths.insert(0, p)
-        base_content = list(cfg_content)
+    packs = discovery.discover_lists(cfg_data, mods_dir)
+    root, _snap, base_paths, base_content = model.base_paths_for(
+        packs, mods_dir, name, cfg_data, cfg_content
+    )
 
     mods_prefix = (mods_dir + os.sep) if mods_dir else None
     pack_prefix = (root + os.sep) if root else None
+    # Only common user dirs (custom/) are custom; another pack's paths in the cfg
+    # are foreign data, not custom mods of the selected list.
+    pack_names = {m.name for m in packs if m.installed}
     cfg_custom = [
         p
         for p in cfg_data
         if mods_prefix
         and p.startswith(mods_prefix)
-        and not (pack_prefix and p.startswith(pack_prefix))
+        and p[len(mods_prefix):].split(os.sep)[0] not in pack_names
     ]
     custom_paths = sorted(set(cfg_custom) | state.all(True))
     custom_paths = [p for p in custom_paths if state.enabled(True, p)]

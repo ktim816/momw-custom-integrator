@@ -1,7 +1,6 @@
 """Pack model helpers: base path resolution and plugin-home cache reads. GTK-free."""
 
 import os
-from pathlib import Path
 
 from . import baseline, replacements
 
@@ -9,10 +8,15 @@ from . import baseline, replacements
 def base_paths_for(packs, mods_dir, name, cfg_data, cfg_content):
     """Root and base lists for one pack: baseline first, cfg prefix fallback."""
     ml = next((m for m in packs if m.name == name), None)
-    root_dir = ml.root if ml and ml.root else (mods_dir or str(Path.home()))
+    root_dir = ml.root if ml and ml.root else (
+        os.path.join(mods_dir, name) if mods_dir and name else "")
+    snap = baseline.load(name)
+    if not (ml and ml.root):
+        # Pack not on disk: empty base, no rules. Falling back to mods_dir made
+        # the prefix match every pack, borrowing a foreign cfg into this block.
+        return root_dir, snap, [], []
     prefix = root_dir + os.sep
     mods_prefix = (mods_dir + os.sep) if mods_dir else None
-    snap = baseline.load(name)
     base_paths, base_content = baseline.base_lists(snap, mods_dir)
     if not base_paths:
         seen_base = set()
@@ -26,6 +30,13 @@ def base_paths_for(packs, mods_dir, name, cfg_data, cfg_content):
                     seen_base.add(p)
                     base_paths.insert(0, p)
         base_content = list(cfg_content)
+    # Ownership guard: a base carrying another pack's paths is foreign data;
+    # refuse it so analyze sees an empty base instead of contaminating a block.
+    if mods_prefix:
+        for p in base_paths:
+            if p.startswith(mods_prefix):
+                if p[len(mods_prefix):].split(os.sep)[0] != name:
+                    return root_dir, snap, [], []
     return root_dir, snap, base_paths, base_content
 
 

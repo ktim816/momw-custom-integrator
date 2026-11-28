@@ -522,6 +522,12 @@ class App:
             "full" if data.get("scan_pack") == self.current_list() else "custom"
         )
         self._build_model()
+        status = self.session.sync_status()
+        if self.model and not self.model.get("base_paths") and not status.in_sync:
+            self.say(
+                "Base data skipped: openmw.cfg describes %s, not %s."
+                % (status.cfg_pack or "another pack", status.selected)
+            )
         if self._packs_loaded:
             self.screens["packs"].populate(self.packs)
         if data["toml_error"]:
@@ -1231,6 +1237,9 @@ class App:
 
     def _after_baseline(self, pack):
         snap = baseline_store.capture(pack, self.mods_dir)
+        if snap is None:
+            self.say("Baseline not captured: openmw.cfg describes another pack.")
+            return
         stale = baseline_store.stale_paths(snap)
         note = "Baseline captured: %d paths, %d plugins." % (
             len(snap["data"]),

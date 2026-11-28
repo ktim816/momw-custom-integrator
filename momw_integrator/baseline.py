@@ -47,6 +47,12 @@ def capture(pack, mods_dir, cfg_path=None):
     """Snapshot the current openmw.cfg as the baseline for one pack."""
     source = Path(cfg_path) if cfg_path else OPENMW_CFG_PATH
     data, content = read_cfg(source)
+    # Tagging another pack's cfg under this name is how cross-pack contamination
+    # entered baselines; refuse unless the cfg's dominant pack matches.
+    from . import session
+
+    if not session.evaluate_sync(pack, data).in_sync:
+        return None
     root = os.path.join(mods_dir, pack) if mods_dir and pack else ""
     payload = {
         "version": VERSION,

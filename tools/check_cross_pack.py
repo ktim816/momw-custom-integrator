@@ -136,6 +136,51 @@ def synthetic_checks():
             baseline._file = orig_file
     check("capture(absent) refuses mismatched cfg", payload is None)
 
+    # The sort's own base resolver: collect_lists for the absent pack against the
+    # live cfg must not borrow the cfg pack's paths as base or as custom.
+    from momw_integrator import pipeline
+
+    class StubState:
+        cache = {}
+
+        def set_active_pack(self, name):
+            pass
+
+        def ensure(self, kind, value):
+            pass
+
+        def prune_paths(self, paths):
+            pass
+
+        def flush(self):
+            pass
+
+        def all(self, kind):
+            return set()
+
+        def enabled(self, kind, value):
+            return True
+
+    orig_target = pipeline.target_list
+    pipeline.target_list = lambda: absent
+    try:
+        _bp, base_paths, _cp, custom_paths, _bc = pipeline.collect_lists(
+            state=StubState()
+        )
+    finally:
+        pipeline.target_list = orig_target
+    mp = mods_dir + os.sep
+    packs = discovery.discover_lists(cfg_data, mods_dir)
+    pack_names = {m.name for m in packs if m.installed}
+
+    def foreign(paths):
+        return [p for p in paths if p.startswith(mp)
+                and p[len(mp):].split(os.sep)[0] in pack_names
+                and p[len(mp):].split(os.sep)[0] != absent]
+
+    check("collect_lists(absent) base has no foreign pack", not foreign(base_paths))
+    check("collect_lists(absent) custom has no foreign pack", not foreign(custom_paths))
+
 
 def main():
     live_checks()

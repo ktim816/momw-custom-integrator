@@ -3,75 +3,120 @@
 Read on demand. AGENTS.md carries the short contract; this file carries detail.
 
 ## Environment
+
 - Mods root: ~/Modding/mwmods (resolved from settings.json mods_dir)
-- Packs: expanded-vanilla (installed, configured), i-heart-vanilla (TOML block
-  only, not installed). umo/ and custom/ hold user mods, shared across packs.
+- Packs: expanded-vanilla AND i-heart-vanilla are both installed with per-pack
+  baselines (survey_packs: installed=True baseline=True for each). The selected
+  pack is settings active_list, not a fixed one. umo/ and custom/ hold user mods,
+  shared across packs.
 - TOML: ~/.config/openmw/momw-customizations.toml
 - App state: ~/.config/momw-custom-integrator/
+- MOMW Tools Pack: ~/Modding/momw-tools-pack-linux (settings tools_pack)
 
 ## Core module map
-- pipeline.run(): collect_lists() -> active_pack(cfg) gives the pack the CURRENT
-  cfg describes; target_list() reads settings active_list (the intended pack).
-  build_toml(..., list_name=target_list() or cfg_pack).
-- toml_writer: _blocks(text) yields (listName, start, end) spans per plain
-  [[Customizations]]; strip_inserts/_merge_removals/build_toml accept list_name
-  and edit only that span; _infer_list falls back to insert-path pack names.
-- customizations.collect_removes(doc, list_name=None): filters by pack when given.
-- rule_migration.analyze(rules, base_paths, root): covering-key match of
-  normalized relative fragments; guards return [] when base_paths empty.
-  Absolute rules are relpath'd against root first. survey_packs(doc, mods_dir)
-  reports installed/baseline/actionable per pack, skipping uninstalled ones.
-- baseline: per-pack files baseline/<pack>.json; load(pack) falls back to the
-  legacy shared file only when it belongs to that pack; capture writes per-pack.
-- plugin_follow: set_active_list(name) scopes auto/optout registries to
-  <dir>/<pack>.json; tags stay "kind:plugin" (no list in the tag itself).
-  refuse_follow + follow_path_blocks(m, pending, enable, paths_changed) live here;
-  the latter returns (count, touched), save_auto/save_optout are unconditional.
-  App delegate keeps kind/model/homes guards BEFORE pending_edits() (scoping order),
-  then _refresh_effective + patch_pending under `patch`.
-- session: PackSession.select()/clear() are the only active_list writers; they
-  save settings at once and scope plugin_follow eagerly. evaluate_sync(selected,
-  cfg_data) is the shared verdict: pack_from_cfg (dominant cfg prefix) vs the
-  selection, TOML-first only as vanilla fallback.
-- rule_coverage: Caches dataclass + isdir/base_rel_keys/base_rule_index/
-  plugin_locations/rule_report; App keeps thin delegates over self._caches.
-  invalidate() preserves plugin_raw (rebuilt by plugin_locations, not invalidate).
-- pending_rules: rel_key/rule_ancestors/expand_for_enable/collapse_for_disable/
-  pack_fingerprint/refresh_effective/custom_enabled. App delegates keep the model
-  guards: _refresh_effective guards BEFORE pending_edits() (follow scoping side effect).
-- model: base_paths_for (baseline first, cfg prefix fallback) + homes_from_cache
-  (custom cache + per-pack base-plugin-homes read) + build_model (assembles the
-  17-key model dict; ensure() is memory-only, plugin_homes reused by reference).
-  App._build_model delegate owns the GUI tail (_sync_actions + mods.load/refresh_pending).
-- blacklist.scan_plugin_homes(pack=...): per-pack base-plugin-homes/<pack>.json,
-  atomic tmp+replace; pack=None is memory-only. The ensure_mods worker scans the
-  pack's base paths at step-3 load (scan_pack payload), so homes are pack-correct
-  before _build_model; custom/ scan stays shared in state.json custom_cache.
-  _build_model skips other known packs' cfg paths and reuses homes only for the
-  same pack name.
-- commands: pure terminal command/path builders (umo_command, configurator_command,
-  cfg_file, artifact_stamp, pack_root, has_tool, remove_command); App keeps delegates.
-  terminal.classify_outcome(title, code, error, artifact_changed, partial_ok, verdict)
-  is the job decision ladder; _run_terminal computes lazy partial/verdict then maps
-  ok/warn→on_ok, cancelled/fail→refresh_all.
-- discovery: packs_from_catalog(mods_dir, custom_packs) + apply_catalog(packs) +
-  configured_packs(packs, cfg_data, mods_dir, active, existing). The old startup trio
-  (_gather_state/_state_failed/_apply_state) was dead and is deleted; loading is lazy
-  per step (ensure_packs/ensure_mods).
-- custom_scan: scan_incremental (custom/ + custom/umo/, shared) + apply_scan(cl,
-  result, model, active_name) -> (merged, note): flush before the same-pack homes
-  merge; follow_path_blocks runs in the App shell after, only when merged.
-  custom_summary(cl) and reset_cache(cl) are core; _run_custom_scan/_scan_drain
-  stay GTK/thread/queue shells. The "New:" note suffix reads screen state in App.
-- state.CustomState.flush(): merges known/cache into state.json (pending survives);
-  off-flags go to custom-off/<pack>.json via set_active_pack(name). known/cache stay
-  shared (custom/ is pack-independent); the disable preference is per-pack. Legacy
-  shared disabled_* seed expanded-vanilla once, then leave state.json. pipeline and
-  app scope cl to the active pack; prune/ensure never touch off.
-  The TOML is read live via customizations.read_toml() every time.
-- freshness: rebuild-debt.json keyed by pack; Freshness/tracker()/mark_many().
+
+pipeline.run(): collect_lists() -> active_pack(cfg) gives the pack the CURRENT
+cfg describes; target_list() reads settings active_list (the intended pack).
+build_toml(..., list_name=target_list() or cfg_pack).
+
+toml_writer: _blocks(text) yields (listName, start, end) spans per plain
+[[Customizations]]; strip_inserts/_merge_removals/build_toml accept list_name
+and edit only that span; _infer_list falls back to insert-path pack names.
+
+customizations.collect_removes(doc, list_name=None): filters by pack when given.
+
+rule_migration.analyze(rules, base_paths, root): covering-key match of
+normalized relative fragments; guards return [] when base_paths empty.
+Absolute rules are relpath'd against root first. survey_packs(doc, mods_dir)
+reports installed/baseline/actionable per pack, skipping uninstalled ones.
+
+rule_paths: mlox_dir()/order_dir() read settings first and fall back to config.
+File names and ordering live here (MY_RULES_NAME, SEED_NAMES, DEFAULT_ORDER),
+not in config. LEGACY_DATA_MAP renames mlox_data_path_rules.txt to
+mlox_data_path.d.txt once per directory on first access.
+
+baseline: per-pack files baseline/<pack>.json; load(pack) falls back to the
+legacy shared file only when it belongs to that pack; capture writes per-pack.
+
+plugin_follow: set_active_list(name) scopes auto/optout registries to
+<dir>/<pack>.json; tags stay "kind:plugin" (no list in the tag itself).
+refuse_follow + follow_path_blocks(m, pending, enable, paths_changed) live here;
+the latter returns (count, touched), save_auto/save_optout are unconditional.
+App delegate keeps kind/model/homes guards BEFORE pending_edits() (scoping order),
+then _refresh_effective + patch_pending under `patch`.
+
+session: PackSession.select()/clear() are the only active_list writers; they
+save settings at once and scope plugin_follow eagerly. evaluate_sync(selected,
+cfg_data) is the shared verdict: pack_from_cfg (dominant cfg prefix) vs the
+selection, TOML-first only as vanilla fallback.
+
+rule_coverage: Caches dataclass + isdir/base_rel_keys/base_rule_index/
+plugin_locations/rule_report; App keeps thin delegates over self._caches.
+invalidate() preserves plugin_raw (rebuilt by plugin_locations, not invalidate).
+
+pending_rules: rel_key/rule_ancestors/expand_for_enable/collapse_for_disable/
+pack_fingerprint/refresh_effective/custom_enabled. App delegates keep the model
+guards: _refresh_effective guards BEFORE pending_edits() (follow scoping side effect).
+
+model: base_paths_for (baseline first, cfg prefix fallback) + homes_from_cache
+(custom cache + per-pack base-plugin-homes read) + build_model (assembles the
+17-key model dict; ensure() is memory-only, plugin_homes reused by reference).
+App._build_model delegate owns the GUI tail (_sync_actions + mods.load/refresh_pending).
+
+blacklist.scan_plugin_homes(pack=...): per-pack base-plugin-homes/<pack>.json,
+atomic tmp+replace; pack=None is memory-only. The ensure_mods worker scans the
+pack's base paths at step-3 load (scan_pack payload), so homes are pack-correct
+before _build_model; custom/ scan stays shared in state.json custom_cache.
+_build_model skips other known packs' cfg paths and reuses homes only for the
+same pack name.
+
+commands: pure terminal command/path builders (umo_command, configurator_command,
+cfg_file, artifact_stamp, pack_root, has_tool, remove_command); App keeps delegates.
+Commands are built as "./<tool>" and run with cwd set to the tools directory.
+
+sandbox: the ONLY way to start an external process. host_command(argv, cwd, env,
+watch) returns argv unchanged on the host and flatpak-spawn --host
+--directory=... --env=... inside Flatpak. watch=True for cancellable jobs
+(killing the spawn alone leaves the host process running and writing openmw.cfg),
+False for a detached terminal window that must outlive the GUI. host_run_dir()
+is a host-visible dir under APP_STATE_DIR/run for terminal scripts, because the
+sandbox /tmp is private. host_terminal(candidates) detects the emulator on the
+host and takes terminal.TERMINALS so both paths pick the same one. Detection is
+needed because host /usr/bin is invisible through --filesystem=home.
+runner.py also resolves a relative tool name against the job cwd, which
+shutil.which never searched: that was a latent exit 127 on the host too.
+PATH is never forwarded across the boundary: /app/bin does not exist on the host.
+
+terminal.classify_outcome(title, code, error, artifact_changed, partial_ok, verdict)
+is the job decision ladder; _run_terminal computes lazy partial/verdict then maps
+ok/warn->on_ok, cancelled/fail->refresh_all. _check reads only the exit.code
+status file and never inspects self._proc, so a terminal client that exits
+immediately (gnome-terminal is a client of gnome-terminal-server) cannot end the
+job. _finish calls _cleanup(code == 0): the script is kept on failure because
+bash may still be reading it.
+
+discovery: packs_from_catalog(mods_dir, custom_packs) + apply_catalog(packs) +
+configured_packs(packs, cfg_data, mods_dir, active, existing). The old startup trio
+(_gather_state/_state_failed/_apply_state) was dead and is deleted; loading is lazy
+per step (ensure_packs/ensure_mods).
+
+custom_scan: scan_incremental (custom/ + custom/umo/, shared) + apply_scan(cl,
+result, model, active_name) -> (merged, note): flush before the same-pack homes
+merge; follow_path_blocks runs in the App shell after, only when merged.
+custom_summary(cl) and reset_cache(cl) are core; _run_custom_scan/_scan_drain
+stay GTK/thread/queue shells. The "New:" note suffix reads screen state in App.
+
+state.CustomState.flush(): merges known/cache into state.json (pending survives);
+off-flags go to custom-off/<pack>.json via set_active_pack(name). known/cache stay
+shared (custom/ is pack-independent); the disable preference is per-pack. Legacy
+shared disabled_* seed expanded-vanilla once, then leave state.json. pipeline and
+app scope cl to the active pack; prune/ensure never touch off.
+The TOML is read live via customizations.read_toml() every time.
+
+freshness: rebuild-debt.json keyed by pack; Freshness/tracker()/mark_many().
 
 ## Gotchas that cost us time (do not repeat)
+
 - Passing the MODS dir as analyze() root marks every rule needs_prefix; the root
   must be the pack dir.
 - A removeData rule written as an absolute path normalizes to "home/..." and can
@@ -86,7 +131,7 @@ Read on demand. AGENTS.md carries the short contract; this file carries detail.
 - Insert anchors must not intersect removeData: rules are pack-relative fragments
   while sorted entries are absolute, so pipeline.data_absent relativizes against the
   pack root before Removed.data_hit. anchors.get_anchor then skips removed targets
-  and walks to the nearest surviving neighbor (backward→after, forward→before) in
+  and walks to the nearest surviving neighbor (backward->after, forward->before) in
   sorted_data/sorted_plugins (MOMW Seeds + MLOX order). read_removed(path, list_name)
   scopes to one pack. MergeDialog renders the sim (cfg/baseline base order + inserts);
   seeds supplement mlox rules, they do not replace the baseline order. Removed entries
@@ -97,21 +142,27 @@ Read on demand. AGENTS.md carries the short contract; this file carries detail.
   pack switch the two diverge until Refresh & Rebuild. session.PackSession owns
   every active_list write; app._require_sync() gates Apply/Adapt/Sort on the
   live verdict (session.evaluate_sync, shared with scripts/check_switch.py).
+- A constant that no live module reads is dead even when it looks authoritative.
+  config.RULE_SOURCES duplicated what rules_updater builds from GITLAB_DATA via
+  rule_paths; GITLAB_DATA itself is live. Gate deletions on a consumer search
+  first: that gate caught GITLAB_DATA before it was wrongly removed.
 
 ## GUI conventions
-- GTK3 (show_all/pack_start/set_border_width exist). gi versions pinned first.
-- ModsScreen = ModsView(ModsState) mixin composition: mods_state.py owns constants
-  + node/row state + data builders; mods_view.py owns page builders/filters/renderers;
-  mods_dialogs.py holds MergeDialog + DropCellRenderer; mods.py keeps handlers,
-  pending tab, staged edits, sort. Mixins declare bare attribute annotations only.
-- RuleAdaptDialog: flat ListStore, one 18 px marker slot serves group arrows and
-  entry action glyphs so text aligns; group rows bold; fixed 607x(table 268).
-- StrikeCellRenderer (gui/strike.py) owns do_render; markup is NOT interpreted;
-  set .lines / .strike_first / .bold. Hairline snapped to half pixel.
-- Rejected designs: third Reason column; native TreeStore expanders (indent);
-  blank-line subgroup spacing; per-field tally line under the heading.
+
+GTK3 (show_all/pack_start/set_border_width exist). gi versions pinned first.
+ModsScreen = ModsView(ModsState) mixin composition: mods_state.py owns constants
+node/row state + data builders; mods_view.py owns page builders/filters/renderers;
+mods_dialogs.py holds MergeDialog + DropCellRenderer; mods.py keeps handlers,
+pending tab, staged edits, sort. Mixins declare bare attribute annotations only.
+RuleAdaptDialog: flat ListStore, one 18 px marker slot serves group arrows and
+entry action glyphs so text aligns; group rows bold; fixed 607x(table 268).
+StrikeCellRenderer (gui/strike.py) owns do_render; markup is NOT interpreted;
+set .lines / .strike_first / .bold. Hairline snapped to half pixel.
+Rejected designs: third Reason column; native TreeStore expanders (indent);
+blank-line subgroup spacing; per-field tally line under the heading.
 
 ## Packaging
+
 - .deb installs a private tree at /usr/lib/momw-custom-integrator/ plus a
   /usr/bin/momw-gui wrapper and a .desktop entry. Rationale: the repo has two
   top-level packages and `gui` is too generic for site-packages; a private app
@@ -126,35 +177,86 @@ Read on demand. AGENTS.md carries the short contract; this file carries detail.
   do_render. libglib2.0-bin supplies `gio trash` (commands.remove_command).
 - packaging/check-deps.py maps non-stdlib imports to owning Debian packages and
   fails on an undeclared one. Typelib and bridge deps are listed manually because
-  no import scan can find them.
+  no import scan can find them. The only non-stdlib imports are gi and cairo.
 - External MOMW tools are NOT bundled. The Tools Pack ships compiled amd64 AND
   arm64 binaries side by side (momw-configurator-linux-<arch>; umo is ~203 MB).
   A .deb imposes no exec restriction: paths come from settings tools_pack.
+  momw-configurator in the pack is a compiled binary, not the upstream .fish
+  script, so `fish` is not a dependency of that path.
 - Tools Pack version.txt lists tool versions offline (pack 1.58, configurator
   1.28, umo 0.11.4) - cheaper than the GitLab query cached in momw_api.json.
 - Rule dir fallbacks are app-owned (APP_STATE_DIR/rules|order); authoritative
   paths are settings mlox_dir/order_dir. rules_updater resolves destinations via
-  rule_paths, so downloads and reads always agree.
-- build/ and backups/ are gitignored: use `git grep`, never `grep -rn`, or staged
-  copies of live files pollute every search.
+  rule_paths, so downloads and reads always agree. A fallback must not guess the
+  user's modding layout.
+- scripts/snapshot_state.py copies ~/.config/openmw, ~/.config/momw-custom-integrator
+  and any mlox_dir/order_dir outside the repo into backups/state/<stamp>; keeps
+  the newest 10; --tag/--list/--restore. It excludes run/ (terminal scripts and
+  logs, not state).
+- build/, backups/ and .flatpak-builder/ are gitignored: use `git grep`, never
+  `grep -rn`, or staged copies of live files pollute every search.
+
+## Flatpak
+
+Manifest packaging/io.github.ktim816.MomwCustomIntegrator.yml. Runtime
+org.gnome.Platform 51 (GTK 3.24.52, Python 3.14.9); GTK3, PyGObject and the cairo
+bridge are all present, verified by gi.require_foreign("cairo"), so no extra
+module is needed. The app-id namespace is a placeholder: change it before any
+Flathub submission, it defines ~/.var/app/<id>.
+Same private-tree layout as the .deb (/app/lib/momw-custom-integrator plus an
+/app/bin/momw-gui wrapper), so gui never enters site-packages.
+finish-args: --socket=fallback-x11, --share=ipc, --share=network,
+--filesystem=home, --talk-name=org.freedesktop.Flatpak. Home covers the mods root
+and ~/.config/openmw; a mods root outside home needs an explicit grant (Flatseal).
+The talk-name exists solely for the host-spawn shim: removing the shim must
+remove the permission in the same commit.
+/app is read-only, so Python can never write .pyc there. The build ships
+compileall --invalidation-mode unchecked-hash; a timestamp-based .pyc would be
+invalidated every launch because ostree normalizes mtimes on checkout.
+config.py reads Path.home()/".config" directly, ignoring XDG. That is why the
+sandbox sees the REAL ~/.config/openmw and the same state as the .deb. Adding
+XDG support would silently move Flatpak state into ~/.var/app and cut it off
+from openmw.cfg: do it only with a decision about state isolation.
+Build: flatpak-builder --user --force-clean --install build/flatpak <manifest>.
+--force-clean rewrites the app files and evicts the page cache, so the next
+launch is cold. Never measure startup right after a rebuild.
+--install also pulls related refs (~900 MB of GL/VAAPI/locale/theme) AFTER the
+build, which competes with the first launch for disk I/O.
+The host leaks gtk-modules (xapp) via ~/.config/gtk-3.0/settings.ini, visible
+through --filesystem=home; --env=GTK_MODULES= does not suppress that warning.
+Runtimes may exist in both user and system scope; pass --user explicitly or
+flatpak prompts. Do not run `flatpak uninstall --unused` before this app is
+installed: nothing depends on Platform/Sdk yet and it would remove them.
 
 ## Startup performance
-- Flatpak cold start is I/O bound, not sandbox overhead: bare Gtk.Window probe
-  (no app imports) cost gi 3.65s / show_all 0.75s cold vs 0.11s / 0.01s warm -
-  30x. Warm sandbox is FASTER than the host, whose GTK stays hot via Cinnamon
-  while runtime libs are evicted between launches on 8 GB RAM + HDD.
-- Do not optimize gui/ for Flatpak startup: 83% of the apparent cost sat inside
-  win.show_all() and vanished once the page cache was warm.
-- cProfile charges C-library time to the calling Python frame's tottime, so it
-  hid the real cost and inflated App.__init__ to 6.3s. Use scripts/profile_lines.py
-  (wall-clock line sampler, stops at first idle) and scripts/probe_gtk_cost.py
-  (bare-window baseline) instead; scripts/profile_startup.py for import timing.
-- Ruled out by measurement: fontconfig cache (263 families in 0.00s), theme CSS,
-  icon lookup (faster in sandbox), discovery, TOML reads, GitLab network.
-- GTK_THEME/GSETTINGS_BACKEND probes are meaningless on a warm cache; under X11
-  the theme comes from XSETTINGS, so GTK_THEME does not change gtk-theme-name.
+
+No WARM Flatpak penalty; the cold start is still slow and is NOT fixed. App
+first-idle A/B, two consecutive runs each: host 0.93s / 0.37s, sandbox
+0.88s / 0.47s. The second run of each pair is warm by construction, so this says
+nothing about the cold launch users actually get.
+UNMEASURED: everything between the desktop click and the first Python line -
+flatpak itself, libostree metadata, bubblewrap setup, dbus-proxy. Every timer so
+far started INSIDE Python. Measure with /usr/bin/time on a bare
+`flatpak run --command=python3 <id> -c pass`, and check portal activation
+(busctl get-property org.freedesktop.portal.Desktop ... Settings version).
+Cold cost is page cache on 8 GB RAM + HDD, plus the first launch competing with
+related-ref installation I/O. Bare Gtk.Window probe (scripts/probe_gtk_cost.py,
+no app imports): cold gi 3.65s / show_all 0.75s vs warm 0.11s / 0.01s - 30x.
+Do NOT optimize gui/ startup or make screens lazy: warm show_all is 0.21s.
+83% of the apparent cost sat in win.show_all() and vanished once warm.
+cProfile charges C-library time to the calling Python frame's tottime, which
+inflated App.**init** to 6.3s. Use scripts/profile_lines.py (wall-clock line
+sampler, stops at first idle) and scripts/probe_gtk_cost.py instead;
+scripts/profile_startup.py only for import timing. In a sampler, the frame from
+sys._current_frames() IS the innermost one; f_back walks toward the caller.
+Ruled out by measurement: fontconfig (263 families in 0.00s), theme CSS, icon
+lookup (faster in the sandbox), discovery, TOML reads, GitLab network.
+GTK_THEME/GSETTINGS_BACKEND probes prove nothing on a warm cache; under X11
+the theme comes from XSETTINGS, so GTK_THEME does not change gtk-theme-name.
+The .deb is the primary format for this hardware: warm first idle 0.37s.
 
 ## Known debt (guessed / superseded code — verify, then remove or adapt)
+
 - pipeline data_relocate still emits ABSOLUTE removeData paths. analyze tolerates
   them (relpath against root) but the TOML convention is pack-relative; normalize
   at write time instead of relying on the tolerance.
@@ -170,7 +272,7 @@ Read on demand. AGENTS.md carries the short contract; this file carries detail.
   and nothing reads it; delete the file manually once packs have their own stores.
 - _custom_scanned is write-only (set in several places, never read); drop it.
 - atomic tmp+replace is duplicated across seven modules; extract a shared writer.
-- - tools.py picks a tool by static candidate order (amd64 first) while the Tools
+- tools.py picks a tool by static candidate order (amd64 first) while the Tools
   Pack ships amd64 and arm64 side by side: on arm64 the amd64 binary can win.
   gocoverify/lumenaire/validator/delta_plugin have no arm64 candidate at all, and
   commands.py:32 falls back to an amd64-only name. has_tool() only checks that a
@@ -178,5 +280,24 @@ Read on demand. AGENTS.md carries the short contract; this file carries detail.
 - The Tools Pack ships version.txt (pack 1.58, configurator 1.28, umo 0.11.4).
   Reading it is offline and cheaper than the GitLab tag query in momw_api.json;
   consider it the primary version source.
+- Failed terminal runs leak momw-term-* dirs under APP_STATE_DIR/run: the script
+  is kept on failure on purpose and _cleanup only rmdir()s on success. /tmp used
+  to be cleared at reboot, ~/.config is not. Prune stale dirs on startup.
+- The .desktop entry is duplicated: printf in the Flatpak manifest and a heredoc
+  in build-deb.sh. Extract one packaging/momw-gui.desktop that both builds copy.
+- No app icon and no AppStream metainfo. Flathub requires metainfo, and without an
+  icon the menu shows a placeholder. Metainfo needs <project_license>, blocked on
+  the LICENSE choice (README still says "To be decided").
+- The GUI entry point is still scripts/momw-gui.py with a sys.path hack; the plan
+  is momw_integrator/**main**.py plus PYTHONPATH in both wrappers. Diagnostic
+  scripts may move to tools/ (tracked, referenced by Verify) and scratch/
+  (ignored); snapshot_state.py must stay tracked. Ignoring a script that README
+  or a commit's Verify line references breaks the contract for a fresh clone.
+- Delta Plugin gets SIGTERM during expanded-vanilla baseline generation (~22-28s,
+  varying, so not a fixed timeout) while i-heart-vanilla succeeds. Reproduces from
+  source too, so it is NOT packaging and NOT the host-spawn shim. SIGTERM is not
+  the kernel OOM killer (that sends SIGKILL): suspect a userspace OOM daemon
+  (earlyoom/nohang) or a configurator timeout. See goals/01-delta-plugin-sigterm.md.
+
 Rejected UI ideas that must not reappear: Reason column, native TreeStore
-  expanders, blank-line subgroup spacing, per-field tally line.
+expanders, blank-line subgroup spacing, per-field tally line.

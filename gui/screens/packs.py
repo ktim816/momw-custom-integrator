@@ -15,7 +15,7 @@ from gui.widgets import (
     step_tip,
     vbox,
 )
-from momw_integrator import momw_api
+from momw_integrator import discovery, momw_api
 
 REBUILD_TIP = (
     "Two steps in one, with the flags you choose: capture the clean pack "
@@ -504,7 +504,7 @@ class PacksScreen(Gtk.Box):
         self._badges = []
         active = self.app.settings["active_list"]
         self.selected = ""
-        for ml in packs:
+        for ml in discovery.mru_order(packs, self.app.settings["last_built"]):
             self.installed[ml.name] = ml.installed
             row = Gtk.ListBoxRow()
             row.set_selectable(ml.installed)

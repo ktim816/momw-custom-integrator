@@ -214,6 +214,19 @@ def discover_lists(cfg_data, mods_dir="", extra_names=()):
     return out
 
 
+def mru_order(packs, last_built):
+    """Built packs first, newest build on top; the rest keep catalog order.
+
+    Stable, so a successful run moves only its own pack to the front and packs
+    without a stamp keep the deterministic discover_lists order.
+    """
+    stamps = last_built or {}
+    return sorted(
+        packs,
+        key=lambda ml: (0, -stamps[ml.name]) if ml.name in stamps else (1, 0),
+    )
+
+
 def apply_catalog(packs):
     """Overlay cached API data onto discovered packs; installed/root stay local."""
     from . import momw_api

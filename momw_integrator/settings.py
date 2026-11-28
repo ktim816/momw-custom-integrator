@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 from pathlib import Path
 
 APP_DIR = Path.home() / ".config" / "momw-custom-integrator"
@@ -97,6 +98,7 @@ class Settings:
             "mlox_order": [],
             "mlox_data_order": [],
             "active_list": "",
+            "last_built": {},
             "umo_ready": False,
             "custom_packs": [],
             "list_flags": {},
@@ -173,6 +175,13 @@ class Settings:
 
     def extra(self, pack):
         return self.data.get("list_extra", {}).get(pack, "")
+
+    def mark_built(self, pack):
+        """Epoch of the last successful configurator run; step 2 derives MRU order."""
+        if not pack:
+            return
+        self.data.setdefault("last_built", {})[pack] = time.time()
+        self.save()
 
     # --- umo ---
     def umo_flags(self, pack):

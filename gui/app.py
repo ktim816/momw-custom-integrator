@@ -1226,6 +1226,9 @@ class App:
         # interrupted chain leaves it standing across restarts, which is what
         # keeps the chip and the Refresh & Rebuild button in place.
         freshness.tracker().acknowledge(pack, self._pack_root(pack))
+        # Success, not selection, promotes the card order; both configurator
+        # chains (Refresh & Rebuild and Rebuild CFG) end here on ok/warn.
+        self.settings.mark_built(pack)
         self.session.select(pack)
         self._packs_loaded = False
         self.invalidate_mods()

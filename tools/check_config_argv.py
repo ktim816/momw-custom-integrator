@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent
 for candidate in [ROOT] + list(ROOT.parents):
@@ -179,6 +180,85 @@ def main():
         packs_src = (ROOT / "gui" / "screens" / "packs.py").read_text("utf-8")
         check("step 3 carries both new labels", '"Refresh Config"' in mods_src and '"Rebuild Config"' in mods_src)
         check("step 2 swap button carries the new label", '"Refresh Config"' in packs_src)
+
+        print("=== post-Apply prompt reuses the Rebuild button path (brief 08C)")
+        import gui.screens.mods as mods_mod
+
+        mods_screen = app.screens["mods"]
+        app._require_sync = lambda *a, **k: True
+        app.reload_mods = lambda *a, **k: None
+        app.settings["active_list"] = pack
+        toml_file = toml_dir / "momw-customizations.toml"
+        button_argv = commands.configurator_command(
+            app.tools, app.settings, "/mods", pack, baseline_refresh=False
+        )
+        has_prompt = callable(
+            getattr(mods_screen, "_prompt_rebuild", None)
+        ) and hasattr(mods_mod, "RebuildPromptDialog")
+        check("post-Apply rebuild prompt exists", has_prompt)
+        if has_prompt:
+            class FakeMerge:
+                def __init__(self, app, result):
+                    pass
+
+                def run(self):
+                    return Gtk.ResponseType.OK
+
+                def destroy(self):
+                    pass
+
+            class FakePrompt:
+                answer = Gtk.ResponseType.OK
+
+                def __init__(self, app, pack):
+                    pass
+
+                def run(self):
+                    return FakePrompt.answer
+
+                def destroy(self):
+                    pass
+
+            orig_merge = mods_mod.MergeDialog
+            orig_prompt = mods_mod.RebuildPromptDialog
+            mods_mod.MergeDialog = FakeMerge
+            mods_mod.RebuildPromptDialog = FakePrompt
+            try:
+                runs.clear()
+                tracker.owed.clear()
+                toml_file.write_text("old", "utf-8")
+                FakePrompt.answer = Gtk.ResponseType.OK
+                mods_screen._show_merge(SimpleNamespace(toml="new"))
+                check("consent launches one rebuild job", len(runs) == 1)
+                check(
+                    "window argv equals the button argv byte-for-byte",
+                    bool(runs) and runs[0]["command"] == button_argv,
+                )
+                check(
+                    "window argv omits --no-customizations",
+                    bool(runs) and "--no-customizations" not in runs[0]["command"],
+                )
+
+                runs.clear()
+                tracker.owed.clear()
+                toml_file.write_text("old", "utf-8")
+                FakePrompt.answer = Gtk.ResponseType.CANCEL
+                mods_screen._show_merge(SimpleNamespace(toml="new"))
+                check("decline launches no job", not runs)
+                check("decline owes the rebuild debt", pack in tracker.owed)
+
+                runs.clear()
+                tracker.owed.clear()
+                toml_file.write_text("same", "utf-8")
+                FakePrompt.answer = Gtk.ResponseType.OK
+                mods_screen._show_merge(SimpleNamespace(toml="same"))
+                check(
+                    "empty apply neither runs nor owes",
+                    not runs and pack not in tracker.owed,
+                )
+            finally:
+                mods_mod.MergeDialog = orig_merge
+                mods_mod.RebuildPromptDialog = orig_prompt
 
     if FAILURES:
         print("%d failure(s)" % len(FAILURES))

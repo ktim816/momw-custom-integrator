@@ -26,7 +26,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
-from gui.screens.mods_dialogs import DropCellRenderer, MergeDialog
+from gui.screens.mods_dialogs import DropCellRenderer, MergeDialog, RebuildPromptDialog
 from gui.screens.mods_state import (
     GROUP_BY_TITLE,
     KIND_TAB,
@@ -1065,8 +1065,41 @@ class ModsScreen(ModsView, Gtk.Box):
         if answer == Gtk.ResponseType.OK:
             if not self.app._require_sync("Apply"):
                 return
-            commit_toml(self.app.settings["customizations"], result.toml)
+            path = self.app.settings["customizations"]
+            before = ""
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    before = fh.read()
+            if result.toml == before:
+                self.app.say("Apply skipped - the file already matches the sort result.")
+                return
+            commit_toml(path, result.toml)
             self.app.reload_mods(quiet=True)
             self.app.say("Applied. Press Rebuild Config to regenerate openmw.cfg.")
+            self._prompt_rebuild()
         else:
             self.app.say("Dry-run finished - file unchanged.")
+
+    def _prompt_rebuild(self):
+        """Offer Rebuild Config after a real Apply; consent reuses the button path."""
+        pack = self.app.current_list()
+        if not pack or getattr(self, "_rebuild_prompt_open", False):
+            return
+        self._rebuild_prompt_open = True
+        try:
+            dlg = RebuildPromptDialog(self.app, pack)
+            answer = dlg.run()
+            dlg.destroy()
+        finally:
+            self._rebuild_prompt_open = False
+        if answer == Gtk.ResponseType.OK:
+            self.app.run_configurator(pack)
+            return
+        from momw_integrator import freshness
+
+        freshness.tracker().owe(pack)
+        screen = self.app.screens.get("packs")
+        hook = getattr(screen, "refresh_rebuild_state", None)
+        if callable(hook):
+            hook()
+        self.app.say("Rebuild postponed - the pack card carries Rebuild needed.")

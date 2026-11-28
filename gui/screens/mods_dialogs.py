@@ -177,6 +177,39 @@ def _entry_lines(_column, cell, model, it, _data):
     cell.set_property("text", raw)
 
 
+class RebuildPromptDialog(Gtk.Dialog):
+    """After a successful Apply, offer to run Rebuild Config now or postpone."""
+
+    def __init__(self, app, pack):
+        super().__init__(
+            title="Rebuild Config?", transient_for=app.win, modal=True
+        )
+        self.set_default_size(460, -1)
+        self.set_resizable(False)
+        later = self.add_button("Later", Gtk.ResponseType.CANCEL)
+        later.set_tooltip_text(
+            "Postpone the rebuild; the pack card keeps the Rebuild needed chip"
+        )
+        run = self.add_button("Rebuild Config", Gtk.ResponseType.OK)
+        run.get_style_context().add_class("suggested-action")
+        run.set_tooltip_text("Run the same Rebuild Config as the step 3 button")
+        area = self.get_content_area()
+        area.set_spacing(10)
+        area.set_border_width(14)
+        area.pack_start(
+            dim(
+                "The sort result was written to momw-customizations.toml. Run "
+                "Rebuild Config now to regenerate openmw.cfg for %s?" % pack,
+                wrap=True,
+            ),
+            False,
+            False,
+            0,
+        )
+        # Escape and the window close button both mean postpone.
+        self.set_default_response(Gtk.ResponseType.CANCEL)
+
+
 class MergeDialog(Gtk.Dialog):
     """Dry-run result: merged order with colour-coded inserts."""
 

@@ -189,6 +189,9 @@ class RebuildPromptDialog(Gtk.Dialog):
         )
         self.set_default_size(420, 260)
         self.set_resizable(False)
+        # resizable=False sizes to the content's NATURAL request, ignoring the
+        # default; cap the body's natural width and pin the size so it is 420x260.
+        self.set_size_request(420, 260)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         later = button(
             "Later",
@@ -215,20 +218,17 @@ class RebuildPromptDialog(Gtk.Dialog):
         # a taller default would be clamped up to the wrapped body's minimum.
         area.set_spacing(4)
         area.set_border_width(8)
-        area.pack_start(
-            dim(
-                "Apply rewrote momw-customizations.toml, but openmw.cfg still "
-                "describes the previous order. Rebuild Config runs "
-                "momw-configurator without --no-customizations to regenerate "
-                "openmw.cfg and the merged plugin for %s. The run can take "
-                "several minutes. Later leaves the Rebuild needed chip on the "
-                "pack card so you can rebuild from step 3." % pack,
-                wrap=True,
-            ),
-            False,
-            False,
-            0,
+        body = dim(
+            "Apply rewrote momw-customizations.toml, but openmw.cfg still "
+            "describes the previous order. Rebuild Config runs "
+            "momw-configurator without --no-customizations to regenerate "
+            "openmw.cfg and the merged plugin for %s. The run can take "
+            "several minutes. Later leaves the Rebuild needed chip on the "
+            "pack card so you can rebuild from step 3." % pack,
+            wrap=True,
         )
+        body.set_max_width_chars(46)
+        area.pack_start(body, False, False, 0)
         # Empty filler gives the box its height; a small fixed gap (not border
         # padding) separates the description from the button row.
         area.pack_start(Gtk.Box(), True, True, 0)

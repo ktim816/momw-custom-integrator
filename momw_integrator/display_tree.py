@@ -166,7 +166,6 @@ class DisplayNode:
 
 def build_display_tree(paths, root_dir, custom=False, extra_rules=()):
     groups = {}
-    child_names = {}
     for seq, p in enumerate(paths):
         label, prefix, tail = split_custom(p) if custom else split_base(p, root_dir)
         group = groups.get(prefix)
@@ -174,8 +173,6 @@ def build_display_tree(paths, root_dir, custom=False, extra_rules=()):
             group = {"label": label, "order": seq, "items": []}
             groups[prefix] = group
         group["items"].append((p, tail, seq))
-        if tail:
-            child_names.setdefault(prefix, set()).add(tail[0])
 
     root = DisplayNode("", "", "")
     for prefix, group in groups.items():
@@ -183,8 +180,8 @@ def build_display_tree(paths, root_dir, custom=False, extra_rules=()):
         locked = (not custom) and os.path.isabs(prefix)
         cleaned = [_cleaned_tail(tail, label) for _p, tail, _s in group["items"]]
         wrapper = _shared_wrapper_indices(cleaned)
-        # Distinct direct options of this mod among the known data paths.
-        child_count = len(child_names.get(prefix, ()))
+        # Count options after cleanup: a name-repeating wrapper must not mask them.
+        child_count = len({c[0][1] for c in cleaned if c})
         # A mod with a single data root has no options to choose between.
         single_root = len(group["items"]) == 1
         # The mod folder is itself a data root when some path ends right at it.

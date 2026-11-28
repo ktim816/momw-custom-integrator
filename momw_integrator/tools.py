@@ -52,6 +52,31 @@ LABELS = {
 
 MAX_DEPTH = 4
 
+_VERSION_ALIASES = {
+    "momw tools pack": "pack",
+    "momw configurator": "configurator",
+}
+
+
+def pack_versions(root):
+    """Tool versions from the pack's version.txt; offline, {} when absent."""
+    if not root:
+        return {}
+    try:
+        text = (Path(root) / "version.txt").read_text("utf-8")
+    except OSError:
+        return {}
+    out = {}
+    for line in text.splitlines():
+        label, sep, value = line.partition("version:")
+        if not sep:
+            continue
+        label = " ".join(label.split()).lower()
+        value = value.strip()
+        if label and value:
+            out[_VERSION_ALIASES.get(label, label)] = value
+    return out
+
 
 class ToolSet:
     def __init__(self, root):

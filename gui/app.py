@@ -3,6 +3,7 @@
 Every command is preceded by its flag dialog, which carries the Run button.
 """
 
+import contextlib
 import os
 import queue
 import threading
@@ -46,7 +47,7 @@ from momw_integrator.settings import Settings
 from momw_integrator.state import CustomState
 from momw_integrator.terminal import TerminalJob, classify_outcome
 from momw_integrator.toml_edit import set_removes
-from momw_integrator.tools import ToolSet
+from momw_integrator.tools import ToolSet, pack_versions
 from momw_integrator.window_state import WindowState
 
 STEPS = (("paths", "Paths"), ("packs", "Mod Packs"), ("mods", "Mods"))
@@ -80,6 +81,7 @@ class App:
         self._scan_poll = None
         self._scanning = False
         self._pulling = False
+        self._auto_checked = False
         self._sorting = False
         self._tasking = False
         self._progress_hide = None
@@ -132,6 +134,7 @@ class App:
         self.window_state.apply(self.win)
         # No disk work here: only settings and state were read.
         self.goto("paths" if not self.settings.ready() else "packs")
+        GLib.idle_add(self._auto_update_check)
 
     # ---------- progress ----------
 
@@ -231,7 +234,7 @@ class App:
         if label is not None:
             label.set_text(text or "")
 
-    def _refresh_catalog_async(self, force=False):
+    def _refresh_catalog_async(self, force=False, auto=False):
         """One job for everything upstream: catalog, shared version, tool flags.
 
         Flag reading is fenced off separately: a broken source file must not
@@ -244,6 +247,7 @@ class App:
                 self.say("Already checking Modding-OpenMW.com.")
             return
         self._catalog_busy = True
+        self._catalog_auto = auto
         seeds = [m.name for m in getattr(self, "packs", []) or [] if m.installed]
         screen = self.screens.get("packs")
         if screen is not None:
@@ -262,9 +266,11 @@ class App:
         def work():
             result = version = None
             error = ""
+            versions = {}
             try:
-                with momw_api.forced():
-                    result = momw_api.refresh_catalog(seeds, force=True, progress=note)
+                versions = pack_versions(self.settings["tools_pack"])
+                with momw_api.forced() if force else contextlib.nullcontext():
+                    result = momw_api.refresh_catalog(seeds, force=force, progress=note)
                     GLib.idle_add(self._catalog_progress, "Checking list version...")
                     version = momw_api.update_status()
             except Exception as exc:
@@ -273,14 +279,16 @@ class App:
                 from momw_integrator import tool_flags
 
                 GLib.idle_add(self._catalog_progress, "Reading tool flags...")
-                tool_flags.refresh(force=True)
+                tool_flags.refresh(force=force)
             except Exception:
                 pass
-            GLib.idle_add(self._catalog_done, result, version, error)
+            GLib.idle_add(self._catalog_done, result, version, error, versions)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _catalog_done(self, result, version=None, error=""):
+    def _catalog_done(self, result, version=None, error="", versions=None):
+        auto = getattr(self, "_catalog_auto", False)
+        self._catalog_auto = False
         self._catalog_busy = False
         self._catalog_say("")
         self.busy(False, "catalog")
@@ -296,6 +304,12 @@ class App:
                 screen.set_index_status(self.custom_summary())
             self._say_pack_state()
             summary = "MOMW data refreshed: %d pack(s)." % len(self.packs)
+            if auto and (versions or {}).get("pack"):
+                summary += " Tools pack %s." % versions["pack"]
+        elif auto and self.packs:
+            # Silent contract: keep the content, leave only a dim header note.
+            self._catalog_say("Update check failed - offline?")
+            return False
         elif error:
             summary = "Update failed - " + error
         else:
@@ -419,6 +433,14 @@ class App:
     def refresh_catalog_now(self):
         """Header menu action: fetch again regardless of cache freshness."""
         self._refresh_catalog_async(force=True)
+
+    def _auto_update_check(self):
+        """One silent cache-first update check per session, after the first frame."""
+        if self._auto_checked:
+            return False
+        self._auto_checked = True
+        self._refresh_catalog_async(auto=True)
+        return False
 
     def ensure_mods(self):
         """Step 3 is the only place openmw.cfg and the TOML are read."""

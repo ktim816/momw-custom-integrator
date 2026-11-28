@@ -236,6 +236,9 @@ class RebuildPromptDialog(Gtk.Dialog):
         )
         area.pack_start(row, True, True, 0)
         decorate_dialog(self)
+        # add_action_widget and the content row are not shown by run(); without
+        # show_all the modal opens as an empty title bar (buttons and body hidden).
+        self.show_all()
         # Escape and the window close button both mean postpone.
         self.set_default_response(Gtk.ResponseType.CANCEL)
 

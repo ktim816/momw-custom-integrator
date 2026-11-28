@@ -389,8 +389,16 @@ def run(progress=None, state=None):
     _cfg_data, _cfg_content = read_cfg(OPENMW_CFG_PATH)
     _cfg_pack, _mods_dir, _root = active_pack(_cfg_data)
     pack_name = target_list() or _cfg_pack
+    # removeData is a pack-relative fragment; write generated removals relative
+    # to the SELECTED pack root, not as absolute cfg paths (data_relocate debt).
+    pack_root = os.path.join(_mods_dir, pack_name) if _mods_dir else _root
+    prefix = pack_root + os.sep
+    remove_data_rel = [
+        os.path.relpath(p, pack_root) if p.startswith(prefix) else p
+        for p in data_relocate
+    ]
     toml = build_toml(grouped_data, grouped_plugins, unresolved,
-                      remove_data=data_relocate, remove_content=plugin_relocate,
+                      remove_data=remove_data_rel, remove_content=plugin_relocate,
                       list_name=pack_name)
 
     report(0.93, "Simulating result")

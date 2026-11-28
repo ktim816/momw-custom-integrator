@@ -21,7 +21,7 @@ modules:
     buildsystem: simple
     build-commands:
       - install -d /app/lib/momw-custom-integrator /app/bin /app/share/applications
-      - cp -a gui momw_integrator tools /app/lib/momw-custom-integrator/
+      - cp -a gui momw_integrator /app/lib/momw-custom-integrator/
       - find /app/lib/momw-custom-integrator -name __pycache__ -type d -prune -exec rm -rf {} +
       # /app is read-only at runtime, so Python can never write .pyc there.
       # Ship bytecode built by the Sdk interpreter. unchecked-hash skips
@@ -35,6 +35,8 @@ modules:
       - type: dir
         path: ..
         skip:
+          - tools
+          - scratch
           - .git
           - build
           - backups

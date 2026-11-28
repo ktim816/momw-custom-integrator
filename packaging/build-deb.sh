@@ -22,7 +22,7 @@ mkdir -p "$STAGE/DEBIAN" "$STAGE$APPDIR" "$STAGE/usr/bin" \
 
 # Code and docs only. Local state, caches, rule dirs and generated output are
 # deliberately excluded: they live outside the repository.
-for item in gui momw_integrator tools; do
+for item in gui momw_integrator; do
     cp -a "$ROOT/$item" "$STAGE$APPDIR/"
 done
 # Ship architecture docs, not the personal workflow cheat-sheet.

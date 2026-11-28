@@ -160,7 +160,7 @@ def target_list():
         return ""
 
 
-def run(progress=None):
+def run(progress=None, state=None):
     """Load lists and rules, sort, group inserts, build TOML, simulate."""
 
     def report(fraction, label):
@@ -170,7 +170,7 @@ def run(progress=None):
     report(0.03, "Reading lists")
     replace_map = load_replace_map()
     (base_plugins_list, base_data_raw, custom_plugins_list, custom_data_list) = (
-        collect_lists(progress=progress)
+        collect_lists(state=state, progress=progress)
     )
 
     base_plugins_set = {p.lower() for p in base_plugins_list}

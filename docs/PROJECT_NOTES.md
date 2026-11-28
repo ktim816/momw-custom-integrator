@@ -186,6 +186,15 @@ freshness: rebuild-debt.json keyed by pack; Freshness/tracker()/mark_many().
   Gates: tools/check_config_argv.py (also asserts the prompt argv equals the
   button argv byte-for-byte), tools/check_refresh_debt.py (record terminal
   jobs, never launch; debt file redirected to a temp dir).
+  Brief 11 serialized the Apply modal chain: _show_merge no longer calls
+  _prompt_rebuild synchronously; it hands it to app.run_after_migration, which
+  defers while a reload is in flight (_after_migration) and runs it synchronously
+  otherwise. _mods_ready/_mods_failed call _settle_migration, which runs
+  maybe_offer_migration (Adapt's own run()+destroy) and only then opens the
+  prompt via GLib.idle_add, so two modals never nest. RebuildPromptDialog gained
+  destroy_with_parent=True; parent dimming is Muffin attach-modal-dialogs and
+  shows only with a single modal open. Eye-accepted via
+  scratch/harness_modal_chain.py (before_stack vs after_adapt/after_rebuild PNGs).
 - A constant that no live module reads is dead even when it looks authoritative.
   config.RULE_SOURCES duplicated what rules_updater builds from GITLAB_DATA via
   rule_paths; GITLAB_DATA itself is live. Gate deletions on a consumer search

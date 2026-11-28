@@ -91,6 +91,20 @@ Two equal columns Entry/Becomes; no Reason column (rejected). Removals get the
 hairline strike from gui/strike.py plus a cairo glyph; groups get disclosure
 arrows in the same 18 px slot. Full paths and reasons live in tooltips.
 
+### Dialog contract (brief 11)
+
+RebuildPromptDialog (gui/screens/mods_dialogs.py): transient_for=main window,
+modal=True, destroy_with_parent=True; default 420x270, resizable=True,
+CENTER_ON_PARENT; content border 12 px plus a 12 px empty gap above the button
+row; both buttons carry icons (always-show-image), primary suggested-action;
+Escape/X = Later (owes the rebuild debt). Parent dimming is the WM's
+attach-modal-dialogs (Muffin), visible only while a SINGLE modal is open.
+
+Modal chain: Apply -> reload settles -> Adapt (RuleAdaptDialog.run) if needed ->
+on return + destroy, Rebuild Config? via GLib.idle_add. Never two nested run().
+app.run_after_migration defers the prompt while a reload is in flight and runs
+it synchronously otherwise (keeps the stubbed-reload gate path synchronous).
+
 ## Code health
 
 Much of this codebase was patched incrementally without full context; assume

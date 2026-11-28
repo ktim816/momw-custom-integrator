@@ -20,7 +20,8 @@ for candidate in [ROOT] + list(ROOT.parents):
         break
 sys.path.insert(0, str(ROOT))
 
-from momw_integrator.display_tree import build_display_tree
+from momw_integrator import display_tree, pending
+from momw_integrator.display_tree import build_display_tree, flatten
 
 FAILURES = []
 
@@ -87,11 +88,53 @@ def base_split():
           labels(node) == {"Light Armor", "Medium Armor"})
 
 
+def pending_target():
+    print("=== pending Target mirrors the tree")
+    base = "/mods/custom/umo/Mod/Mod"
+    paths = [base + "/Light Armor/Data Files", base + "/Medium Armor/Data Files"]
+    nodes = flatten(build_display_tree(paths, "/mods", custom=True))
+    chain = getattr(display_tree, "label_chain", None)
+    child = next(n for n in nodes if n.label == "Light Armor")
+    check("label_chain of variant child",
+          callable(chain) and chain(child) == "Mod/Light Armor")
+    lone = flatten(build_display_tree(paths[:1], "/mods", custom=True))
+    check("label_chain of collapsed root",
+          callable(chain) and chain(lone[0]) == "Mod")
+    check("short_custom keeps the middle",
+          pending.short_custom(paths[0]) == "Mod/Light Armor")
+    check("short_base keeps the middle",
+          pending.short_base("Architecture/Mod/Mod/Light Armor/Data Files",
+                             {"architecture"}) == "Mod/Light Armor")
+    check("short_custom plain mod",
+          pending.short_custom("/mods/custom/umo/Mod/Data Files") == "Mod")
+    by_path = {}
+    for n in nodes:
+        for p in n.paths:
+            by_path[p] = n
+    edits = pending.PendingEdits.__new__(pending.PendingEdits)
+    edits.edits = {k: {"add": [], "drop": []} for k in pending.KINDS}
+    edits.edits["custom_paths"]["add"] = [paths[0]]
+
+    def resolve(kind, value):
+        node = by_path.get(value)
+        return chain(node) if callable(chain) and node is not None else None
+
+    try:
+        rows = edits.rows(resolve=resolve)
+        ok = bool(rows) and rows[0][0] == "Mod/Light Armor"
+    except TypeError:
+        ok = False
+    check("rows accept resolve and mirror the tree", ok)
+    check("rows fallback keeps the middle",
+          edits.rows()[0][0] == "Mod/Light Armor")
+
+
 def main():
     variants()
     numbered()
     overlays()
     base_split()
+    pending_target()
     if FAILURES:
         print("%d failure(s)" % len(FAILURES))
         return 1

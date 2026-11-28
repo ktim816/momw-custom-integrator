@@ -123,7 +123,10 @@ class ModsState:
     def _row_pending(row, staged):
             if not staged:
                 return False
-            return norm_key(row["name"]) in staged
+            # custom_plugins stage by exact name (case-variant files are distinct);
+            # base plugin rows keep the normalized key used by remove_content.
+            key = row["name"] if row["custom"] else norm_key(row["name"])
+            return key in staged
 
     def _node_state(self, node, m, prepared, custom, staged=()):
             """Recompute enable/state flags. Pairs, replaced and stale stay as built.

@@ -26,6 +26,17 @@ PATH_KINDS = ("remove_data", "custom_paths")
 ACTIONS = ("add", "drop")
 
 
+def _key(kind, value):
+    """Matching key for a staged value.
+
+    custom_plugins are exact file names: on a case-sensitive filesystem two
+    casings are distinct content files and must stage independently (the disk
+    off-set is already exact). Every other kind keeps the normalized key so
+    removeData path coverage and case/separator variants still match.
+    """
+    return value if kind == "custom_plugins" else norm_key(value)
+
+
 def _compact(parts):
     """Mod folder plus final subfolder, with repeated wrappers removed."""
     if not parts:
@@ -61,11 +72,12 @@ def short_base(value, categories=None):
     return _compact(parts)
 
 
-def covering(value, disabled_now, prefix):
+def covering(kind, value, disabled_now):
     """On-disk entries responsible for this value being disabled."""
+    if kind not in PREFIX_KINDS:
+        k = _key(kind, value)
+        return [x for x in disabled_now if _key(kind, x) == k]
     nk = norm_key(value)
-    if not prefix:
-        return [x for x in disabled_now if norm_key(x) == nk]
     out = []
     for rule in disabled_now:
         nr = norm_key(rule)
@@ -127,36 +139,35 @@ class PendingEdits:
         )
 
     def staged_keys(self, kind):
-        """Normalized keys of every value carrying a staged edit."""
+        """Matching keys (see _key) of every value carrying a staged edit."""
         block = self.edits.get(kind) or {"add": [], "drop": []}
-        return {norm_key(v) for v in list(block["add"]) + list(block["drop"])}
+        return {_key(kind, v) for v in list(block["add"]) + list(block["drop"])}
 
     def set_many(self, kind, values, enable, disabled_now, persist=True):
         """Stage a batch. One disk write for the whole batch, not per row."""
         if kind not in KINDS:
             return
-        prefix = kind in PREFIX_KINDS
         add, drop = self.edits[kind]["add"], self.edits[kind]["drop"]
         for value in values:
-            targets = covering(value, disabled_now, prefix)
+            targets = covering(kind, value, disabled_now)
             if enable:
                 if not targets:
                     targets = [value]
                 for target in targets:
-                    tk = norm_key(target)
-                    add[:] = [x for x in add if norm_key(x) != tk]
-                    drop[:] = [x for x in drop if norm_key(x) != tk]
-                if covering(value, disabled_now, prefix):
-                    for target in covering(value, disabled_now, prefix):
+                    tk = _key(kind, target)
+                    add[:] = [x for x in add if _key(kind, x) != tk]
+                    drop[:] = [x for x in drop if _key(kind, x) != tk]
+                if covering(kind, value, disabled_now):
+                    for target in covering(kind, value, disabled_now):
                         if target not in drop:
                             drop.append(target)
             else:
-                tk = norm_key(value)
-                add[:] = [x for x in add if norm_key(x) != tk]
-                drop[:] = [x for x in drop if norm_key(x) != tk]
+                tk = _key(kind, value)
+                add[:] = [x for x in add if _key(kind, x) != tk]
+                drop[:] = [x for x in drop if _key(kind, x) != tk]
                 for target in targets:
-                    gtk = norm_key(target)
-                    drop[:] = [x for x in drop if norm_key(x) != gtk]
+                    gtk = _key(kind, target)
+                    drop[:] = [x for x in drop if _key(kind, x) != gtk]
                 if not targets:
                     add.append(value)
         if persist:
@@ -175,22 +186,22 @@ class PendingEdits:
             if kind not in KINDS or action not in ACTIONS:
                 continue
             block = self.edits[kind][action]
-            key = norm_key(value)
+            key = _key(kind, value)
             size = len(block)
-            block[:] = [x for x in block if norm_key(x) != key]
+            block[:] = [x for x in block if _key(kind, x) != key]
             removed += size - len(block)
         if removed:
             self.flush()
         return removed
 
     def effective(self, kind, disabled_now):
-        drop = {norm_key(x) for x in self.edits[kind]["drop"]}
-        out = [x for x in disabled_now if norm_key(x) not in drop]
-        seen = {norm_key(x) for x in out}
+        drop = {_key(kind, x) for x in self.edits[kind]["drop"]}
+        out = [x for x in disabled_now if _key(kind, x) not in drop]
+        seen = {_key(kind, x) for x in out}
         for x in self.edits[kind]["add"]:
-            if norm_key(x) not in seen:
+            if _key(kind, x) not in seen:
                 out.append(x)
-                seen.add(norm_key(x))
+                seen.add(_key(kind, x))
         return out
 
     def entries(self):

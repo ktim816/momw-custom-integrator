@@ -28,3 +28,6 @@ docs/AGENT_PLAYBOOK.md
 
 # Flatpak builder staging area
 .flatpak-builder/
+
+# Local goal briefs for AI agents, not for publication
+goals/

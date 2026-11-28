@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 from gi.repository import GLib
+from . import sandbox
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
@@ -134,7 +135,7 @@ class TerminalJob:
         return _ANSI_RE.sub("", raw)
 
     def start(self):
-        exe = find_terminal()
+        exe = sandbox.host_terminal(TERMINALS) or find_terminal()
         if not exe:
             GLib.idle_add(
                 self._finish,
@@ -146,7 +147,10 @@ class TerminalJob:
             GLib.idle_add(self._finish, 90, "Working directory missing: " + self.cwd)
             return False
 
-        self._tmp = Path(tempfile.mkdtemp(prefix="momw-term-"))
+        # A host terminal cannot read the sandbox-private /tmp.
+        self._tmp = Path(tempfile.mkdtemp(
+            prefix="momw-term-",
+            dir=str(sandbox.host_run_dir()) if sandbox.is_flatpak() else None))
         self._status = self._tmp / "exit.code"
         self._script = self._tmp / "run.sh"
         command = self.command
@@ -171,7 +175,8 @@ class TerminalJob:
 
         try:
             self._proc = subprocess.Popen(
-                _argv(exe, self.title, str(self._script)),
+                sandbox.host_command(_argv(exe, self.title, str(self._script)),
+                                     cwd=str(self._tmp), watch=False),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )

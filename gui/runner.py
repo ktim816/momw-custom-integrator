@@ -10,6 +10,7 @@ import threading
 from shutil import which
 
 from gi.repository import GLib
+from momw_integrator import sandbox
 
 ANSI_RE = re.compile(r"\x1b\[([0-9;]*)m")
 ANSI_TAGS = {
@@ -111,6 +112,13 @@ class TaskRunner:
             if not os.path.isfile(argv[0]):
                 resolved = which(argv[0])
                 if not resolved:
+                    # Commands are built as ./tool with cwd set to the tools dir.
+                    # which() searches the process cwd, not that directory, so a
+                    # relative tool name was reported missing even on the host.
+                    candidate = os.path.join(self.cwd, argv[0])
+                    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                        resolved = candidate
+                if not resolved:
                     self._q.put(("line", "executable not found: %s\n" % argv[0]))
                     self._q.put(("done", (i, 127)))
                     return
@@ -120,7 +128,7 @@ class TaskRunner:
                 env["PATH"] = self.extra_path + os.pathsep + env.get("PATH", "")
             try:
                 self._proc = subprocess.Popen(
-                    argv,
+                    sandbox.host_command(argv, cwd=self.cwd, env=env, watch=True),
                     cwd=self.cwd,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,

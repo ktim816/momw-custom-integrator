@@ -53,7 +53,10 @@ def snapshot(tag=""):
             continue
         target = dest / src.name
         if src.is_dir():
-            shutil.copytree(src, target, dirs_exist_ok=True)
+            # run/ holds host-visible terminal scripts and logs, not state.
+            ignore = (shutil.ignore_patterns("run")
+                      if src == CONFIG / "momw-custom-integrator" else None)
+            shutil.copytree(src, target, dirs_exist_ok=True, ignore=ignore)
         else:
             shutil.copy2(src, target)
         print("saved:", src)

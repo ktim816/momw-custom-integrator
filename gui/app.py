@@ -26,6 +26,7 @@ from momw_integrator import (
     model,
     pending_rules,
     pipeline,
+    preflight,
     replacements,
     rule_coverage,
     rule_migration,
@@ -1112,6 +1113,44 @@ class App:
             "browser tab that opens.",
         )
 
+    def _preflight_ok(self, pack):
+        """Block a configurator job whose TOML would duplicate a content entry.
+
+        Rebuilds base - removeContent + inserts with the MergeDialog simulator and
+        refuses to start when a name repeats, naming the plugin and both sources.
+        """
+        snap = baseline_store.load(pack)
+        base_content = list((snap or {}).get("content") or [])
+        if not base_content:
+            return True
+        dups = preflight.duplicate_content(
+            base_content, self.settings["customizations"], pack)
+        if not dups:
+            return True
+        lines = ["The customization file would write a duplicate content entry, "
+                 "which momw-configurator / delta_plugin reject:", ""]
+        for name, sources in dups:
+            lines.append("  %s  (%s)" % (name, "; ".join(sources) or "insert"))
+        model = self.model or {}
+        homes = model.get("plugin_homes") if model.get("name") == pack else None
+        collisions = preflight.data_collisions(homes, self.mods_dir)
+        if collisions:
+            lines += ["", "Hint - same plugin in two mod folders (unfinished mod "
+                      "swap; OpenMW resolves it by data= priority):"]
+            for name, tops in sorted(collisions.items()):
+                lines.append("  %s  (%s)" % (name, ", ".join(tops)))
+        lines += ["", "Re-run Sort and Apply to regenerate the insert blocks, "
+                  "then rebuild."]
+        dlg = Gtk.MessageDialog(
+            transient_for=self.win, modal=True,
+            message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.OK,
+            text="Duplicate content entry - job blocked")
+        dlg.format_secondary_text("\n".join(lines))
+        dlg.run()
+        dlg.destroy()
+        self.say("Rebuild blocked: duplicate content entry in the TOML.")
+        return False
+
     def refresh_baseline(self, pack, confirm=True):
         """Capture the clean order, then immediately reapply customizations.
 
@@ -1129,6 +1168,8 @@ class App:
             self.goto("packs")
             return
         if not self._require("configurator", "momw-configurator"):
+            return
+        if not self._preflight_ok(pack):
             return
         if confirm and not self._confirm_config(pack):
             self.say("Refresh cancelled.")
@@ -1201,6 +1242,8 @@ class App:
             self.goto("packs")
             return
         if not self._require("configurator", "momw-configurator"):
+            return
+        if not self._preflight_ok(pack):
             return
         if not self._confirm_config(pack):
             self.say("Rebuild cancelled.")

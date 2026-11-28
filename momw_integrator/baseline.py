@@ -18,14 +18,11 @@ from .config import APP_STATE_DIR, OPENMW_CFG_PATH
 from .openmw_cfg import read_cfg
 from .text import normalize_path_part
 
-BASELINE_FILE = APP_STATE_DIR / "baseline.json"
 VERSION = 1
 
 
 def _file(pack):
-    """Per-pack snapshot path; the shared file stays for no-pack callers."""
-    if not pack:
-        return BASELINE_FILE
+    """Per-pack snapshot path."""
     return APP_STATE_DIR / "baseline" / ("%s.json" % pack)
 
 
@@ -70,30 +67,9 @@ def capture(pack, mods_dir, cfg_path=None):
     return payload
 
 
-def load(pack=None):
-    """Return the snapshot, or None when it is missing or for another pack."""
-    if pack:
-        raw = _read(_file(pack))
-        if raw is not None:
-            return raw
-        # Pre-migration snapshot: still honour it when it belongs to this pack.
-        legacy = _read(BASELINE_FILE)
-        if legacy is not None and legacy.get("pack") == pack:
-            return legacy
-        return None
-    raw = _read(BASELINE_FILE)
-    if raw is not None:
-        return raw
-    folder = APP_STATE_DIR / "baseline"
-    newest = None
-    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
-        candidate = _read(path)
-        if candidate is not None and (
-            newest is None
-            or candidate.get("captured", 0) > newest.get("captured", 0)
-        ):
-            newest = candidate
-    return newest
+def load(pack):
+    """Return the pack's snapshot, or None when it is missing."""
+    return _read(_file(pack))
 
 
 def base_lists(baseline, mods_dir):

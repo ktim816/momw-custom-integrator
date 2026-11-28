@@ -78,7 +78,6 @@ class App:
         self._scan_q = queue.Queue()
         self._scan_poll = None
         self._scanning = False
-        self._custom_scanned = False
         self._pulling = False
         self._sorting = False
         self._tasking = False
@@ -844,7 +843,6 @@ class App:
 
     def _after_custom_update(self):
         """umo finished: drop the signature cache so every folder is walked again."""
-        self._custom_scanned = False
         self.index_scope = "custom"
         self._packs_loaded = False
         self._goto_mods_after_scan = True
@@ -912,7 +910,6 @@ class App:
                 # Base homes only arrive now; bring their plugins along at once.
                 self.follow_path_blocks("remove_data", False, patch=False)
                 self.screens["mods"].refresh_pending()
-            self._custom_scanned = True
             self._build_model()
             self.screens["packs"].set_index_status(self.custom_summary())
             screen = self.screens["mods"]
@@ -1166,7 +1163,6 @@ class App:
         if stale:
             note += " %d path(s) still missing on disk." % len(stale)
         self.say(note)
-        self._custom_scanned = False
         self.index_scope = "custom"
         self._packs_loaded = False
         self.invalidate_mods()
@@ -1244,7 +1240,6 @@ class App:
         if screen is not None and hasattr(screen, "_version_done"):
             screen._version_done(momw_api.update_status(cached_only=True))
         self._after_select(self.session.select(pack))
-        self._custom_scanned = False
         self.index_scope = "custom"
         self._packs_loaded = False
         self.invalidate_mods()

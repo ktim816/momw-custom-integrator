@@ -247,14 +247,24 @@ def main():
                 check("decline launches no job", not runs)
                 check("decline owes the rebuild debt", pack in tracker.owed)
 
+                # Brief 10 (owner consent): an idempotent Sort still prompts.
                 runs.clear()
                 tracker.owed.clear()
                 toml_file.write_text("same", "utf-8")
                 FakePrompt.answer = Gtk.ResponseType.OK
                 mods_screen._show_merge(SimpleNamespace(toml="same"))
                 check(
-                    "empty apply neither runs nor owes",
-                    not runs and pack not in tracker.owed,
+                    "idempotent apply consent still launches rebuild",
+                    len(runs) == 1,
+                )
+                runs.clear()
+                tracker.owed.clear()
+                toml_file.write_text("same", "utf-8")
+                FakePrompt.answer = Gtk.ResponseType.CANCEL
+                mods_screen._show_merge(SimpleNamespace(toml="same"))
+                check(
+                    "idempotent apply decline still owes",
+                    not runs and pack in tracker.owed,
                 )
             finally:
                 mods_mod.MergeDialog = orig_merge

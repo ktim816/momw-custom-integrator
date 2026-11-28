@@ -1065,15 +1065,10 @@ class ModsScreen(ModsView, Gtk.Box):
         if answer == Gtk.ResponseType.OK:
             if not self.app._require_sync("Apply"):
                 return
-            path = self.app.settings["customizations"]
-            before = ""
-            if os.path.isfile(path):
-                with open(path, encoding="utf-8", errors="replace") as fh:
-                    before = fh.read()
-            if result.toml == before:
-                self.app.say("Apply skipped - the file already matches the sort result.")
-                return
-            commit_toml(path, result.toml)
+            # Owner decision (brief 10): prompt even when the sort is idempotent -
+            # openmw.cfg may still be stale, so an unchanged TOML is not a reason
+            # to skip the Rebuild offer.
+            commit_toml(self.app.settings["customizations"], result.toml)
             self.app.reload_mods(quiet=True)
             self.app.say("Applied. Press Rebuild Config to regenerate openmw.cfg.")
             self._prompt_rebuild()

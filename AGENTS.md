@@ -70,6 +70,8 @@ docs/PROJECT_NOTES.md under "Known debt"; remove or adapt it, do not build on it
   If several edits touch it, gather all needed spans in a single pass.
 - Prefer a targeted diagnostic over a full audit; pipe long output through tail.
 - Keep tool output small: --dump / --sweep / head / tail instead of full listings.
+- Use `git grep`, not `grep -rn`: build/ and backups/ hold
+  stale copies of live files and pollute every search.
 
 ## Git workflow
 Trunk-based: `main` is always working. One task = one short-lived branch

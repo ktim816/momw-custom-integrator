@@ -15,7 +15,6 @@ from gui.strike import StrikeCellRenderer
 from gui.widgets import (
     button,
     dim,
-    hbox,
     scrolled,
     short_path,
 )
@@ -187,7 +186,7 @@ class RebuildPromptDialog(Gtk.Dialog):
         super().__init__(
             title="Rebuild Config?", transient_for=app.win, modal=True
         )
-        self.set_default_size(460, -1)
+        self.set_default_size(340, -1)
         self.set_resizable(False)
         later = button(
             "Later",
@@ -212,15 +211,7 @@ class RebuildPromptDialog(Gtk.Dialog):
         area = self.get_content_area()
         area.set_spacing(8)
         area.set_border_width(14)
-        row = hbox(spacing=10)
-        theme = Gtk.IconTheme.get_default()
-        name = "dialog-question-symbolic"
-        if theme is None or not theme.has_icon(name):
-            name = "preferences-system-symbolic"
-        glyph = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.DIALOG)
-        glyph.set_valign(Gtk.Align.START)
-        row.pack_start(glyph, False, False, 0)
-        row.pack_start(
+        area.pack_start(
             dim(
                 "Apply rewrote momw-customizations.toml, but openmw.cfg still "
                 "describes the previous order. Rebuild Config runs "
@@ -234,7 +225,6 @@ class RebuildPromptDialog(Gtk.Dialog):
             True,
             0,
         )
-        area.pack_start(row, True, True, 0)
         decorate_dialog(self)
         # add_action_widget and the content row are not shown by run(); without
         # show_all the modal opens as an empty title bar (buttons and body hidden).

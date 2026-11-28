@@ -193,8 +193,12 @@ freshness: rebuild-debt.json keyed by pack; Freshness/tracker()/mark_many().
   maybe_offer_migration (Adapt's own run()+destroy) and only then opens the
   prompt via GLib.idle_add, so two modals never nest. RebuildPromptDialog gained
   destroy_with_parent=True; parent dimming is Muffin attach-modal-dialogs and
-  shows only with a single modal open. Eye-accepted via
-  scratch/harness_modal_chain.py (before_stack vs after_adapt/after_rebuild PNGs).
+  shows only with a single modal open. set_default_size below the wrapped body's
+  min-height is clamped up, so brief 11 acceptance trimmed padding (border 8,
+  spacing 4, gap 8) to bring the min under a 420x260 default; text unchanged and
+  the window fixed (resizable=False) by owner decision.
+  Eye-accepted via scratch/harness_modal_chain.py (before_stack vs
+  after_adapt/after_rebuild PNGs).
 - A constant that no live module reads is dead even when it looks authoritative.
   config.RULE_SOURCES duplicated what rules_updater builds from GITLAB_DATA via
   rule_paths; GITLAB_DATA itself is live. Gate deletions on a consumer search

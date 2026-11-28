@@ -94,9 +94,11 @@ arrows in the same 18 px slot. Full paths and reasons live in tooltips.
 ### Dialog contract (brief 11)
 
 RebuildPromptDialog (gui/screens/mods_dialogs.py): transient_for=main window,
-modal=True, destroy_with_parent=True; default 420x270, resizable=True,
-CENTER_ON_PARENT; content border 12 px plus a 12 px empty gap above the button
-row; both buttons carry icons (always-show-image), primary suggested-action;
+modal=True, destroy_with_parent=True; fixed 420x260 (resizable=False, owner
+decision brief 11), CENTER_ON_PARENT; content border 8 px, spacing 4 px, 8 px empty gap above the
+button row (tight padding keeps the content min-height under the default, which
+GTK otherwise clamps up to the wrapped body's minimum); both buttons carry icons
+(always-show-image), primary suggested-action;
 Escape/X = Later (owes the rebuild debt). Parent dimming is the WM's
 attach-modal-dialogs (Muffin), visible only while a SINGLE modal is open.
 

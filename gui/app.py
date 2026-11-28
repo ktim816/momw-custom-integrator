@@ -531,7 +531,7 @@ class App:
                 "Loaded %d data paths, %d content entries."
                 % (len(self.cfg_data), len(self._cfg_content))
             )
-        GLib.idle_add(self.maybe_offer_migration)
+        GLib.idle_add(self._settle_migration)
         return False
 
     def _mods_failed(self, message):
@@ -539,6 +539,10 @@ class App:
         self._gate_nav(True)
         self.busy(False)
         self._finish_progress("Could not read configuration: " + message)
+        after = getattr(self, "_after_migration", None)
+        self._after_migration = None
+        if callable(after):
+            GLib.idle_add(after)
         return False
 
     def invalidate_mods(self):
@@ -1372,6 +1376,26 @@ class App:
 
     def rule_report(self, force=False):
         return rule_coverage.rule_report(self.model, self.root_dir, self._caches, force)
+
+    def run_after_migration(self, callback):
+        """Run callback after the in-flight reload settles and any Adapt closes.
+
+        No reload in flight: run it now, keeping Apply -> prompt synchronous.
+        """
+        if self._loading:
+            self._after_migration = callback
+        else:
+            callback()
+
+    def _settle_migration(self):
+        # Adapt runs its own modal loop here; the follow-up opens only after it
+        # returns and destroys the window, so two modals never nest (brief 11).
+        self.maybe_offer_migration()
+        after = getattr(self, "_after_migration", None)
+        self._after_migration = None
+        if callable(after):
+            GLib.idle_add(after)
+        return False
 
     def maybe_offer_migration(self):
         """Re-validate rules and custom data paths whenever the pack changes.

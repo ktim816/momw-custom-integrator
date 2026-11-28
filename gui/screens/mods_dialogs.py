@@ -184,7 +184,8 @@ class RebuildPromptDialog(Gtk.Dialog):
 
     def __init__(self, app, pack):
         super().__init__(
-            title="Rebuild Config?", transient_for=app.win, modal=True
+            title="Rebuild Config?", transient_for=app.win, modal=True,
+            destroy_with_parent=True,
         )
         self.set_default_size(420, 270)
         self.set_resizable(True)

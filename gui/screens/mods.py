@@ -1071,7 +1071,7 @@ class ModsScreen(ModsView, Gtk.Box):
             commit_toml(self.app.settings["customizations"], result.toml)
             self.app.reload_mods(quiet=True)
             self.app.say("Applied. Press Rebuild Config to regenerate openmw.cfg.")
-            self._prompt_rebuild()
+            self.app.run_after_migration(self._prompt_rebuild)
         else:
             self.app.say("Dry-run finished - file unchanged.")
 

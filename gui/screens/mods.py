@@ -54,7 +54,6 @@ from gui.screens.mods_view import ModsView
 from gui.widgets import (
     button,
     dim,
-    ensure_debt_style,
     frame,
     hbox,
     nav_pair,
@@ -234,19 +233,6 @@ class ModsScreen(ModsView, Gtk.Box):
         self.notice_path.set_text(self.app.root_dir if name else "")
         self._apply_state_visibility()
         self._apply_sort_gate()
-        self.refresh_debt_highlight()
-
-    def refresh_debt_highlight(self):
-        """Accent Rebuild Config while the active pack owes a rebuild."""
-        from momw_integrator import freshness
-
-        owed = bool(freshness.tracker().pending().get(self.app.current_list()))
-        ctx = self.rebuild_btn.get_style_context()
-        if owed:
-            ensure_debt_style(self)
-            ctx.add_class("rebuild-owed")
-        else:
-            ctx.remove_class("rebuild-owed")
 
     def show_loading(self):
         self.loading_spinner.start()

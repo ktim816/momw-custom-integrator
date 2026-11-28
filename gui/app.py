@@ -1249,10 +1249,6 @@ class App:
         freshness.tracker().owe(pack)
         if callable(hook):
             hook()
-        mods = self.screens.get("mods")
-        debt_hook = getattr(mods, "refresh_debt_highlight", None)
-        if callable(debt_hook):
-            debt_hook()
         self.goto("mods")
 
     def _after_rebuild(self, pack):
@@ -1271,10 +1267,6 @@ class App:
         hook = getattr(screen, "refresh_rebuild_state", None)
         if callable(hook):
             hook()
-        mods = self.screens.get("mods")
-        debt_hook = getattr(mods, "refresh_debt_highlight", None)
-        if callable(debt_hook):
-            debt_hook()
         self.goto("mods")
 
     def run_configurator(self, pack):
@@ -1737,10 +1729,6 @@ class App:
         hook = getattr(screen, "refresh_rebuild_state", None)
         if callable(hook):
             hook()
-        mods = self.screens.get("mods")
-        debt_hook = getattr(mods, "refresh_debt_highlight", None)
-        if callable(debt_hook):
-            debt_hook()
         self.say("Mod pack changed on disk - run Refresh Config, then Rebuild Config.")
         return False
 

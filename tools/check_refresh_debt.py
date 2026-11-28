@@ -1,7 +1,7 @@
 """Read-only regression gate for Refresh Config modal, debt and highlight.
 
 Must FAIL before the fix (no pinned --no-customizations, no owe(), no step
-move, no badge/highlight) and PASS after. The debt file is redirected to a
+move, no badge) and PASS after. The debt file is redirected to a
 temporary dir, terminal jobs are recorded and never launched, Settings and
 the API cache are synthetic. Requires an X display (GTK).
 
@@ -110,7 +110,6 @@ def main():
         app._run_terminal = record
         pack = "test-pack"
         packs_screen = app.screens["packs"]
-        mods_screen = app.screens["mods"]
 
         print("=== argv of both operations")
         clean = commands.configurator_command(
@@ -169,7 +168,7 @@ def main():
         check("rebuild modal recommends sorting", any("recommended" in t for t in texts))
         dlg.destroy()
 
-        print("=== Refresh ok: owe, move to step 3, badge, highlight")
+        print("=== Refresh ok: owe, move to step 3, badge")
         app.refresh_baseline(pack, confirm=False)
         check("one job launched", len(runs) == 1)
         app._last_outcome = "ok"
@@ -180,10 +179,6 @@ def main():
         check("moved to step 3", app.stack.get_visible_child_name() == "mods")
         badge = packs_screen._rebuild_badge(pack)
         check("active card carries Rebuild needed", badge.get_visible())
-        check(
-            "Rebuild Config highlighted",
-            mods_screen.rebuild_btn.get_style_context().has_class("rebuild-owed"),
-        )
         check("debt survives a reload", pack in freshness.Freshness().pending())
 
         print("=== warn: stay, no debt")
@@ -199,7 +194,7 @@ def main():
         check("warn does not move the step", app.stack.get_visible_child_name() == "packs")
         check("warn does not owe debt", pack not in tracker.pending())
 
-        print("=== Rebuild ok: settle debt, badge and highlight gone")
+        print("=== Rebuild ok: settle debt, badge gone")
         runs.clear()
         app.run_configurator(pack)
         check("rebuild launches one job", len(runs) == 1)
@@ -213,10 +208,6 @@ def main():
         pump_until(lambda: not app._loading)
         check("debt settled", pack not in tracker.pending())
         check("badge gone", not packs_screen._rebuild_badge(pack).get_visible())
-        check(
-            "highlight gone",
-            not mods_screen.rebuild_btn.get_style_context().has_class("rebuild-owed"),
-        )
 
         print("=== cancelled modal: no job, no debt, no move")
         app._confirm_config = lambda *a, **k: False

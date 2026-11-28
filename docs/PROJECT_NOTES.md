@@ -162,14 +162,22 @@ freshness: rebuild-debt.json keyed by pack; Freshness/tracker()/mark_many().
   a Rebuild needed chip while any debt record stands; that chip is the ONLY
   owed-rebuild signal - brief 08A removed the step 3 button accent (the
   ensure_debt_style CSS / rebuild-owed class and mods.refresh_debt_highlight).
-  After Apply changes from the Sort dry-run really rewrite the TOML, brief 08C
-  opens a fixed 460 px RebuildPromptDialog (mods_dialogs.py): consent calls the
-  same app.run_configurator as the step 3 button (identical flags modal, argv,
-  outcome, debt settlement); Later/Escape postpones and owes the debt so the
-  chip reminds. Empty Apply (file already matches), cancel and a bare dry-run
-  never prompt; a _rebuild_prompt_open guard prevents stacked windows. Owner
-  decisions: trigger is the Sort Apply only (not Pending Accept); decline marks
-  the debt; any real Apply prompts regardless of which file changed.
+  After Apply changes from the Sort dry-run, brief 08C opens a fixed 460 px
+  RebuildPromptDialog (mods_dialogs.py): consent calls the same
+  app.run_configurator as the step 3 button (identical flags modal, argv,
+  outcome, debt settlement); Later/Escape/close postpone and owe the debt so
+  the chip reminds. Brief 09 gave it a real body (four facts: TOML rewritten,
+  cfg still previous order, Rebuild runs without --no-customizations
+  regenerating cfg + merged plugin, run can be long, Later keeps the chip)
+  beside a question icon; both buttons via widgets.button with icons and the
+  suggested-action class, decorate_dialog + local always-show-image (decorate
+  deliberately leaves visibility to gtk-button-images), can_default so Escape
+  works; layout accepted by eye via scratch/harness_rebuild_prompt.py PNG.
+  Brief 10 (owner consent) dropped the 08C identical-text guard: an idempotent
+  Sort still prompts, because openmw.cfg may be stale even when the TOML did
+  not change; cancel and a bare dry-run never prompt; a _rebuild_prompt_open
+  guard prevents stacked windows. Owner decisions: trigger is the Sort Apply
+  only (not Pending Accept); decline marks the debt; any Apply prompts.
   Gates: tools/check_config_argv.py (also asserts the prompt argv equals the
   button argv byte-for-byte), tools/check_refresh_debt.py (record terminal
   jobs, never launch; debt file redirected to a temp dir).

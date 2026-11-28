@@ -307,6 +307,12 @@ The .deb is the primary format for this hardware: warm first idle 0.37s.
   a case-collision hint (distinct content lines, not the exact duplicate delta_plugin
   rejects). Whether both should load is a mod-packaging question, not an app bug; no
   canonical-casing dedup is wanted (it would hide a real file).
+- A non-default --customization-files path still double-applies: the configurator
+  auto-loads the OpenMW config dir's momw-customizations.toml regardless, so a chosen
+  alternative TOML is applied alongside the default. Auto-discovery cannot be
+  suppressed from the command line; brief 06 only omits the flag for the default path.
+  If alternative TOML paths become a real workflow, the default must be emptied or the
+  customizations moved out of the auto-discovered location.
 
 Rejected UI ideas that must not reappear: Reason column, native TreeStore
 expanders, blank-line subgroup spacing, per-field tally line.

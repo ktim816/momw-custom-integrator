@@ -7,19 +7,14 @@ __pycache__/
 *.orig
 *.rej
 
-# Symlink to the sibling orchestrator: briefs, gates and notes live there
 .qwen
 
-# Local convenience symlinks into ~/.config - never publish
-/momw-customizations.toml
-/openmw.cfg
-
-# Machine-specific pyright paths; copy pyrightconfig.example.json to start
 pyrightconfig.json
 
-# Packaging output
 build/
-
-# Flatpak builder staging area
 .flatpak-builder/
+
 AGENTS.md
+
+/openmw.cfg
+/momw-customizations.toml

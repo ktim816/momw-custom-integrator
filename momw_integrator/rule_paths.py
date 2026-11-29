@@ -182,6 +182,19 @@ def ensure_pack_rules(pack, mlox=None):
     return directory
 
 
+def totals(mlox=None, packs=()):
+    """(plugin, data) rule-file counts: shared root + every listed pack dir."""
+    directory = Path(mlox) if mlox else mlox_dir()
+    plugin = sum(1 for n in SHARED_RULE_NAMES if (directory / n).is_file())
+    data = 0
+    for pack in packs:
+        plugin += len(
+            [n for n in discover(directory, pack) if n not in SHARED_RULE_NAMES]
+        )
+        data += len(discover_data(directory, pack))
+    return plugin, data
+
+
 def plugin_order_file(order=None):
     return (Path(order) if order else order_dir()) / "plugin-order.yml"
 

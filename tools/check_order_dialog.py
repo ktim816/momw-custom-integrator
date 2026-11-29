@@ -186,6 +186,9 @@ def layout_checks(dlg, root, packs, expect_plugin, expect_data):
           any("(%d)" % tp in t and "Plugin" in t for t in tabs), str(tabs))
     check("data counter = all groups",
           any("(%d)" % td in t and "Data" in t for t in tabs), str(tabs))
+    check("rule_paths.totals matches tab counters",
+          rule_paths.totals(root, packs) == (tp, td),
+          str(rule_paths.totals(root, packs)))
 
     for block, expect, kind in (
         (dlg.plugin_block, expect_plugin, "plugin"),

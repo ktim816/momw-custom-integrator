@@ -34,6 +34,10 @@ goals/               local AI-agent briefs; gitignored, never shipped
   heading. Edit only the active pack's text span; never regenerate the file.
 - Uninstalled pack => skip its rules. analyze/analyze_content return [] on empty
   base data; never propose deleting rules for a pack not on disk.
+- Replace readers are pack-scoped with a MANDATORY pack argument:
+  load_replace_map(list_name), pairs_from_doc(doc, list_name); every
+  read_removed call site passes the pack. One pack source: target_list()
+  (current_list() in the GUI), cfg fallback only. Gate: check_doc_scope.py.
 - UI intent (settings active_list) and cfg reality (pipeline.active_pack) must
   agree before edits/writes; PackSession.select() is the only active_list
   writer, app._require_sync() gates mutations (session.evaluate_sync).

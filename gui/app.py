@@ -710,10 +710,12 @@ class App:
             self.say("Busy - wait for the current task to finish.")
             return
         key = "mlox_dir" if group == "mlox" else "order_dir"
-        dest = self.settings[key]
+        dest = self.screens["paths"].rows[key].value()
         if not dest:
             self.say("Set the %s folder first." % key.replace("_", " "))
             return
+        self.settings[key] = dest
+        self.settings.save()
         self._pulling = True
         self._gate_nav(False)
         self.busy(True)

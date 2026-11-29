@@ -154,7 +154,6 @@ class ModsView(ModsState):
                 # Folder arrows live in the renderer slot; native expanders
                 # would leave an unpainted strip left of the group band.
                 tree.set_show_expanders(False)
-                tree.set_level_indentation(MARKER_WIDTH)
                 tree.set_enable_tree_lines(True)
 
             page = {
@@ -172,6 +171,7 @@ class ModsView(ModsState):
                 "state_radios": {},
                 "states_seen": None,
                 "building": False,
+                "has_expandable": False,
             }
 
             tog = Gtk.CellRendererToggle()
@@ -205,7 +205,6 @@ class ModsView(ModsState):
 
             nr = StrikeCellRenderer()
             nr.ellipsize = Pango.EllipsizeMode.MIDDLE
-            nr.marker_slot = MARKER_WIDTH
             base_title = "Mod folder" if is_tree else "Plugin"
             # One renderer owns the arrow slot and the band, so no unpainted
             # strip is left between cells; bold/italic stay per-row attributes.
@@ -316,6 +315,9 @@ class ModsView(ModsState):
             cell.bold = bool(header)
             cell.italic = False
             cell.marker = self._row_marker(model, it, tree, header, is_tree, key)
+            # The arrow slot is reserved only while the list has expandable rows;
+            # a flat plugin list aligns its text with the column header instead.
+            cell.marker_slot = MARKER_WIDTH if self.pages[key]["has_expandable"] else 0
             self._locked_tint(column, cell, model, it, (is_tree, tree))
 
     def _state_state(self, column, cell, model, it, data):
@@ -543,15 +545,19 @@ class ModsView(ModsState):
                 finally:
                     tree.thaw_child_notify()
                 page["row_refs"] = refs
+                page["has_expandable"] = False
+                tree.set_level_indentation(0)
                 page["rendered"] = True
                 return 0
             keep = self._visible_keys(key, page)
             skin_fg, band_new, band_old = self._group_skin(page)
             shown = 0
             first_real = []
+            has_expandable = False
+            has_hierarchy = False
 
             def emit(node, parent_iter):
-                nonlocal shown
+                nonlocal shown, has_expandable, has_hierarchy
                 if node.key not in keep:
                     return
                 fg, bg = self._node_colors(node)
@@ -582,6 +588,9 @@ class ModsView(ModsState):
                     first_real.append(store.get_path(it).to_string())
                 for child in sorted(node.children.values(), key=lambda n: n.order):
                     emit(child, it)
+                if store.iter_has_child(it):
+                    has_hierarchy = True
+                    has_expandable = True
 
             roots = [n for n in nodes if n.is_root]
             sort = page["sort"]
@@ -625,6 +634,7 @@ class ModsView(ModsState):
                                 True,
                             ],
                         )
+                        has_expandable = True
                     if (key, want) in self.collapsed_groups:
                         continue
                     emit(node, None)
@@ -635,6 +645,8 @@ class ModsView(ModsState):
             finally:
                 tree.thaw_child_notify()
             page["row_refs"] = refs
+            page["has_expandable"] = has_expandable
+            tree.set_level_indentation(MARKER_WIDTH if has_hierarchy else 0)
             page["rendered"] = True
             self._restore_view(tree, scroll)
             return shown
@@ -656,6 +668,7 @@ class ModsView(ModsState):
                 )
             skin_fg, band_new, band_old = self._group_skin(page)
             refs = {}
+            has_expandable = False
             tree.freeze_child_notify()
             try:
                 store.clear()
@@ -681,6 +694,7 @@ class ModsView(ModsState):
                                 True,
                             ]
                         )
+                        has_expandable = True
                     if (key, want) in self.collapsed_groups:
                         continue
                     if i not in visible:
@@ -705,6 +719,7 @@ class ModsView(ModsState):
             finally:
                 tree.thaw_child_notify()
             page["row_refs"] = refs
+            page["has_expandable"] = has_expandable
             page["rendered"] = True
             self._restore_view(tree, scroll)
             return len(refs)

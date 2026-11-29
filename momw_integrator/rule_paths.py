@@ -21,7 +21,7 @@ is the explicit write side ensure_pack_rules().
 
 from pathlib import Path
 
-from . import config
+from . import config, order_store
 from .settings import Settings
 
 RULE_GLOB = "mlox_*.txt"
@@ -29,6 +29,7 @@ DATA_SUFFIX = ".d.txt"
 DATA_GLOB = "mlox_*" + DATA_SUFFIX
 MY_RULES_NAME = "mlox_my_rules.txt"
 DATA_FALLBACK_NAME = "mlox_data_path.d.txt"
+SHARED_RULE_NAMES = ("mlox_base.txt", "mlox_user.txt")
 DEFAULT_ORDER = ("mlox_base.txt", "mlox_user.txt", MY_RULES_NAME)
 DATA_DEFAULT_ORDER = ()
 SEED_NAMES = ("plugin-order.yml", "data-path-order.yml")
@@ -77,19 +78,23 @@ def _glob(directory, pattern):
 def discover(mlox=None, pack=None):
     """Plugin rule files: mlox_*.txt without the .d.txt suffix.
 
-    With pack, MY_RULES_NAME comes from mlox_dir/<pack>/ instead of the root;
-    every other root file stays shared.
+    Shared base/user come from the mlox_dir root; with pack, EVERY non-data
+    mlox_*.txt in mlox_dir/<pack>/ is individual to that pack.
     """
     directory = Path(mlox) if mlox else mlox_dir()
     _migrate(directory)
-    names = [n for n in _glob(directory, RULE_GLOB) if not is_data_name(n)]
+    root_names = [n for n in _glob(directory, RULE_GLOB) if not is_data_name(n)]
+    shared = [n for n in root_names if n in SHARED_RULE_NAMES]
     if pack:
         pack_directory = directory / pack
         _migrate(pack_directory)
-        names = [n for n in names if n != MY_RULES_NAME]
-        if (pack_directory / MY_RULES_NAME).is_file():
-            names.append(MY_RULES_NAME)
-    return sorted(names)
+        individual = [
+            n for n in _glob(pack_directory, RULE_GLOB) if not is_data_name(n)
+        ]
+        return sorted(shared) + sorted(individual)
+    return sorted(shared) + sorted(
+        n for n in root_names if n not in SHARED_RULE_NAMES
+    )
 
 
 def discover_data(mlox=None, pack=None):
@@ -113,17 +118,16 @@ def _ordered(found, saved, defaults):
 
 
 def ordered_names(mlox=None, pack=None):
-    return _ordered(
-        discover(mlox, pack), Settings().data.get("mlox_order") or [], DEFAULT_ORDER
-    )
+    found = discover(mlox, pack)
+    shared = [n for n in found if n in SHARED_RULE_NAMES]
+    individual = [n for n in found if n not in SHARED_RULE_NAMES]
+    saved = order_store.read_pack_order(plugin_order_file(), pack) if pack else []
+    return shared + _ordered(individual, saved, (MY_RULES_NAME,))
 
 
 def ordered_data_names(mlox=None, pack=None):
-    return _ordered(
-        discover_data(mlox, pack),
-        Settings().data.get("mlox_data_order") or [],
-        DATA_DEFAULT_ORDER,
-    )
+    saved = order_store.read_pack_order(data_rules_file(), pack) if pack else []
+    return _ordered(discover_data(mlox, pack), saved, DATA_DEFAULT_ORDER)
 
 
 def plugin_rule_files(mlox=None, pack=None):

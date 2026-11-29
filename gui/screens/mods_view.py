@@ -471,10 +471,6 @@ class ModsView(ModsState):
             if index >= len(TABS):
                 return
             key = TABS[index][0]
-            if self._custom_blocked and key.startswith("custom"):
-                GLib.idle_add(self.nb.set_current_page, self._last_tab)
-                return
-            self._last_tab = index
             page = self.pages.get(key)
             if page is None:
                 return

@@ -981,9 +981,7 @@ class App:
             if getattr(self, "_goto_mods_after_scan", False):
                 self._goto_mods_after_scan = False
                 self.goto("mods")
-            empty = not self.custom_index_ready()
-            self.screens["mods"].set_custom_blocked(empty)
-            if empty:
+            if not self.custom_index_ready():
                 GLib.idle_add(self._offer_custom_update)
         return False
 

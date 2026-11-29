@@ -218,9 +218,11 @@ class PathsScreen(Gtk.Box):
         st = rule_paths.status(mlox or None, order or None,
                                pack=self.app.current_list())
         if mlox:
+            pack = self.app.current_list()
+            scope = "shared + %s" % pack if pack else "shared"
             self.r_mlox.set_note(
-                "%d plugin rule(s), %d data rule(s)"
-                % (st["rule_count"], st["data_rule_count"])
+                "%s: %d plugin rule(s), %d data rule(s)"
+                % (scope, st["rule_count"], st["data_rule_count"])
             )
         if order:
             missing = [

@@ -21,7 +21,7 @@ MAINTAINER="${MAINTAINER:-ktim816 <ktim8168@mail.ru>}"
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE/DEBIAN" "$STAGE$APPDIR" "$STAGE/usr/bin" \
-         "$STAGE/usr/share/applications"
+         "$STAGE/usr/share/applications" "$STAGE/usr/share/doc/$NAME"
 
 # Code only. Local state, caches, rule dirs and generated output are
 # deliberately excluded: they live outside the repository.
@@ -31,6 +31,9 @@ done
 
 find "$STAGE" -name __pycache__ -type d -prune -exec rm -rf {} +
 find "$STAGE" -name '*.pyc' -delete
+
+# Debian policy wants a copyright file; LICENSE is the single source.
+cp "$ROOT/LICENSE" "$STAGE/usr/share/doc/$NAME/copyright"
 
 cat > "$STAGE/usr/bin/momw-gui" <<'WRAPPER'
 #!/bin/sh

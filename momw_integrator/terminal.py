@@ -26,8 +26,11 @@ _swept = False
 # exist yet (the terminal server starts bash asynchronously), so a concurrent
 # sweep must spare young dirs. Liveness stays the primary criterion; this
 # only covers the startup window. A wrapper-side flock retry cannot: by then
-# the sweep has already removed the dir.
-_START_GRACE = 15.0
+# the sweep has already removed the dir. Sized from the measured cold start
+# on this HDD (8.19 s, brief 19) plus terminal-server startup under load:
+# 60 s gives ~7x overlap. Cost: a dead young dir survives until the next app
+# start, already accepted by brief 22.
+_START_GRACE = 60.0
 
 
 def _sweep_stale(base):

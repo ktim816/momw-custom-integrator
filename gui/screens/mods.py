@@ -1097,4 +1097,4 @@ class ModsScreen(ModsView, Gtk.Box):
         hook = getattr(screen, "refresh_rebuild_state", None)
         if callable(hook):
             hook()
-        self.app.say("Rebuild postponed - the pack card carries Rebuild needed.")
+        self.app.say("Rebuild postponed - use Rebuild Config on step 3 to apply it.")

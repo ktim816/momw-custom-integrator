@@ -195,7 +195,7 @@ class RebuildPromptDialog(Gtk.Dialog):
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         later = button(
             "Later",
-            tip="Postpone the rebuild; the pack card keeps the Rebuild needed chip",
+            tip="Postpone the rebuild; run Rebuild Config on step 3 later",
             icon="window-close-symbolic",
         )
         run = button(
@@ -223,8 +223,8 @@ class RebuildPromptDialog(Gtk.Dialog):
             "describes the previous order. Rebuild Config runs "
             "momw-configurator without --no-customizations to regenerate "
             "openmw.cfg and the merged plugin for %s. The run can take "
-            "several minutes. Later leaves the Rebuild needed chip on the "
-            "pack card so you can rebuild from step 3." % pack,
+            "several minutes. Later postpones the rebuild; run Rebuild Config "
+            "on step 3 when ready." % pack,
             wrap=True,
         )
         body.set_max_width_chars(46)

@@ -181,12 +181,19 @@ def run(progress=None, state=None):
     custom_data_set = set(custom_data_list) - replaced_dests
 
     report(0.40, "Parsing rules")
-    _order_blocks, standard_ne, my_ne = parse_mlox_rules(rule_paths.plugin_rule_files())
-    my_order_blocks, _, _ = parse_mlox_rules([rule_paths.my_rules_file()])
+    # Same single source as the writer: the selected list, cfg fallback only.
+    _cfg_data, _cfg_content = read_cfg(OPENMW_CFG_PATH)
+    rule_pack = target_list() or active_pack(_cfg_data)[0]
+    _order_blocks, standard_ne, my_ne = parse_mlox_rules(
+        rule_paths.plugin_rule_files(pack=rule_pack)
+    )
+    my_order_blocks, _, _ = parse_mlox_rules(
+        [rule_paths.my_rules_file(pack=rule_pack)]
+    )
     yml_index = plugin_index(parse_plugin_order_yml(rule_paths.plugin_order_file()))
     yaml_order = parse_data_rules_yaml(rule_paths.data_rules_file())
     data_patterns, near_end_patterns = [], []
-    for file in rule_paths.data_path_rule_files():
+    for file in rule_paths.data_path_rule_files(pack=rule_pack):
         blocks, near = parse_data_path_order_blocks(file)
         data_patterns.extend(blocks)
         near_end_patterns.extend(near)
@@ -263,7 +270,6 @@ def run(progress=None, state=None):
     data_hard = set(near_end_set)
 
     toml_path = getattr(config, "TOML_PATH", "") or ""
-    _cfg_data, _cfg_content = read_cfg(OPENMW_CFG_PATH)
     _pack_name, _mods_dir, pack_root = active_pack(_cfg_data)
     removed = (
         read_removed(toml_path, target_list() or _pack_name) if toml_path else None

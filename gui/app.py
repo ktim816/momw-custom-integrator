@@ -300,6 +300,10 @@ class App:
                 screen.set_version_info(version)
         if result:
             self._packs_from_catalog()
+            for m in self.packs:
+                if m.installed:
+                    rule_paths.ensure_pack_rules(m.name)
+            rule_paths.ensure_pack_rules(self.current_list())
             if screen is not None:
                 screen.populate(self.packs)
                 screen.set_index_status(self.custom_summary())
@@ -696,7 +700,7 @@ class App:
         self.refresh_rules_status()
 
     def refresh_rules_status(self):
-        st = rule_paths.status()
+        st = rule_paths.status(pack=self.current_list())
         self.screens["mods"].set_rules_ready(st["ready"], st["missing"])
         return st
 
@@ -1100,6 +1104,7 @@ class App:
         """
         from momw_integrator import freshness
 
+        rule_paths.ensure_pack_rules(pack)
         freshness.tracker().poll(pack, self._pack_root(pack))
         self._after_pack_job(pack)
         from momw_integrator import momw_api

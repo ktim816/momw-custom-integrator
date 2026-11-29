@@ -26,8 +26,9 @@ class StrikeCellRenderer(Gtk.CellRendererText):
     single line - the replacement line was then drawn outside the cell and clipped.
 
     Markup is not interpreted: callers set `lines`, `strike_first`, `bold`,
-    `italic`, `marker` (a pixbuf drawn in the reserved slot) and `marker_slot`
-    (the slot width in px, reserved on every row so text stays on one vertical).
+    `italic`, `italic_from` (first line index the italic applies to), `marker`
+    (a pixbuf drawn in the reserved slot) and `marker_slot` (the slot width in
+    px, reserved on every row so text stays on one vertical).
     """
 
     def __init__(self):
@@ -36,21 +37,23 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         self.strike_first = False
         self.bold = False
         self.italic = False
+        self.italic_from = 0
         self.marker = None
         self.marker_slot = 0
         self.line_gap = 4
         self.ellipsize = Pango.EllipsizeMode.MIDDLE
         self.set_property("yalign", 0.0)
 
-    def _layout(self, widget, text, width):
+    def _layout(self, widget, text, width, index=0):
         layout = widget.create_pango_layout(text)
         layout.set_ellipsize(self.ellipsize)
-        if self.bold or self.italic:
+        italic = self.italic and index >= self.italic_from
+        if self.bold or italic:
             desc = widget.get_style_context().get_font(Gtk.StateFlags.NORMAL)
             desc = desc.copy() if desc is not None else Pango.FontDescription()
             if self.bold:
                 desc.set_weight(Pango.Weight.BOLD)
-            if self.italic:
+            if italic:
                 desc.set_style(Pango.Style.ITALIC)
             layout.set_font_description(desc)
         if width > 0:
@@ -63,15 +66,17 @@ class StrikeCellRenderer(Gtk.CellRendererText):
     def do_get_preferred_width(self, widget):
         xpad = self.get_property("xpad") or 0
         widest = 0
-        for text in self.lines:
-            widest = max(widest, self._layout(widget, text, -1).get_pixel_size()[0])
+        for index, text in enumerate(self.lines):
+            widest = max(
+                widest, self._layout(widget, text, -1, index).get_pixel_size()[0]
+            )
         return (0, widest + self.marker_slot + 2 * xpad)
 
     def do_get_preferred_height(self, widget):
         ypad = self.get_property("ypad") or 0
         total = 0
-        for text in self.lines:
-            total += self._layout(widget, text, -1).get_pixel_size()[1]
+        for index, text in enumerate(self.lines):
+            total += self._layout(widget, text, -1, index).get_pixel_size()[1]
         if len(self.lines) > 1:
             total += self.line_gap * (len(self.lines) - 1)
         return (total + 2 * ypad, total + 2 * ypad)
@@ -121,7 +126,7 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         avail = max(0, cell_area.width - 2 * xpad - self.marker_slot)
 
         for index, text in enumerate(self.lines):
-            layout = self._layout(widget, text, avail)
+            layout = self._layout(widget, text, avail, index)
             _ink, logical = layout.get_pixel_extents()
             height = layout.get_pixel_size()[1]
             cr.save()

@@ -22,3 +22,4 @@ build/
 
 # Flatpak builder staging area
 .flatpak-builder/
+AGENTS.md

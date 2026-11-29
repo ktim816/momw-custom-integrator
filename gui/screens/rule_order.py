@@ -42,8 +42,6 @@ class _OrderBlock(Gtk.Box):
         num = StrikeCellRenderer()
         nc = Gtk.TreeViewColumn("#")
         nc.pack_start(num, True)
-        nc.add_attribute(num, "foreground", C_FG)
-        nc.add_attribute(num, "background", C_BG)
         nc.set_cell_data_func(num, self._num_cell)
         nc.set_min_width(40)
         self.tree.append_column(nc)
@@ -52,8 +50,6 @@ class _OrderBlock(Gtk.Box):
         nr.marker_slot = MARKER_WIDTH
         self.name_col = Gtk.TreeViewColumn("Rule file")
         self.name_col.pack_start(nr, True)
-        self.name_col.add_attribute(nr, "foreground", C_FG)
-        self.name_col.add_attribute(nr, "background", C_BG)
         self.name_col.set_cell_data_func(nr, self._name_cell)
         self.name_col.set_expand(True)
         self.tree.append_column(self.name_col)
@@ -129,12 +125,23 @@ class _OrderBlock(Gtk.Box):
         )
         self._sync_buttons()
 
+    def _paint(self, cell, model, it):
+        fg = model.get_value(it, C_FG)
+        bg = model.get_value(it, C_BG)
+        cell.set_property("foreground-set", bool(fg))
+        if fg:
+            cell.set_property("foreground", fg)
+        cell.set_property("background-set", bool(bg))
+        if bg:
+            cell.set_property("background", bg)
+
     def _num_cell(self, column, cell, model, it, _data):
         cell.lines = [model.get_value(it, C_NUM)]
         cell.bold = False
         cell.italic = False
         cell.marker = None
         cell.marker_slot = 0
+        self._paint(cell, model, it)
 
     def _name_cell(self, column, cell, model, it, _data):
         header = model.get_value(it, C_HEADER)
@@ -150,6 +157,7 @@ class _OrderBlock(Gtk.Box):
             cell.marker = ARROW_SHUT if pack in self.collapsed else ARROW_OPEN
         else:
             cell.marker = None
+        self._paint(cell, model, it)
 
     def _fold_click(self, tree, event):
         if event.button != 1:
@@ -158,10 +166,11 @@ class _OrderBlock(Gtk.Box):
         if not found:
             return False
         path, column, cell_x, _cell_y = found
-        if column is not self.name_col or cell_x > MARKER_WIDTH + 6:
-            return False
         it = self.store.get_iter(path)
         if not self.store.get_value(it, C_HEADER):
+            self.tree.get_selection().select_path(path)
+            return False
+        if column is not self.name_col or cell_x > MARKER_WIDTH + 6:
             return False
         pack = self.store.get_value(it, C_PACK)
         if pack in self.collapsed:

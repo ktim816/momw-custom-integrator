@@ -14,7 +14,10 @@ NAME=momw-custom-integrator
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STAGE="$ROOT/build/deb"
 APPDIR="/usr/lib/$NAME"
-MAINTAINER="${MAINTAINER:-$(git -C "$ROOT" config user.name) <$(git -C "$ROOT" config user.email)>}"
+# Maintainer is a property of the package, not of the builder: a static value
+# keeps the build reproducible from a git archive (no .git, no identity).
+# Forks override it via the environment.
+MAINTAINER="${MAINTAINER:-ktim816 <ktim8168@mail.ru>}"
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE/DEBIAN" "$STAGE$APPDIR" "$STAGE/usr/bin" \

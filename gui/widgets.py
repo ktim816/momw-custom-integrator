@@ -346,7 +346,7 @@ class TerminalProgressDialog(Gtk.Dialog):
         )
         bar = hbox()
         bar.pack_end(self.cancel_btn, False, False, 0)
-        area.pack_start(bar, False, False, 0)
+        area.pack_end(bar, False, False, 0)
 
     def connect_cancel(self, callback):
         self.cancel_btn.connect("clicked", lambda *_: callback())

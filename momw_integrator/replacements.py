@@ -12,8 +12,8 @@ import os
 from .text import norm_key
 
 
-def pairs_from_doc(doc):
-    """[(source, dest), ...] taken verbatim from the parsed TOML."""
+def pairs_from_doc(doc, list_name):
+    """[(source, dest), ...] from one pack's block, verbatim from the TOML."""
     out = []
     root = (doc or {}).get("Customizations")
 
@@ -32,11 +32,12 @@ def pairs_from_doc(doc):
                 emit(block)
 
     if isinstance(root, dict):
-        emit_list(root.get("replace"))
-        emit(root)
+        if root.get("listName") == list_name:
+            emit_list(root.get("replace"))
+            emit(root)
     elif isinstance(root, list):
         for item in root:
-            if isinstance(item, dict):
+            if isinstance(item, dict) and item.get("listName") == list_name:
                 emit_list(item.get("replace"))
                 emit(item)
     return out

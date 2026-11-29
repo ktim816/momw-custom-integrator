@@ -166,7 +166,10 @@ def run(progress=None, state=None):
             progress(fraction, label)
 
     report(0.03, "Reading lists")
-    replace_map = load_replace_map()
+    # Same single source as the writer: the selected list, cfg fallback only.
+    _cfg_data, _cfg_content = read_cfg(OPENMW_CFG_PATH)
+    rule_pack = target_list() or active_pack(_cfg_data)[0]
+    replace_map = load_replace_map(rule_pack)
     (base_plugins_list, base_data_raw, custom_plugins_list, custom_data_list,
      base_content_raw) = collect_lists(state=state, progress=progress)
 
@@ -181,9 +184,6 @@ def run(progress=None, state=None):
     custom_data_set = set(custom_data_list) - replaced_dests
 
     report(0.40, "Parsing rules")
-    # Same single source as the writer: the selected list, cfg fallback only.
-    _cfg_data, _cfg_content = read_cfg(OPENMW_CFG_PATH)
-    rule_pack = target_list() or active_pack(_cfg_data)[0]
     _order_blocks, standard_ne, my_ne = parse_mlox_rules(
         rule_paths.plugin_rule_files(pack=rule_pack)
     )
@@ -237,7 +237,7 @@ def run(progress=None, state=None):
     # itself stays complete so the walk still knows where the vanished entries
     # were and can pick the closest surviving neighbour.
     toml_path = getattr(config, "TOML_PATH", "") or ""
-    removed = read_removed(toml_path) if toml_path else None
+    removed = read_removed(toml_path, rule_pack) if toml_path else None
     data_gone = removed.data_hit if removed else None
 
     # The anchor must be the last base entry as it stands in openmw.cfg, not the

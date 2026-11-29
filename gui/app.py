@@ -471,8 +471,8 @@ class App:
                 GLib.idle_add(self._set_progress, 0.45, "Reading customizations")
                 doc, err = read_toml()
                 rd, rc, _rg, _rf = collect_removes(doc, pack)
-                replaces = load_replace_map()
-                pairs = replacements.pairs_from_doc(doc)
+                replaces = load_replace_map(pack)
+                pairs = replacements.pairs_from_doc(doc, pack)
                 _root, _snap, base_paths, _bc = self._base_paths_for(
                     pack, cfg_data, cfg_content
                 )

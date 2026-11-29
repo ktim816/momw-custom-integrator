@@ -35,11 +35,13 @@ def collect_removes(doc, list_name=None):
     return rd, rc, rg, rf
 
 
-def load_replace_map():
-    """Map normalized dest path -> source name."""
+def load_replace_map(list_name):
+    """Map normalized dest path -> source name for one pack's block."""
     doc, _err = read_toml()
     replace_map = {}
     for c in customizations(doc):
+        if c.get("listName") != list_name:
+            continue
         for rep in c.get("replace", []) or []:
             source, dest = rep.get("source"), rep.get("dest")
             if source and dest:

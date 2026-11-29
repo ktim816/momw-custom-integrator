@@ -40,10 +40,12 @@ class _OrderBlock(Gtk.Box):
         self.tree.get_selection().set_select_function(self._selectable)
 
         num = StrikeCellRenderer()
+        num.center = True
         nc = Gtk.TreeViewColumn("#")
         nc.pack_start(num, True)
         nc.set_cell_data_func(num, self._num_cell)
-        nc.set_min_width(40)
+        nc.set_sizing(Gtk.TreeViewColumnSizing.AUTOSIZE)
+        nc.set_alignment(0.5)
         self.tree.append_column(nc)
 
         nr = StrikeCellRenderer()

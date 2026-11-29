@@ -40,6 +40,7 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         self.bold_to = None
         self.italic = False
         self.italic_from = 0
+        self.center = False
         self.marker = None
         self.marker_slot = 0
         self.line_gap = 4
@@ -132,8 +133,9 @@ class StrikeCellRenderer(Gtk.CellRendererText):
             layout = self._layout(widget, text, avail, index)
             _ink, logical = layout.get_pixel_extents()
             height = layout.get_pixel_size()[1]
+            line_x = x + max(0, (avail - logical.width) / 2) if self.center else x
             cr.save()
-            cr.move_to(x, y)
+            cr.move_to(line_x, y)
             cr.set_source_rgba(fg.red, fg.green, fg.blue, fg.alpha)
             PangoCairo.show_layout(cr, layout)
             cr.restore()

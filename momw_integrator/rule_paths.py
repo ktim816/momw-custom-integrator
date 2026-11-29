@@ -133,7 +133,9 @@ def ordered_data_names(mlox=None, pack=None):
 def plugin_rule_files(mlox=None, pack=None):
     directory = Path(mlox) if mlox else mlox_dir()
     return [
-        (directory / pack / n) if pack and n == MY_RULES_NAME else (directory / n)
+        (directory / pack / n)
+        if pack and n not in SHARED_RULE_NAMES
+        else (directory / n)
         for n in ordered_names(directory, pack)
     ]
 

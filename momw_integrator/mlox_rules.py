@@ -2,6 +2,7 @@
 
 import re
 
+from .rule_paths import SHARED_RULE_NAMES
 from .text import expand_home
 
 
@@ -14,8 +15,9 @@ def resolve_pattern(pattern, available):
 def parse_mlox_rules(rule_files):
     """Return (order_blocks, standard_near_end, my_near_end).
 
-    [NearEnd] from mlox_my_rules.txt is treated separately: it means
-    'absolute end', while other files follow the mlox guidelines.
+    [NearEnd] from any individual (per-pack) mlox file means 'absolute end';
+    only the shared mlox_base.txt / mlox_user.txt follow the mlox guidelines.
+    Entries keep the order of the files they came from.
     """
     order_blocks = []
     standard_near_end = []
@@ -26,7 +28,7 @@ def parse_mlox_rules(rule_files):
     for file_path in rule_files:
         if not file_path.exists():
             continue
-        is_my = file_path.name == "mlox_my_rules.txt"
+        is_individual = file_path.name not in SHARED_RULE_NAMES
         with open(file_path, "r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
@@ -41,7 +43,7 @@ def parse_mlox_rules(rule_files):
                 if current_directive == "order":
                     current_block.append(line)
                 elif current_directive == "nearend":
-                    if is_my:
+                    if is_individual:
                         my_near_end.append(line)
                     else:
                         standard_near_end.append(line)

@@ -281,8 +281,10 @@ class RuleOrderDialog(Gtk.Dialog):
             data_defaults[pack] = sorted(d_names)
 
         self.plugin_block = _OrderBlock(
-            "Plugin load-order rules. mlox_my_rules.txt keeps its special role: its "
-            "[NearEnd] means the absolute end of the plugin order.",
+            "Plugin load-order rules. Every individual pack rule file "
+            "(mlox_my_rules.txt and the pack's other mlox_*.txt) treats [NearEnd] "
+            "as the absolute end of the plugin order; shared base/user keep the "
+            "standard mlox meaning.",
             shared,
             plugin_groups,
             plugin_defaults,

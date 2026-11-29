@@ -7,37 +7,51 @@ readable. Interactive prompts (umo setup, configurator binary paths) work
 because this is a real TTY, not a pipe.
 """
 
+import fcntl
 import os
 import re
 import shlex
 import shutil
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 from gi.repository import GLib
 from . import sandbox
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_PROCESS_START = time.time()
 _swept = False
 
 
 def _sweep_stale(base):
-    """Remove job dirs left by earlier app runs (crash, or a failure before
-    the reaper existed). Only dirs older than this process, so a live window
-    of this instance is never touched."""
+    """Remove job dirs whose owner is gone, judged by the lock, never by age.
+
+    The wrapper holds an exclusive flock on <dir>/lock for the whole run, so a
+    busy lock means a live job - even one owned by another app instance or left
+    behind when the owner closed its window. A non-blocking grab that succeeds
+    means nobody holds it: the dir is a leftover and is removed. Dirs without a
+    lock file (older-version remnants) are treated as dead and removed too."""
     global _swept
     if _swept:
         return
     _swept = True
     for p in base.glob("momw-term-*"):
+        if not p.is_dir():
+            continue
         try:
-            if p.is_dir() and p.stat().st_mtime < _PROCESS_START:
-                shutil.rmtree(p)
+            fd = os.open(p / "lock", os.O_CREAT | os.O_RDWR, 0o600)
+        except OSError:
+            continue
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                continue  # held -> live job, never touch it
+            shutil.rmtree(p)
         except OSError:
             pass
+        finally:
+            os.close(fd)
 
 TERMINALS = (
     "gnome-terminal",
@@ -71,7 +85,7 @@ def _argv(exe, title, script):
     return [exe, "-T", title, "-e", "bash", script]
 
 
-def _build_script(cwd, title, command, status_path, log_path=None):
+def _build_script(cwd, title, command, status_path, log_path=None, lock_path=None):
     safe_title = title.replace("'", "").replace("\\", "")
     st = shlex.quote(status_path)
     if log_path:
@@ -98,6 +112,19 @@ def _build_script(cwd, title, command, status_path, log_path=None):
                 # for an interrupted run when no code was captured yet.
                 'trap \'printf "%s" "${__code:-130}" > ' + st + "' EXIT",
                 "trap 'exit 130' HUP INT TERM",
+            ]
+            + (
+                [
+                    # Held until bash exits (the kernel drops it on any exit,
+                    # including kill): the startup sweep probes this lock to
+                    # tell a live job from a leftover, across app restarts.
+                    "exec 9>" + shlex.quote(lock_path),
+                    "flock -n 9 || exit 1",
+                ]
+                if lock_path
+                else []
+            )
+            + [
                 "printf '\\n=== " + safe_title + " ===\\n\\n'",
                 run,
                 capture,
@@ -134,6 +161,7 @@ class TerminalJob:
         self._tmp = None
         self._status = None
         self._script = None
+        self._lock = None
         self._poll = None
         self._proc = None
         self._reap_tries = 0
@@ -174,6 +202,7 @@ class TerminalJob:
         self._tmp = Path(tempfile.mkdtemp(prefix="momw-term-", dir=str(base)))
         self._status = self._tmp / "exit.code"
         self._script = self._tmp / "run.sh"
+        self._lock = self._tmp / "lock"
         command = self.command
         if self.env_path:
             command = (
@@ -188,7 +217,8 @@ class TerminalJob:
             self.log_file = str(log)
         self._script.write_text(
             _build_script(
-                self.cwd, self.title, command, str(self._status), self.log_file or None
+                self.cwd, self.title, command, str(self._status),
+                self.log_file or None, str(self._lock),
             ),
             encoding="utf-8",
         )
@@ -262,7 +292,11 @@ class TerminalJob:
                 pass
 
     def _cleanup(self, remove_script):
-        for path, allowed in ((self._status, True), (self._script, remove_script)):
+        for path, allowed in (
+            (self._status, True),
+            (self._script, remove_script),
+            (self._lock, remove_script),
+        ):
             if path is not None and allowed and path.exists():
                 try:
                     path.unlink()

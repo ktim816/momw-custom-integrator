@@ -16,7 +16,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
-DEFAULT_W, DEFAULT_H = 780, 680
+DEFAULT_W, DEFAULT_H = 780, 660
 MIN_W, MIN_H = 720, 460
 EDGE_MARGIN = 60
 DEBOUNCE_MS = 500

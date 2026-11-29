@@ -453,47 +453,6 @@ class PacksScreen(Gtk.Box):
         )
         label.show()
 
-    def _rebuild_badge(self, name):
-        """Persistent notice that an update landed and the CFG is now behind.
-
-        A chip rather than a modal reminder: it stays until the rebuild happens,
-        so nothing has to be remembered, and nothing is written behind the user's
-        back. Colour is left to the card so it reads on every theme.
-        """
-        from momw_integrator import freshness
-
-        label = Gtk.Label(xalign=0.0)
-        tracker = freshness.tracker()
-        delta = tracker.delta(name)
-        added = len(delta["added"])
-        removed = len(delta["removed"])
-        # Refresh Config owes a rebuild with no tree delta; only the active
-        # pack's card carries that chip, delta chips stay per-pack.
-        owed = bool(tracker.pending().get(name)) and name == self.app.current_list()
-        if not (added or removed or owed):
-            label.hide()
-            label.set_no_show_all(True)
-            return label
-        label.set_markup("<b>Rebuild needed</b>")
-        if added or removed:
-            parts = []
-            if added:
-                parts.append("%d new" % added)
-            if removed:
-                parts.append("%d removed" % removed)
-            label.set_tooltip_text(
-                "%s mod folder(s) changed since the last build. Run Rebuild Config on "
-                "step 3 to apply them to openmw.cfg." % ", ".join(parts)
-            )
-        else:
-            label.set_tooltip_text(
-                "Refresh Config left openmw.cfg without customizations. Run "
-                "Rebuild Config on step 3 to apply them."
-            )
-        label.set_no_show_all(True)
-        label.show()
-        return label
-
     def populate(self, packs):
         ensure_card_style(self)
         self._install_card_theme()
@@ -586,7 +545,6 @@ class PacksScreen(Gtk.Box):
                     0,
                 )
                 acts.pack_start(self._update_badge(), False, False, 0)
-            acts.pack_start(self._rebuild_badge(ml.name), False, False, 0)
             acts.pack_start(spacer(), True, True, 0)
             acts.pack_start(
                 button(

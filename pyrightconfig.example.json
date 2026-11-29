@@ -1,7 +1,13 @@
 {
   "pythonVersion": "3.12",
   "typeCheckingMode": "standard",
-  "exclude": ["backups", "output"],
+  "exclude": [
+    "build",
+    ".flatpak-builder",
+    ".ruff_cache",
+    ".qwen",
+    "**/__pycache__"
+  ],
   "extraPaths": ["/usr/lib/python3/dist-packages"],
   "reportMissingModuleSource": "none"
 }

@@ -14,9 +14,6 @@ __pycache__/
 /momw-customizations.toml
 /openmw.cfg
 
-# Generated cfg output contains absolute local paths
-output/
-
 # Machine-specific pyright paths; copy pyrightconfig.example.json to start
 pyrightconfig.json
 

@@ -115,8 +115,6 @@ class ModsScreen(ModsView, Gtk.Box):
         self.undo_stack = []
         self.configured = False
         self._nav_enabled = True
-        self._custom_blocked = False
-        self._last_tab = 0
         self._pack_args = None
         self._rules_ok = False
         self._rules_missing = []
@@ -251,18 +249,6 @@ class ModsScreen(ModsView, Gtk.Box):
         if self._pack_args:
             self.set_pack(*self._pack_args)
         self._apply_sort_gate()
-
-    def set_custom_blocked(self, blocked):
-        """Grey out the Custom tabs when the walk found no mods at all."""
-        self._custom_blocked = bool(blocked)
-        for key in ("custom_plugins", "custom_paths"):
-            page = self.pages[key]
-            page["root"].set_sensitive(not blocked)
-            self.nb.get_tab_label(page["root"]).set_sensitive(not blocked)
-        if blocked:
-            current = self.nb.get_current_page()
-            if 0 <= current < len(TABS) and TABS[current][0].startswith("custom"):
-                self.nb.set_current_page(self._last_tab)
 
     def set_rules_ready(self, ok, missing):
         self._rules_ok = bool(ok)

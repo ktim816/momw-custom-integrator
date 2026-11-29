@@ -258,7 +258,7 @@ class NoCustomModsDialog(Gtk.Dialog):
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         close = button(
             "Close",
-            tip="Leave the Custom tabs disabled; Update custom mods stays available",
+            tip="Leave the Custom tabs empty; Update custom mods stays available",
             icon="window-close-symbolic",
         )
         update = button(
@@ -279,9 +279,9 @@ class NoCustomModsDialog(Gtk.Dialog):
         area.set_border_width(8)
         body = dim(
             "The custom mod folders were scanned and no mods were found, so "
-            "Custom Plugins and Custom Paths are disabled. Update custom mods "
+            "Custom Plugins and Custom Paths are empty. Update custom mods "
             "runs umo install for the custom list and scans again. Close "
-            "leaves the tabs disabled; you can update later from the header "
+            "leaves the tabs empty; you can update later from the header "
             "menu or step 2.",
             wrap=True,
         )

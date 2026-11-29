@@ -323,6 +323,10 @@ class TerminalProgressDialog(Gtk.Dialog):
         area = self.get_content_area()
         area.set_spacing(10)
         area.set_border_width(16)
+        # no_show_all: show_all() must not resurrect the empty action-area box
+        action_box = area.get_children()[0]
+        action_box.set_no_show_all(True)
+        action_box.hide()
         row = hbox(spacing=10)
         spinner = Gtk.Spinner()
         spinner.start()

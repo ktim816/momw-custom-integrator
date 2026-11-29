@@ -34,6 +34,17 @@ rule_paths: mlox_dir()/order_dir() read settings first and fall back to config.
 File names and ordering live here (MY_RULES_NAME, SEED_NAMES, DEFAULT_ORDER),
 not in config. LEGACY_DATA_MAP renames mlox_data_path_rules.txt to
 mlox_data_path.d.txt once per directory on first access.
+Scope (brief 13): mlox_base.txt / mlox_user.txt are shared and stay in the
+mlox_dir root; mlox_my_rules.txt and EVERY mlox_*.d.txt resolve from
+mlox_dir/<pack>/ when pack= is passed. pipeline.run resolves rules for
+target_list() or the cfg pack, the same single source the writer uses.
+Reads never create a dir or file. ensure_pack_rules(pack) is the only write
+side: empty seeds, existing files never overwritten or truncated. Triggers:
+PackSession.select(), a successful install/update job (_after_umo) and catalog
+refresh (_catalog_done, installed + selected packs only). rules_updater
+destinations stay shared; order_dir YAMLs stay shared. The root legacy
+mlox_my_rules.txt is left on disk untouched - the owner moves it into the
+pack dir by hand, no migration code. Gate: tools/check_rule_scope.py.
 
 baseline: per-pack files baseline/<pack>.json; load(pack) falls back to the
 legacy shared file only when it belongs to that pack; capture writes per-pack.

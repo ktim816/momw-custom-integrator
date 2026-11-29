@@ -44,6 +44,9 @@ goals/               local AI-agent briefs; gitignored, never shipped
   custom off-flags are per-pack (CustomState.set_active_pack).
 - Rule directories come from rule_paths.mlox_dir()/order_dir(), never from a
   config constant: settings are authoritative, config holds fallbacks only.
+- mlox rules are per-pack: mlox_my_rules.txt and mlox_*.d.txt resolve from
+  mlox_dir/<pack>/; base/user stay shared in the root. Reads create nothing;
+  only ensure_pack_rules() seeds empty files, and it never overwrites.
 - Every external process goes through sandbox.host_command(). A bare
   subprocess.Popen works in the .deb and silently fails inside Flatpak.
 - No personal identifiers and no absolute home paths in tracked files or in

@@ -132,12 +132,19 @@ class PathsScreen(Gtk.Box):
         self.order_btn.set_sensitive(enabled)
         self._validate()
 
+    def _ensure_dir(self, value):
+        try:
+            Path(value).mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self.app.say("Cannot create %s: %s" % (value, exc))
+
     def load(self):
         s = self.app.settings
         for f in FIELDS:
             value = s[f.key]
             if not value and f.default:
                 value = str(getattr(config, f.default))
+                self._ensure_dir(value)
             self.rows[f.key].set_value(value or "")
         self._validate()
 
@@ -157,10 +164,14 @@ class PathsScreen(Gtk.Box):
             md = discovery.find_mods_dir()
             if md:
                 self.r_mods.set_value(md)
-        if not self.r_mlox.value() and config.MLOX_DIR.is_dir():
-            self.r_mlox.set_value(str(config.MLOX_DIR))
-        if not self.r_order.value() and config.ORDER_DIR.is_dir():
-            self.r_order.set_value(str(config.ORDER_DIR))
+        if not self.r_mlox.value():
+            value = str(config.MLOX_DIR)
+            self._ensure_dir(value)
+            self.r_mlox.set_value(value)
+        if not self.r_order.value():
+            value = str(config.ORDER_DIR)
+            self._ensure_dir(value)
+            self.r_order.set_value(value)
         self._validate()
         self.app.say("Auto-detect finished - review the paths.")
 

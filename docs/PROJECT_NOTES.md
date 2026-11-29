@@ -25,6 +25,12 @@ and edit only that span; _infer_list falls back to insert-path pack names.
 
 customizations.collect_removes(doc, list_name=None): filters by pack when given.
 
+customizations.load_replace_map(list_name) and replacements.pairs_from_doc(doc,
+list_name): the pack argument is MANDATORY (brief 14); only that block's .replace
+tables are read. pipeline.run resolves rule_pack once (target_list() or
+active_pack(cfg)[0]) and feeds load_replace_map and both read_removed call sites;
+ensure_mods passes current_list(). tools/check_doc_scope.py gates the scope.
+
 rule_migration.analyze(rules, base_paths, root): covering-key match of
 normalized relative fragments; guards return [] when base_paths empty.
 Absolute rules are relpath'd against root first. survey_packs(doc, mods_dir)
@@ -422,6 +428,17 @@ The .deb is the primary format for this hardware: warm first idle 0.37s.
   suppressed from the command line; brief 06 only omits the flag for the default path.
   If alternative TOML paths become a real workflow, the default must be emptied or the
   customizations moved out of the auto-discovered location.
+- DEFECT (brief 14 audit): tools/diagnose_rule.py reads removeData from EVERY
+  [[Customizations]] block (--sweep and the single-rule dump) but analyzes the
+  rules against ONE pack's stored paths. A foreign pack's fragment can resolve
+  by accident and keep the sweep green for the wrong reason, and every brief
+  leans on this gate. Scope both reads to args.list; separate task, not yet fixed.
+- load_replace_map (customizations.py) and pairs_from_doc (replacements.py) read
+  the SAME .replace tables in the same ensure_mods worker: the first yields a
+  normalized {dest: source} map for apply_replacements/MergeDialog, the second
+  verbatim (source, dest) pairs for match_base/REPLACED marking. replacements.py
+  distrusts the pre-normalized map's orientation on purpose. Both are pack-scoped
+  since brief 14; consolidating them into one reader is a separate task.
 
 Rejected UI ideas that must not reappear: Reason column, native TreeStore
 expanders, blank-line subgroup spacing, per-field tally line.

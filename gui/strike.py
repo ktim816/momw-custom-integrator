@@ -26,9 +26,10 @@ class StrikeCellRenderer(Gtk.CellRendererText):
     single line - the replacement line was then drawn outside the cell and clipped.
 
     Markup is not interpreted: callers set `lines`, `strike_first`, `bold`,
-    `italic`, `italic_from` (first line index the italic applies to), `marker`
-    (a pixbuf drawn in the reserved slot) and `marker_slot` (the slot width in
-    px, reserved on every row so text stays on one vertical).
+    `bold_to` (exclusive line index the bold stops at), `italic`, `italic_from`
+    (first line index the italic applies to), `marker` (a pixbuf drawn in the
+    reserved slot) and `marker_slot` (the slot width in px, reserved on every
+    row so text stays on one vertical).
     """
 
     def __init__(self):
@@ -36,6 +37,7 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         self.lines = []
         self.strike_first = False
         self.bold = False
+        self.bold_to = None
         self.italic = False
         self.italic_from = 0
         self.marker = None
@@ -48,10 +50,11 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         layout = widget.create_pango_layout(text)
         layout.set_ellipsize(self.ellipsize)
         italic = self.italic and index >= self.italic_from
-        if self.bold or italic:
+        bold = self.bold and (self.bold_to is None or index < self.bold_to)
+        if bold or italic:
             desc = widget.get_style_context().get_font(Gtk.StateFlags.NORMAL)
             desc = desc.copy() if desc is not None else Pango.FontDescription()
-            if self.bold:
+            if bold:
                 desc.set_weight(Pango.Weight.BOLD)
             if italic:
                 desc.set_style(Pango.Style.ITALIC)

@@ -1,4 +1,4 @@
-"""Scope-label gate for the MLOX rule order dialog (brief 15).
+"""Scope-label + grouping gate for the MLOX rule order dialog (brief 15).
 
 Synthetic only: every scenario runs inside a tempfile tree with a stubbed
 Settings; live settings and rule dirs are never read for writes. Asserts:
@@ -8,11 +8,15 @@ Settings; live settings and rule dirs are never read for writes. Asserts:
   * the subtitle names the selected pack and the footer shows BOTH dirs;
   * tab counters and row lists reflect the pack dir composition, including
     unseeded mlox_*.d.txt found by glob;
+  * rows are grouped Shared-then-pack with fold/unfold headers; group order
+    is fixed and only within-group order is editable;
+  * Up/Down are no-ops (and insensitive) at group boundaries and on headers;
+  * folding hides members but Save order (names()) keeps the full partition
+    and every found per-pack .d.txt;
   * opening the dialog and Default order create no file or directory;
-  * Save order (names()) keeps every found per-pack .d.txt;
   * the scope line is italic while the file name stays plain.
 
-Red before the presentation fix (missing scope column / pack resolve is
+Red before the presentation/grouping fix (missing scope column / groups is
 reported as FAIL, not a crash), green after. Requires an X display (GTK).
 Run from the project root:
     python3 tools/check_order_dialog.py
@@ -36,9 +40,17 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Pango", "1.0")
 from gi.repository import Gtk, Pango  # noqa: E402
 
+from gui.screens import rule_order as ro  # noqa: E402
 from gui.screens.rule_order import RuleOrderDialog  # noqa: E402
 from gui.strike import StrikeCellRenderer  # noqa: E402
 from momw_integrator import rule_paths  # noqa: E402
+
+GROUP_SHARED = getattr(ro, "GROUP_SHARED", "shared")
+GROUP_PACK = getattr(ro, "GROUP_PACK", "pack")
+C_HEADER = getattr(ro, "C_HEADER", 3)
+C_NAME = getattr(ro, "C_NAME", 1)
+C_SECOND = getattr(ro, "C_SECOND", 2)
+C_GROUP = getattr(ro, "C_GROUP", 4)
 
 FAILURES = []
 MISSING = object()
@@ -122,19 +134,41 @@ def iter_labels(widget):
             yield from iter_labels(child)
 
 
+def iter_containers(widget):
+    yield widget
+    if isinstance(widget, Gtk.Container):
+        for child in widget.get_children():
+            yield from iter_containers(child)
+
+
 def tree_snapshot(root):
     return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
 
 
+def is_header(row):
+    try:
+        return bool(row[C_HEADER])
+    except (IndexError, TypeError):
+        return False
+
+
 def scope_lines(block):
-    """Second scope line per row, or MISSING when the store has no such column."""
-    if block.store.get_n_columns() < 3:
+    """Second scope line per member row, or MISSING when no such column."""
+    if block.store.get_n_columns() <= C_SECOND:
         return MISSING
-    return {row[1]: row[2] for row in block.store}
+    return {row[C_NAME]: row[C_SECOND] for row in block.store if not is_header(row)}
 
 
 def row_names(block):
-    return [row[1] for row in block.store]
+    return [row[C_NAME] for row in block.store if not is_header(row)]
+
+
+def member_iters(block):
+    return [row.iter for row in block.store if not is_header(row)]
+
+
+def header_rows(block):
+    return [row for row in block.store if is_header(row)]
 
 
 def open_dialog(pack):
@@ -175,13 +209,6 @@ def presentation_checks(dlg, root, pack, expect_plugin, expect_data):
           str(tabs))
 
 
-def iter_containers(widget):
-    yield widget
-    if isinstance(widget, Gtk.Container):
-        for child in widget.get_children():
-            yield from iter_containers(child)
-
-
 def scope_checks(dlg, root, pack, expect_plugin, expect_data, empty_names):
     for block, expect, kind in (
         (dlg.plugin_block, expect_plugin, "plugin"),
@@ -219,29 +246,135 @@ def italic_checks(dlg, pack):
     check("%s: scope cell data func exists" % pack, callable(func))
     if not callable(func):
         return
-    col = block.tree.get_column(1)
+    col = block.name_col if hasattr(block, "name_col") else block.tree.get_column(1)
     cell = col.get_cells()[0]
     check("%s: rule file column uses StrikeCellRenderer" % pack,
           isinstance(cell, StrikeCellRenderer))
     if not isinstance(cell, StrikeCellRenderer):
         return
-    it = block.store.get_iter_first()
+    members = member_iters(block)
+    if not members:
+        check("%s: has member rows" % pack, False)
+        return
+    it = members[0]
     func(col, cell, block.store, it, None)
-    name = block.store.get_value(it, 1)
-    scope = block.store.get_value(it, 2) if block.store.get_n_columns() > 2 else ""
+    name = block.store.get_value(it, C_NAME)
+    scope = block.store.get_value(it, C_SECOND)
     check("%s: cell stacks name + scope line" % pack,
           cell.lines == [name, scope], str(cell.lines))
     check("%s: scope line italic from line 2" % pack,
           cell.italic and getattr(cell, "italic_from", None) == 1)
     plain = try_call(cell._layout, block.tree, name, -1, index=0)
     ital = try_call(cell._layout, block.tree, scope or "x", -1, index=1)
-    # A plain layout carries no explicit description (None = inherited font).
     pdesc = plain.get_font_description() if plain is not MISSING else MISSING
     idesc = ital.get_font_description() if ital is not MISSING else None
     ok = (pdesc is not MISSING
           and (pdesc is None or pdesc.get_style() != Pango.Style.ITALIC)
           and idesc is not None and idesc.get_style() == Pango.Style.ITALIC)
     check("%s: only the scope line reaches Pango italic" % pack, ok)
+
+
+def select_name(block, name):
+    for row in block.store:
+        if not is_header(row) and row[C_NAME] == name:
+            block.tree.get_selection().select_path(row.path)
+            return True
+    return False
+
+
+def group_checks(dlg, pack, expect_plugin, expect_data):
+    for block, expect, kind in (
+        (dlg.plugin_block, expect_plugin, "plugin"),
+        (dlg.data_block, expect_data, "data"),
+    ):
+        heads = header_rows(block)
+        titles = [r[C_NAME] for r in heads]
+        check("%s %s: Shared-then-pack headers" % (pack, kind),
+              len(heads) == 2 and titles[0] == "Shared" and pack in titles[1],
+              str(titles))
+        groups = getattr(block, "groups", None)
+        check("%s %s: group model present" % (pack, kind), groups is not None)
+        if groups is None:
+            continue
+        check("%s %s: partition matches resolve" % (pack, kind),
+              groups[GROUP_SHARED] + groups[GROUP_PACK] == expect,
+              str(groups))
+
+        # Header styling: bold name, italic count, arrow in the slot.
+        func = getattr(block, "_name_cell", None)
+        col = getattr(block, "name_col", None)
+        if callable(func) and col is not None and heads:
+            cell = col.get_cells()[0]
+            func(col, cell, block.store, heads[0].iter, None)
+            check("%s %s: header bold name + italic count + arrow" % (pack, kind),
+                  cell.bold and getattr(cell, "bold_to", None) == 1
+                  and cell.italic and cell.italic_from == 1
+                  and cell.marker is not None)
+
+        up = getattr(block, "up", None)
+        down = getattr(block, "down", None)
+        check("%s %s: Up/Down buttons exposed" % (pack, kind),
+              up is not None and down is not None)
+        if up is None or down is None:
+            continue
+
+        # Boundary: first member of each group cannot move up.
+        for gname in (GROUP_SHARED, GROUP_PACK):
+            members = groups[gname]
+            if not members:
+                continue
+            first = members[0]
+            select_name(block, first)
+            before = block.names()
+            check("%s %s: Up insensitive on first of %s" % (pack, kind, gname),
+                  not up.get_sensitive())
+            block.move(-1)
+            check("%s %s: Up at %s start is a no-op" % (pack, kind, gname),
+                  block.names() == before, str(block.names()))
+            last = members[-1]
+            select_name(block, last)
+            check("%s %s: Down insensitive on last of %s" % (pack, kind, gname),
+                  not down.get_sensitive())
+            before = block.names()
+            block.move(1)
+            check("%s %s: Down at %s end is a no-op" % (pack, kind, gname),
+                  block.names() == before)
+
+        # Header selection disables both buttons.
+        if heads:
+            block.tree.get_selection().select_path(heads[0].path)
+            check("%s %s: Up/Down insensitive on header" % (pack, kind),
+                  not up.get_sensitive() and not down.get_sensitive())
+
+        # Within-group move works and selection follows; then reset restores.
+        if len(groups[GROUP_PACK]) >= 2:
+            a, b = groups[GROUP_PACK][0], groups[GROUP_PACK][1]
+            select_name(block, b)
+            block.move(-1)
+            check("%s %s: within-group move reorders" % (pack, kind),
+                  block.groups[GROUP_PACK][0] == b, str(block.groups))
+            model, it = block.tree.get_selection().get_selected()
+            check("%s %s: selection follows moved row" % (pack, kind),
+                  it is not None and model.get_value(it, C_NAME) == b)
+        block.reset()
+        check("%s %s: reset restores partition order" % (pack, kind),
+              block.names() == expect, str(block.names()))
+
+        # Folding hides members but names() keeps the full partition.
+        collapsed = getattr(block, "collapsed", None)
+        render = getattr(block, "render", None)
+        check("%s %s: fold state + render exposed" % (pack, kind),
+              collapsed is not None and callable(render))
+        if collapsed is not None and callable(render):
+            before = block.names()
+            collapsed.add(GROUP_PACK)
+            render()
+            check("%s %s: fold hides pack members" % (pack, kind),
+                  not any(n in row_names(block) for n in groups[GROUP_PACK]))
+            check("%s %s: fold keeps Save order partition" % (pack, kind),
+                  block.names() == before, str(block.names()))
+            collapsed.discard(GROUP_PACK)
+            render()
 
 
 def scenario(root, pack, expect_plugin, expect_data, empty_names):
@@ -254,6 +387,7 @@ def scenario(root, pack, expect_plugin, expect_data, empty_names):
     presentation_checks(dlg, root, pack, expect_plugin, expect_data)
     scope_checks(dlg, root, pack, expect_plugin, expect_data, empty_names)
     italic_checks(dlg, pack)
+    group_checks(dlg, pack, expect_plugin, expect_data)
 
     dlg.plugin_block.reset()
     dlg.data_block.reset()

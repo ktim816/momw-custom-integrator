@@ -17,7 +17,7 @@ from gui.widgets import bold, button, dim, hbox, scrolled, spacer
 from momw_integrator import rule_paths
 
 C_NUM, C_NAME, C_HEADER, C_PACK, C_FG, C_BG, C_TIP = range(7)
-TABLE_HEIGHT = 130
+TABLE_HEIGHT = 110
 
 
 class _OrderBlock(Gtk.Box):

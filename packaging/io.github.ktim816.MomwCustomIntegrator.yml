@@ -35,19 +35,13 @@ modules:
       - type: dir
         path: ..
         skip:
-          - tools
-          - scratch
           - .git
           - build
-          - backups
           - .ruff_cache
           - .qwen
           - output
-          - docs/AGENT_PLAYBOOK.md
           # Local-only files: keep them out of the staged source tree.
           - pyrightconfig.json
           - momw-customizations.toml
           - openmw.cfg
           - .flatpak-builder
-          - goals
-          - scratch

@@ -18,22 +18,13 @@ MAINTAINER="${MAINTAINER:-$(git -C "$ROOT" config user.name) <$(git -C "$ROOT" c
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE/DEBIAN" "$STAGE$APPDIR" "$STAGE/usr/bin" \
-         "$STAGE/usr/share/applications" "$STAGE/usr/share/doc/$NAME"
+         "$STAGE/usr/share/applications"
 
-# Code and docs only. Local state, caches, rule dirs and generated output are
+# Code only. Local state, caches, rule dirs and generated output are
 # deliberately excluded: they live outside the repository.
 for item in gui momw_integrator; do
     cp -a "$ROOT/$item" "$STAGE$APPDIR/"
 done
-# Ship architecture docs, not the personal workflow cheat-sheet.
-mkdir -p "$STAGE/usr/share/doc/$NAME/docs"
-for f in "$ROOT"/docs/*; do
-    case "$(basename "$f")" in
-        AGENT_PLAYBOOK.md) continue ;;
-    esac
-    cp -a "$f" "$STAGE/usr/share/doc/$NAME/docs/"
-done
-cp "$ROOT/README.md" "$STAGE/usr/share/doc/$NAME/"
 
 find "$STAGE" -name __pycache__ -type d -prune -exec rm -rf {} +
 find "$STAGE" -name '*.pyc' -delete

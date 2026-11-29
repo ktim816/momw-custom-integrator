@@ -2,13 +2,13 @@ __pycache__/
 *.py[cod]
 .ruff_cache/
 .venv/
-backups/
 *.bak
 *.bak[0-9]*
 *.orig
 *.rej
-.qwen/*
-!.qwen/commands/
+
+# Symlink to the sibling orchestrator: briefs, gates and notes live there
+.qwen
 
 # Local convenience symlinks into ~/.config - never publish
 /momw-customizations.toml
@@ -23,14 +23,5 @@ pyrightconfig.json
 # Packaging output
 build/
 
-# Personal workflow notes, not for publication
-docs/AGENT_PLAYBOOK.md
-
 # Flatpak builder staging area
 .flatpak-builder/
-
-# Local goal briefs for AI agents, not for publication
-goals/
-
-# Local-only profiling diagnostics, not for publication
-scratch/

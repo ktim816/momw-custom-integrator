@@ -179,15 +179,26 @@ class PathsScreen(Gtk.Box):
 
         dlg = RuleOrderDialog(self.app)
         answer = dlg.run()
-        plugin_names, data_names = dlg.names()
+        shared_order, plugin_groups, data_groups = dlg.orders()
         dlg.destroy()
         if answer == Gtk.ResponseType.OK:
-            self.app.settings["mlox_order"] = plugin_names
-            self.app.settings["mlox_data_order"] = data_names
-            self.app.settings.save()
+            from momw_integrator import order_store, rule_paths
+
+            order_store.write_pack_order(
+                rule_paths.plugin_order_file(), order_store.SHARED_KEY, shared_order
+            )
+            for pack, names in plugin_groups.items():
+                order_store.write_pack_order(
+                    rule_paths.plugin_order_file(), pack, names
+                )
+            for pack, names in data_groups.items():
+                order_store.write_pack_order(rule_paths.data_rules_file(), pack, names)
             self.app.say(
                 "Rule order saved: %d plugin, %d data"
-                % (len(plugin_names), len(data_names))
+                % (
+                    len(shared_order) + sum(len(n) for n in plugin_groups.values()),
+                    sum(len(n) for n in data_groups.values()),
+                )
             )
         self._validate()
         self.app.refresh_rules_status()
@@ -207,9 +218,13 @@ class PathsScreen(Gtk.Box):
         st = rule_paths.status(mlox or None, order or None,
                                pack=self.app.current_list())
         if mlox:
+            installed = [
+                m.name for m in getattr(self.app, "packs", []) or []
+                if getattr(m, "installed", False)
+            ]
+            plugin_total, data_total = rule_paths.totals(mlox, installed)
             self.r_mlox.set_note(
-                "%d plugin rule(s), %d data rule(s)"
-                % (st["rule_count"], st["data_rule_count"])
+                "%d plugin rule(s), %d data rule(s)" % (plugin_total, data_total)
             )
         if order:
             missing = [

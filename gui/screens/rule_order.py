@@ -1,103 +1,236 @@
-"""Rule order dialog: plugin rules and data path rules in separate tabs."""
+"""Rule order dialog: plugin rules and data path rules in separate tabs.
+
+One applied order per tab: shared mlox_base.txt / mlox_user.txt always first
+and immovable, then one fold/unfold group per installed pack holding only that
+pack's individual rule files. Flat ListStore, arrow in a fixed slot inside
+StrikeCellRenderer, whole-row band on headers only, no native expanders.
+Group order is fixed; only the order inside a group is editable. Row identity
+is (pack, file name). Per-pack order persists as sections in the shared yml.
+"""
 
 from gi.repository import Gtk
 
+from gui.screens.mods_view import _blend_rgba, _rgba_hex
+from gui.screens.rule_migration import ARROW_OPEN, ARROW_SHUT, MARKER_WIDTH
+from gui.strike import StrikeCellRenderer
 from gui.widgets import bold, button, dim, hbox, scrolled, spacer
 from momw_integrator import rule_paths
 
+C_NUM, C_NAME, C_HEADER, C_PACK, C_FG, C_BG, C_TIP = range(7)
+TABLE_HEIGHT = 110
+
 
 class _OrderBlock(Gtk.Box):
-    """One reorderable list. Lives inside its own notebook tab."""
+    """One reorderable, pack-grouped list inside its own notebook tab."""
 
-    def __init__(self, hint, names, defaults):
+    def __init__(self, hint, shared, groups, defaults, tips):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.set_border_width(12)
+        self.shared = list(shared)
+        self.groups = {pack: list(names) for pack, names in groups}
         self.defaults = defaults
+        self.tips = tips
+        self.collapsed = set()
         self.pack_start(dim(hint, wrap=True), False, False, 0)
 
-        self.store = Gtk.ListStore(str, str)
+        self.store = Gtk.ListStore(str, str, bool, str, str, str, str)
         self.tree = Gtk.TreeView(model=self.store)
-        num = Gtk.CellRendererText()
-        num.set_property("xalign", 1.0)
-        nc = Gtk.TreeViewColumn("#", num, text=0)  # pyright: ignore[reportCallIssue]
-        nc.set_min_width(40)
+        self.tree.set_show_expanders(False)
+        self.tree.set_tooltip_column(C_TIP)
+        self.tree.get_selection().set_select_function(self._selectable)
+
+        num = StrikeCellRenderer()
+        num.center = True
+        nc = Gtk.TreeViewColumn("#")
+        nc.pack_start(num, True)
+        nc.set_cell_data_func(num, self._num_cell)
+        nc.set_sizing(Gtk.TreeViewColumnSizing.AUTOSIZE)
+        nc.set_alignment(0.5)
         self.tree.append_column(nc)
-        self.tree.append_column(
-            Gtk.TreeViewColumn("Rule file", Gtk.CellRendererText(), text=1)  # pyright: ignore[reportCallIssue]
-        )
-        self.pack_start(scrolled(self.tree, 150), True, True, 0)
+
+        nr = StrikeCellRenderer()
+        nr.marker_slot = MARKER_WIDTH
+        self.name_col = Gtk.TreeViewColumn("Rule file")
+        self.name_col.pack_start(nr, True)
+        self.name_col.set_cell_data_func(nr, self._name_cell)
+        self.name_col.set_expand(True)
+        self.tree.append_column(self.name_col)
+        sw = scrolled(self.tree, TABLE_HEIGHT)
+        sw.set_max_content_height(TABLE_HEIGHT)
+        sw.set_propagate_natural_height(False)
+        self.pack_start(sw, True, True, 0)
 
         self.note = dim("")
         self.pack_start(self.note, False, False, 0)
 
         bar = hbox(spacing=6)
-        bar.pack_start(
-            button("Up", lambda *_: self.move(-1), tip="Apply this file earlier"),
-            False,
-            False,
-            0,
+        self.up = button("Up", lambda *_: self.move(-1), tip="Apply this file earlier")
+        self.down = button(
+            "Down",
+            lambda *_: self.move(1),
+            tip="Apply this file later, overriding earlier ones",
         )
-        bar.pack_start(
-            button(
-                "Down",
-                lambda *_: self.move(1),
-                tip="Apply this file later, overriding earlier ones",
-            ),
-            False,
-            False,
-            0,
-        )
+        bar.pack_start(self.up, False, False, 0)
+        bar.pack_start(self.down, False, False, 0)
         bar.pack_start(spacer(), True, True, 0)
         bar.pack_start(
             button(
                 "Default order",
                 self.reset,
-                tip="Restore the default ordering for this tab",
+                tip="Restore the default ordering inside each group",
             ),
             False,
             False,
             0,
         )
         self.pack_start(bar, False, False, 0)
-        self.set_names(names)
+        self.tree.get_selection().connect("changed", lambda *_: self._sync_buttons())
+        self.tree.connect("button-press-event", self._fold_click)
+        self.render()
 
-    def set_names(self, names):
+    def _selectable(self, selection, model, path, current):
+        return not model.get_value(model.get_iter(path), C_HEADER)
+
+    def _skin(self):
+        ctx = self.tree.get_style_context()
+        ok_base, base = ctx.lookup_color("theme_base_color")
+        ok_fore, fore = ctx.lookup_color("theme_fg_color")
+        if not (ok_base and ok_fore):
+            return "", ""
+        band = _rgba_hex(_blend_rgba(base, fore, 0.07))
+        label = _rgba_hex(_blend_rgba(fore, base, 0.28))
+        return label, band
+
+    def render(self):
+        skin_fg, band = self._skin()
         self.store.clear()
-        for name in names:
-            self.store.append(["", name])
-        self._renumber()
-        if len(self.store):
-            self.tree.get_selection().select_path(Gtk.TreePath(0))
-            self.note.set_text("%d file(s)" % len(self.store))
-        else:
-            self.note.set_text("No matching files in the MLOX folder yet.")
+        n = 0
+        for name in self.shared:
+            n += 1
+            self.store.append(
+                [str(n), name, False, "", "", "", self.tips.get(("", name), "")]
+            )
+        for pack, members in self.groups.items():
+            self.store.append(
+                ["", pack, True, pack, skin_fg, band, self.tips.get((pack, ""), "")]
+            )
+            if pack in self.collapsed:
+                continue
+            for name in members:
+                n += 1
+                self.store.append(
+                    [str(n), name, False, pack, "", "", self.tips.get((pack, name), "")]
+                )
+        total = len(self.shared) + sum(len(m) for m in self.groups.values())
+        self.note.set_text(
+            "%d file(s)" % total if total else "No matching rule files yet."
+        )
+        self._sync_buttons()
 
-    def _renumber(self):
-        for i, row in enumerate(self.store, start=1):  # pyright: ignore[reportArgumentType]
-            row[0] = str(i)
+    def _paint(self, cell, model, it):
+        fg = model.get_value(it, C_FG)
+        bg = model.get_value(it, C_BG)
+        cell.set_property("foreground-set", bool(fg))
+        if fg:
+            cell.set_property("foreground", fg)
+        cell.set_property("background-set", bool(bg))
+        if bg:
+            cell.set_property("background", bg)
+
+    def _num_cell(self, column, cell, model, it, _data):
+        cell.lines = [model.get_value(it, C_NUM)]
+        cell.bold = False
+        cell.italic = False
+        cell.marker = None
+        cell.marker_slot = 0
+        self._paint(cell, model, it)
+
+    def _name_cell(self, column, cell, model, it, _data):
+        header = model.get_value(it, C_HEADER)
+        cell.lines = [model.get_value(it, C_NAME)]
+        cell.bold = header
+        cell.bold_to = None
+        cell.italic = False
+        cell.italic_from = 0
+        cell.strike_first = False
+        cell.marker_slot = MARKER_WIDTH
+        if header:
+            pack = model.get_value(it, C_PACK)
+            cell.marker = ARROW_SHUT if pack in self.collapsed else ARROW_OPEN
+        else:
+            cell.marker = None
+        self._paint(cell, model, it)
+
+    def _fold_click(self, tree, event):
+        if event.button != 1:
+            return False
+        found = tree.get_path_at_pos(int(event.x), int(event.y))
+        if not found:
+            return False
+        path, column, cell_x, _cell_y = found
+        it = self.store.get_iter(path)
+        if not self.store.get_value(it, C_HEADER):
+            self.tree.get_selection().select_path(path)
+            return False
+        if column is not self.name_col or cell_x > MARKER_WIDTH + 6:
+            return False
+        pack = self.store.get_value(it, C_PACK)
+        if pack in self.collapsed:
+            self.collapsed.discard(pack)
+        else:
+            self.collapsed.add(pack)
+        self.render()
+        return True
+
+    def _members(self, pack):
+        return self.shared if not pack else self.groups[pack]
+
+    def _selected_member(self):
+        model, it = self.tree.get_selection().get_selected()
+        if it is None or model.get_value(it, C_HEADER):
+            return None
+        pack = model.get_value(it, C_PACK)
+        name = model.get_value(it, C_NAME)
+        return pack, self._members(pack).index(name)
+
+    def _sync_buttons(self):
+        sel = self._selected_member()
+        if sel is None:
+            self.up.set_sensitive(False)
+            self.down.set_sensitive(False)
+            return
+        pack, index = sel
+        size = len(self._members(pack))
+        self.up.set_sensitive(index > 0)
+        self.down.set_sensitive(index < size - 1)
 
     def move(self, delta):
-        sel = self.tree.get_selection()
-        model, it = sel.get_selected()
-        if it is None:
+        sel = self._selected_member()
+        if sel is None:
             return
-        assert isinstance(model, Gtk.ListStore)
-        i = model.get_path(it).get_indices()[0]
-        j = i + delta
-        if not 0 <= j < len(model):
+        pack, index = sel
+        members = self._members(pack)
+        j = index + delta
+        if not 0 <= j < len(members):
             return
-        model.swap(it, model.get_iter(Gtk.TreePath(j)))
-        self._renumber()
-        sel.select_path(Gtk.TreePath(j))
+        members[index], members[j] = members[j], members[index]
+        self.render()
+        for row in self.store:
+            if not row[C_HEADER] and row[C_PACK] == pack and row[C_NAME] == members[j]:
+                self.tree.get_selection().select_path(row.path)
+                break
 
     def reset(self, *_):
-        found = [row[1] for row in self.store]
-        ordered = [n for n in self.defaults if n in found]
-        ordered += [n for n in found if n not in ordered]
-        self.set_names(ordered)
+        self.shared = [n for n in rule_paths.SHARED_RULE_NAMES if n in self.shared]
+        for pack, members in self.groups.items():
+            want = self.defaults.get(pack, [])
+            ordered = [n for n in want if n in members]
+            ordered += [n for n in members if n not in ordered]
+            self.groups[pack] = ordered
+        self.render()
 
-    def names(self):
-        return [row[1] for row in self.store]
+    def total(self):
+        return len(self.shared) + sum(len(m) for m in self.groups.values())
 
 
 class RuleOrderDialog(Gtk.Dialog):
@@ -111,14 +244,25 @@ class RuleOrderDialog(Gtk.Dialog):
         ok.get_style_context().add_class("suggested-action")
         ok.set_tooltip_text("Persist both orders and use them on the next sort")
 
+        directory = rule_paths.mlox_dir()
+        packs = [
+            m.name for m in getattr(app, "packs", []) or []
+            if getattr(m, "installed", False)
+        ]
+        shared = [
+            n for n in rule_paths.SHARED_RULE_NAMES if (directory / n).is_file()
+        ]
+
         area = self.get_content_area()
         area.set_spacing(8)
         area.set_border_width(14)
         area.pack_start(bold("Applied top to bottom"), False, False, 0)
         area.pack_start(
             dim(
-                "Later files override earlier decisions. Both kinds live in the same "
-                "folder and are told apart by the .d.txt suffix.",
+                "Later files override earlier decisions. mlox_base.txt and "
+                "mlox_user.txt are shared by all packs and always apply first; "
+                "each installed pack's mlox_my_rules.txt and mlox_*.d.txt belong "
+                "to that pack and live in its subfolder.",
                 wrap=True,
             ),
             False,
@@ -126,27 +270,53 @@ class RuleOrderDialog(Gtk.Dialog):
             0,
         )
 
-        plugin_names = rule_paths.ordered_names()
-        data_names = rule_paths.ordered_data_names()
+        plugin_groups, plugin_tips, plugin_defaults = [], {}, {}
+        data_groups, data_tips, data_defaults = [], {}, {}
+        for name in shared:
+            plugin_tips[("", name)] = self._tip(directory, None, name, False)
+        for pack in packs:
+            p_names = [
+                n for n in rule_paths.ordered_names(directory, pack)
+                if n not in rule_paths.SHARED_RULE_NAMES
+            ]
+            d_names = rule_paths.ordered_data_names(directory, pack)
+            plugin_groups.append((pack, p_names))
+            data_groups.append((pack, d_names))
+            plugin_tips[(pack, "")] = str(directory / pack)
+            data_tips[(pack, "")] = str(directory / pack)
+            for n in p_names:
+                plugin_tips[(pack, n)] = self._tip(directory, pack, n, False)
+            for n in d_names:
+                data_tips[(pack, n)] = self._tip(directory, pack, n, True)
+            plugin_defaults[pack] = [
+                n for n in (rule_paths.MY_RULES_NAME,) if n in p_names
+            ] + sorted(n for n in p_names if n != rule_paths.MY_RULES_NAME)
+            data_defaults[pack] = sorted(d_names)
 
         self.plugin_block = _OrderBlock(
-            "Plugin load-order rules. mlox_my_rules.txt keeps its special role: its "
-            "[NearEnd] means the absolute end of the plugin order.",
-            plugin_names,
-            rule_paths.DEFAULT_ORDER,
+            "Plugin load-order rules. Every individual pack rule file "
+            "(mlox_my_rules.txt and the pack's other mlox_*.txt) treats [NearEnd] "
+            "as the absolute end of the plugin order; shared base/user keep the "
+            "standard mlox meaning.",
+            shared,
+            plugin_groups,
+            plugin_defaults,
+            plugin_tips,
         )
         self.data_block = _OrderBlock(
             "Data path rules. [Order] accepts full paths and wildcards. [NearEnd] "
             "works in every mlox_*.d.txt file and means the absolute end of the "
             "data path order - the same semantics mlox_my_rules.txt has for plugins.",
-            data_names,
-            rule_paths.DATA_DEFAULT_ORDER,
+            [],
+            data_groups,
+            data_defaults,
+            data_tips,
         )
 
         nb = Gtk.Notebook()
-        plugin_tab = Gtk.Label(label="Plugin rules  (%d)" % len(plugin_names))
+        plugin_tab = Gtk.Label(label="Plugin rules  (%d)" % self.plugin_block.total())
         plugin_tab.set_tooltip_text("mlox_*.txt - plugin load-order rules")
-        data_tab = Gtk.Label(label="Data path rules  (%d)" % len(data_names))
+        data_tab = Gtk.Label(label="Data path rules  (%d)" % self.data_block.total())
         data_tab.set_tooltip_text("mlox_*.d.txt - data path rules")
 
         nb.append_page(self.plugin_block, plugin_tab)
@@ -157,12 +327,24 @@ class RuleOrderDialog(Gtk.Dialog):
             nb.child_set_property(page, "tab-fill", True)
         area.pack_start(nb, True, True, 0)
 
-        area.pack_start(
-            dim("Folder: %s" % rule_paths.mlox_dir(), wrap=True), False, False, 0
-        )
         from gui.icons import decorate_dialog
         decorate_dialog(self)
         self.show_all()
 
-    def names(self):
-        return self.plugin_block.names(), self.data_block.names()
+    @staticmethod
+    def _tip(directory, pack, name, is_data):
+        path = (directory / pack / name) if pack else (directory / name)
+        if not path.is_file():
+            state = "not created"
+        elif not path.read_text(encoding="utf-8", errors="replace").strip():
+            state = "empty"
+        else:
+            state = ""
+        return "%s, %s" % (path, state) if state else str(path)
+
+    def orders(self):
+        return (
+            list(self.plugin_block.shared),
+            {p: list(n) for p, n in self.plugin_block.groups.items()},
+            {p: list(n) for p, n in self.data_block.groups.items()},
+        )

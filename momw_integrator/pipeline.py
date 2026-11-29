@@ -256,10 +256,11 @@ def run(progress=None, state=None):
     from .disabled import read_removed
     from .mlox_rules import resolve_pattern
 
-    # Hard [NearEnd] comes only from mlox_my_rules.txt and mlox_*.d.txt. In
-    # mlox_base.txt / mlox_user.txt the rule merely biases an entry toward the end
-    # ("move this plugin closer to the end, where possible"), so those files never
-    # trigger the relocation below.
+    # Hard [NearEnd] comes from every individual per-pack mlox file (my_rules and
+    # the pack's other rules) and from mlox_*.d.txt. In mlox_base.txt /
+    # mlox_user.txt the rule merely biases an entry toward the end ("move this
+    # plugin closer to the end, where possible"), so those files never trigger the
+    # relocation below.
     plugin_hard_order = []
     for pattern in my_ne:
         for name in resolve_pattern(pattern, all_plugins):

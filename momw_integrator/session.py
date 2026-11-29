@@ -8,7 +8,7 @@ sync verdict is always computed from live files, mirroring scripts/check_switch.
 
 from dataclasses import dataclass
 
-from . import config, discovery, pipeline, plugin_follow
+from . import config, discovery, pipeline, plugin_follow, rule_paths
 from .openmw_cfg import read_cfg
 from .settings import Settings
 
@@ -75,6 +75,7 @@ class PackSession:
         self._settings["active_list"] = name
         self._settings.save()
         plugin_follow.set_active_list(name)
+        rule_paths.ensure_pack_rules(name)
         return self.sync_status()
 
     def clear(self) -> SyncStatus:

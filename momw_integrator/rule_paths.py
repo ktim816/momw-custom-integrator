@@ -12,6 +12,11 @@ plugins. [Order] blocks accept full paths and wildcards.
 Both directories are user-configurable so the app can ship as a .deb with the
 rules living outside the installed tree. Empty settings fall back to the
 directories bundled with the project.
+
+Scope: mlox_base.txt / mlox_user.txt are shared and stay in the mlox_dir root.
+mlox_my_rules.txt and every mlox_*.d.txt belong to a pack and resolve from
+mlox_dir/<pack>/ when a pack is passed. Reads never create anything; seeding
+is the explicit write side ensure_pack_rules().
 """
 
 from pathlib import Path
@@ -69,16 +74,29 @@ def _glob(directory, pattern):
     return sorted(p.name for p in directory.glob(pattern) if p.is_file())
 
 
-def discover(mlox=None):
-    """Plugin rule files: mlox_*.txt without the .d.txt suffix."""
+def discover(mlox=None, pack=None):
+    """Plugin rule files: mlox_*.txt without the .d.txt suffix.
+
+    With pack, MY_RULES_NAME comes from mlox_dir/<pack>/ instead of the root;
+    every other root file stays shared.
+    """
     directory = Path(mlox) if mlox else mlox_dir()
     _migrate(directory)
-    return [n for n in _glob(directory, RULE_GLOB) if not is_data_name(n)]
+    names = [n for n in _glob(directory, RULE_GLOB) if not is_data_name(n)]
+    if pack:
+        pack_directory = directory / pack
+        _migrate(pack_directory)
+        names = [n for n in names if n != MY_RULES_NAME]
+        if (pack_directory / MY_RULES_NAME).is_file():
+            names.append(MY_RULES_NAME)
+    return sorted(names)
 
 
-def discover_data(mlox=None):
-    """Data path rule files: mlox_*.d.txt."""
+def discover_data(mlox=None, pack=None):
+    """Data path rule files: every mlox_*.d.txt, from the pack dir when given."""
     directory = Path(mlox) if mlox else mlox_dir()
+    if pack:
+        directory = directory / pack
     _migrate(directory)
     return _glob(directory, DATA_GLOB)
 
@@ -94,40 +112,63 @@ def _ordered(found, saved, defaults):
     return out
 
 
-def ordered_names(mlox=None):
+def ordered_names(mlox=None, pack=None):
     return _ordered(
-        discover(mlox), Settings().data.get("mlox_order") or [], DEFAULT_ORDER
+        discover(mlox, pack), Settings().data.get("mlox_order") or [], DEFAULT_ORDER
     )
 
 
-def ordered_data_names(mlox=None):
+def ordered_data_names(mlox=None, pack=None):
     return _ordered(
-        discover_data(mlox),
+        discover_data(mlox, pack),
         Settings().data.get("mlox_data_order") or [],
         DATA_DEFAULT_ORDER,
     )
 
 
-def plugin_rule_files(mlox=None):
+def plugin_rule_files(mlox=None, pack=None):
     directory = Path(mlox) if mlox else mlox_dir()
-    return [directory / n for n in ordered_names(directory)]
+    return [
+        (directory / pack / n) if pack and n == MY_RULES_NAME else (directory / n)
+        for n in ordered_names(directory, pack)
+    ]
 
 
-def data_path_rule_files(mlox=None):
+def data_path_rule_files(mlox=None, pack=None):
     directory = Path(mlox) if mlox else mlox_dir()
-    return [directory / n for n in ordered_data_names(directory)]
+    target = directory / pack if pack else directory
+    return [target / n for n in ordered_data_names(directory, pack)]
 
 
-def my_rules_file(mlox=None):
-    return (Path(mlox) if mlox else mlox_dir()) / MY_RULES_NAME
+def my_rules_file(mlox=None, pack=None):
+    directory = Path(mlox) if mlox else mlox_dir()
+    return (directory / pack if pack else directory) / MY_RULES_NAME
 
 
-def data_path_rules_file(mlox=None):
+def data_path_rules_file(mlox=None, pack=None):
     """First data rule file, for callers that need a single path."""
-    files = data_path_rule_files(mlox)
+    files = data_path_rule_files(mlox, pack)
     if files:
         return files[0]
-    return (Path(mlox) if mlox else mlox_dir()) / DATA_FALLBACK_NAME
+    directory = Path(mlox) if mlox else mlox_dir()
+    return (directory / pack if pack else directory) / DATA_FALLBACK_NAME
+
+
+def ensure_pack_rules(pack, mlox=None):
+    """Write side: create mlox_dir/<pack>/ and empty seeds, never overwrite.
+
+    Triggers are pack selection, a successful install/update job and catalog
+    refresh - never a read path. Existing files are left byte-for-byte alone.
+    """
+    if not pack:
+        return None
+    directory = (Path(mlox) if mlox else mlox_dir()) / pack
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in (MY_RULES_NAME, DATA_FALLBACK_NAME):
+        path = directory / name
+        if not path.exists():
+            path.write_text("", encoding="utf-8")
+    return directory
 
 
 def plugin_order_file(order=None):
@@ -138,10 +179,10 @@ def data_rules_file(order=None):
     return (Path(order) if order else order_dir()) / "data-path-order.yml"
 
 
-def status(mlox=None, order=None):
+def status(mlox=None, order=None, pack=None):
     """Readiness plus the names still missing, for the Sort tooltip."""
-    present = [f for f in plugin_rule_files(mlox) if f.is_file()]
-    data_present = [f for f in data_path_rule_files(mlox) if f.is_file()]
+    present = [f for f in plugin_rule_files(mlox, pack) if f.is_file()]
+    data_present = [f for f in data_path_rule_files(mlox, pack) if f.is_file()]
     missing = []
     if not present:
         missing.append("mlox_*.txt plugin rules")

@@ -204,7 +204,8 @@ class PathsScreen(Gtk.Box):
         has_cfg = bool(tools.get("configurator"))
         mlox = self.r_mlox.value()
         order = self.r_order.value()
-        st = rule_paths.status(mlox or None, order or None)
+        st = rule_paths.status(mlox or None, order or None,
+                               pack=self.app.current_list())
         if mlox:
             self.r_mlox.set_note(
                 "%d plugin rule(s), %d data rule(s)"

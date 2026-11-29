@@ -14,6 +14,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from gi.repository import GLib
@@ -21,6 +22,12 @@ from . import sandbox
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _swept = False
+# Startup grace: between mkdtemp and the wrapper's flock the lock may not
+# exist yet (the terminal server starts bash asynchronously), so a concurrent
+# sweep must spare young dirs. Liveness stays the primary criterion; this
+# only covers the startup window. A wrapper-side flock retry cannot: by then
+# the sweep has already removed the dir.
+_START_GRACE = 15.0
 
 
 def _sweep_stale(base):
@@ -30,15 +37,20 @@ def _sweep_stale(base):
     busy lock means a live job - even one owned by another app instance or left
     behind when the owner closed its window. A non-blocking grab that succeeds
     means nobody holds it: the dir is a leftover and is removed. Dirs without a
-    lock file (older-version remnants) are treated as dead and removed too."""
+    lock file (older-version remnants) are treated as dead and removed too.
+    Dirs younger than _START_GRACE are spared: their wrapper may not have
+    grabbed the lock yet."""
     global _swept
     if _swept:
         return
     _swept = True
+    now = time.time()
     for p in base.glob("momw-term-*"):
         if not p.is_dir():
             continue
         try:
+            if now - p.stat().st_mtime < _START_GRACE:
+                continue
             fd = os.open(p / "lock", os.O_CREAT | os.O_RDWR, 0o600)
         except OSError:
             continue

@@ -172,8 +172,8 @@ def layout_checks(dlg, root, packs, expect_plugin, expect_data):
     texts = list(iter_labels(dlg))
     check("description states shared-first + per-pack subfolder",
           any("shared by all packs" in t and "subfolder" in t for t in texts))
-    check("footer shows shared dir", any(str(root) in t for t in texts))
-    check("footer shows order dir", any(str(root / "order") in t for t in texts))
+    check("no folder footer lines",
+          not any("Shared folder:" in t or "Order files:" in t for t in texts))
     nb = next((w for w in iter_containers(dlg) if isinstance(w, Gtk.Notebook)), None)
     if nb is None:
         check("notebook present", False)
@@ -266,17 +266,32 @@ def control_checks(dlg, packs, expect_plugin, expect_data):
             check("%s: Up/Down insensitive on header" % kind,
                   not up.get_sensitive() and not down.get_sensitive())
 
-        # base/user immovable
+        # base/user reorder among themselves only, never into groups
         if kind == "plugin":
-            for r in member_rows(block)[:2]:
-                block.tree.get_selection().select_path(r.path)
-                check("%s: Up/Down insensitive on %s" % (kind, r[C_NAME]),
-                      not up.get_sensitive() and not down.get_sensitive())
-                before = dict(groups)
-                block.move(-1)
+            shared_live = getattr(block, "shared", None)
+            check("%s: shared model exposed" % kind, shared_live is not None)
+            if shared_live is not None and len(shared_live) == 2:
+                shared = list(shared_live)
+                _select(block, "", shared[0])
+                check("%s: Up insensitive on first shared" % kind,
+                      not up.get_sensitive())
+                check("%s: Down sensitive on first shared" % kind,
+                      down.get_sensitive())
+                before_groups = dict(groups)
                 block.move(1)
-                check("%s: %s immovable" % (kind, r[C_NAME]),
-                      dict(groups) == before)
+                check("%s: shared swap reorders base/user" % kind,
+                      block.shared == [shared[1], shared[0]], str(block.shared))
+                check("%s: shared swap leaves groups" % kind,
+                      dict(groups) == before_groups)
+                _select(block, "", block.shared[0])
+                block.move(1)
+                check("%s: shared swap back" % kind,
+                      block.shared == shared, str(block.shared))
+                _select(block, "", shared[1])
+                check("%s: Down insensitive on last shared" % kind,
+                      not down.get_sensitive())
+                check("%s: base/user stay before groups" % kind,
+                      [r[C_NAME] for r in member_rows(block)[:2]] == block.shared)
 
         # boundary no-op + cross-group independence
         for pack in packs:
@@ -368,7 +383,9 @@ def scenario(root, packs, expect_plugin, expect_data):
     control_checks(dlg, packs, expect_plugin, expect_data)
     dlg.plugin_block.reset()
     dlg.data_block.reset()
-    pg, dg = dlg.orders()
+    shared, pg, dg = dlg.orders()
+    check("Save order exposes shared order",
+          shared == ["mlox_base.txt", "mlox_user.txt"] or packs == [], str(shared))
     check("Save order keeps all glob .d.txt",
           all(set(expect_data[p]) <= set(dg.get(p, [])) for p in expect_data),
           str(dg))

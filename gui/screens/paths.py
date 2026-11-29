@@ -179,11 +179,14 @@ class PathsScreen(Gtk.Box):
 
         dlg = RuleOrderDialog(self.app)
         answer = dlg.run()
-        plugin_groups, data_groups = dlg.orders()
+        shared_order, plugin_groups, data_groups = dlg.orders()
         dlg.destroy()
         if answer == Gtk.ResponseType.OK:
             from momw_integrator import order_store, rule_paths
 
+            order_store.write_pack_order(
+                rule_paths.plugin_order_file(), order_store.SHARED_KEY, shared_order
+            )
             for pack, names in plugin_groups.items():
                 order_store.write_pack_order(
                     rule_paths.plugin_order_file(), pack, names
@@ -193,7 +196,7 @@ class PathsScreen(Gtk.Box):
             self.app.say(
                 "Rule order saved: %d plugin, %d data"
                 % (
-                    sum(len(n) for n in plugin_groups.values()),
+                    len(shared_order) + sum(len(n) for n in plugin_groups.values()),
                     sum(len(n) for n in data_groups.values()),
                 )
             )

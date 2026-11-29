@@ -119,8 +119,13 @@ def _ordered(found, saved, defaults):
 
 def ordered_names(mlox=None, pack=None):
     found = discover(mlox, pack)
-    shared = [n for n in found if n in SHARED_RULE_NAMES]
+    shared_found = [n for n in found if n in SHARED_RULE_NAMES]
     individual = [n for n in found if n not in SHARED_RULE_NAMES]
+    shared = _ordered(
+        shared_found,
+        order_store.read_pack_order(plugin_order_file(), order_store.SHARED_KEY),
+        SHARED_RULE_NAMES,
+    )
     saved = order_store.read_pack_order(plugin_order_file(), pack) if pack else []
     return shared + _ordered(individual, saved, (MY_RULES_NAME,))
 

@@ -17,7 +17,7 @@ from gui.widgets import bold, button, dim, hbox, scrolled, spacer
 from momw_integrator import rule_paths
 
 C_NUM, C_NAME, C_HEADER, C_PACK, C_FG, C_BG, C_TIP = range(7)
-TABLE_HEIGHT = 150
+TABLE_HEIGHT = 130
 
 
 class _OrderBlock(Gtk.Box):
@@ -180,15 +180,16 @@ class _OrderBlock(Gtk.Box):
         self.render()
         return True
 
+    def _members(self, pack):
+        return self.shared if not pack else self.groups[pack]
+
     def _selected_member(self):
         model, it = self.tree.get_selection().get_selected()
         if it is None or model.get_value(it, C_HEADER):
             return None
         pack = model.get_value(it, C_PACK)
-        if not pack:
-            return None
         name = model.get_value(it, C_NAME)
-        return pack, self.groups[pack].index(name)
+        return pack, self._members(pack).index(name)
 
     def _sync_buttons(self):
         sel = self._selected_member()
@@ -197,7 +198,7 @@ class _OrderBlock(Gtk.Box):
             self.down.set_sensitive(False)
             return
         pack, index = sel
-        size = len(self.groups[pack])
+        size = len(self._members(pack))
         self.up.set_sensitive(index > 0)
         self.down.set_sensitive(index < size - 1)
 
@@ -206,7 +207,7 @@ class _OrderBlock(Gtk.Box):
         if sel is None:
             return
         pack, index = sel
-        members = self.groups[pack]
+        members = self._members(pack)
         j = index + delta
         if not 0 <= j < len(members):
             return
@@ -218,6 +219,7 @@ class _OrderBlock(Gtk.Box):
                 break
 
     def reset(self, *_):
+        self.shared = [n for n in rule_paths.SHARED_RULE_NAMES if n in self.shared]
         for pack, members in self.groups.items():
             want = self.defaults.get(pack, [])
             ordered = [n for n in want if n in members]
@@ -323,15 +325,6 @@ class RuleOrderDialog(Gtk.Dialog):
             nb.child_set_property(page, "tab-fill", True)
         area.pack_start(nb, True, True, 0)
 
-        area.pack_start(
-            dim("Shared folder: %s" % directory, wrap=True), False, False, 0
-        )
-        area.pack_start(
-            dim("Order files: %s" % rule_paths.order_dir(), wrap=True),
-            False,
-            False,
-            0,
-        )
         from gui.icons import decorate_dialog
         decorate_dialog(self)
         self.show_all()
@@ -349,6 +342,7 @@ class RuleOrderDialog(Gtk.Dialog):
 
     def orders(self):
         return (
+            list(self.plugin_block.shared),
             {p: list(n) for p, n in self.plugin_block.groups.items()},
             {p: list(n) for p, n in self.data_block.groups.items()},
         )

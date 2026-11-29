@@ -12,6 +12,8 @@ from pathlib import Path
 
 BEGIN = "# BEGIN pack_rule_order (managed by momw-integrator)"
 END = "# END pack_rule_order"
+# Reserved pseudo-pack holding the shared base/user order (not a real pack).
+SHARED_KEY = "@shared"
 
 
 def read_all(path):

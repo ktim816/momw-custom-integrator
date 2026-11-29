@@ -243,6 +243,59 @@ class RebuildPromptDialog(Gtk.Dialog):
         self.set_default_response(Gtk.ResponseType.CANCEL)
 
 
+class NoCustomModsDialog(Gtk.Dialog):
+    """The custom walk ran and found nothing; offer the umo update."""
+
+    def __init__(self, app):
+        super().__init__(
+            title="No custom mods found", transient_for=app.win, modal=True,
+            destroy_with_parent=True,
+        )
+        # Same fixed footprint as RebuildPromptDialog (brief 11 contract).
+        self.set_default_size(420, 260)
+        self.set_resizable(False)
+        self.set_size_request(420, 260)
+        self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
+        close = button(
+            "Close",
+            tip="Leave the Custom tabs disabled; Update custom mods stays available",
+            icon="window-close-symbolic",
+        )
+        update = button(
+            "Update custom mods",
+            tip="Run umo install for the custom list, then scan again",
+            style="suggested-action",
+            icon="view-refresh-symbolic",
+        )
+        close.set_always_show_image(True)
+        update.set_always_show_image(True)
+        close.set_can_default(True)
+        update.set_can_default(True)
+        self.add_action_widget(close, Gtk.ResponseType.CANCEL)
+        self.add_action_widget(update, Gtk.ResponseType.OK)
+
+        area = self.get_content_area()
+        area.set_spacing(4)
+        area.set_border_width(8)
+        body = dim(
+            "The custom mod folders were scanned and no mods were found, so "
+            "Custom Plugins and Custom Paths are disabled. Update custom mods "
+            "runs umo install for the custom list and scans again. Close "
+            "leaves the tabs disabled; you can update later from the header "
+            "menu or step 2.",
+            wrap=True,
+        )
+        body.set_max_width_chars(46)
+        area.pack_start(body, False, False, 0)
+        area.pack_start(Gtk.Box(), True, True, 0)
+        gap = Gtk.Box()
+        gap.set_size_request(-1, 8)
+        area.pack_start(gap, False, False, 0)
+        decorate_dialog(self)
+        self.show_all()
+        self.set_default_response(Gtk.ResponseType.CANCEL)
+
+
 class MergeDialog(Gtk.Dialog):
     """Dry-run result: merged order with colour-coded inserts."""
 

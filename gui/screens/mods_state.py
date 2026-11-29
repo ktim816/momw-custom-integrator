@@ -104,6 +104,8 @@ class ModsState:
     collapsed_groups: set
     rule_report: list
     _categories_cache: tuple | None
+    _custom_blocked: bool
+    _last_tab: int
 
     def _staged_keys(self, tab):
             kind = TAB_KIND.get(tab)

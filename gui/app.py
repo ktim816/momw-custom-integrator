@@ -16,6 +16,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
 from gui.screens.mods import ModsScreen
+from gui.screens.mods_dialogs import NoCustomModsDialog
 from gui.screens.packs import PacksScreen, RemoveDialog
 from gui.screens.paths import PathsScreen
 from gui.widgets import TerminalProgressDialog, ensure_card_style, vbox
@@ -83,6 +84,7 @@ class App:
         self._scanning = False
         self._pulling = False
         self._auto_checked = False
+        self._custom_auto_scanned = False
         self._sorting = False
         self._tasking = False
         self._progress_hide = None
@@ -413,8 +415,16 @@ class App:
         )
         item.connect("activate", lambda *_: self.refresh_catalog_now())
         decorate_menu_item(item)
+        custom_item = Gtk.MenuItem(label="Update custom mods")
+        custom_item.set_tooltip_text(
+            "Run umo install for the custom list, then walk custom/umo again "
+            "and group newly appeared mods as New"
+        )
+        custom_item.connect("activate", lambda *_: self.scan_custom_mods())
+        decorate_menu_item(custom_item)
         menu = Gtk.Menu()
         menu.append(item)
+        menu.append(custom_item)
         menu.show_all()
 
         burger = Gtk.MenuButton()
@@ -445,6 +455,16 @@ class App:
             return False
         self._auto_checked = True
         self._refresh_catalog_async(auto=True)
+        return False
+
+    def _auto_custom_scan(self):
+        """One custom walk per session, after step 3 settles for the first time."""
+        if self._custom_auto_scanned:
+            return False
+        if self.is_busy() or not self.mods_dir:
+            return False
+        self._custom_auto_scanned = True
+        self._run_custom_scan()
         return False
 
     def ensure_mods(self):
@@ -961,6 +981,19 @@ class App:
             if getattr(self, "_goto_mods_after_scan", False):
                 self._goto_mods_after_scan = False
                 self.goto("mods")
+            empty = not self.custom_index_ready()
+            self.screens["mods"].set_custom_blocked(empty)
+            if empty:
+                GLib.idle_add(self._offer_custom_update)
+        return False
+
+    def _offer_custom_update(self):
+        """The walk found no custom mods: offer the umo update, not blank tabs."""
+        dlg = NoCustomModsDialog(self)
+        answer = dlg.run()
+        dlg.destroy()
+        if answer == Gtk.ResponseType.OK:
+            self.scan_custom_mods()
         return False
 
     # ---------- commands ----------
@@ -1411,6 +1444,7 @@ class App:
         self._after_migration = None
         if callable(after):
             GLib.idle_add(after)
+        GLib.idle_add(self._auto_custom_scan)
         return False
 
     def maybe_offer_migration(self):

@@ -95,8 +95,6 @@ class Settings:
             "mods_dir": "",
             "mlox_dir": "",
             "order_dir": "",
-            "mlox_order": [],
-            "mlox_data_order": [],
             "active_list": "",
             "last_built": {},
             "umo_ready": False,

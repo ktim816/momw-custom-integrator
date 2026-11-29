@@ -51,6 +51,28 @@ refresh (_catalog_done, installed + selected packs only). rules_updater
 destinations stay shared; order_dir YAMLs stay shared. The root legacy
 mlox_my_rules.txt is left on disk untouched - the owner moves it into the
 pack dir by hand, no migration code. Gate: tools/check_rule_scope.py.
+Brief 15: discover(pack) returns EVERY non-data mlox_*.txt in the pack dir as
+individual (not just my_rules); ordered_names keeps shared base/user first and
+orders individuals from a per-pack section. Per-pack rule-file order lives in
+the SHARED order_dir YAMLs as a managed block (order_store, BEGIN/END
+pack_rule_order markers, pack -> list); base/user order under reserved @shared.
+Seed entries are never rewritten; no order_dir/<pack>/ dirs. settings
+mlox_order/mlox_data_order keys removed. totals(mlox, packs) = shared + all
+packs, used by the paths "Found" note and matching the dialog tab counters.
+[NearEnd] absolute end applies to ALL individual mlox files (parse_mlox_rules
+classifies by SHARED_RULE_NAMES); base/user keep the standard biasing meaning.
+Gate: tools/check_order_dialog.py.
+
+Rule order dialog (gui/screens/rule_order.py, brief 15 final model): flat
+ListStore, shared base/user first (swappable only with each other), one
+fold/unfold group per installed pack (app.packs .installed); header = arrow in
+the 18 px StrikeCellRenderer slot + bold pack name on a grey band, no counters;
+file rows one line, states in tooltips; continuous numbering; # column autosize
+centred (renderer .center); headers not selectable; Up/Down within a group by
+(pack, name), insensitive at boundaries/headers; table height fixed (110 px) so
+fold never resizes the window; no path footer. Fold state on the block, not
+settings. Save writes order_store sections. Renderer also gained .bold_to /
+.italic_from for per-line weight/style.
 
 baseline: per-pack files baseline/<pack>.json; load(pack) falls back to the
 legacy shared file only when it belongs to that pack; capture writes per-pack.

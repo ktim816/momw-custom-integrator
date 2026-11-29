@@ -48,9 +48,20 @@ goals/               local AI-agent briefs; gitignored, never shipped
   custom off-flags are per-pack (CustomState.set_active_pack).
 - Rule directories come from rule_paths.mlox_dir()/order_dir(), never from a
   config constant: settings are authoritative, config holds fallbacks only.
-- mlox rules are per-pack: mlox_my_rules.txt and mlox_*.d.txt resolve from
-  mlox_dir/<pack>/; base/user stay shared in the root. Reads create nothing;
-  only ensure_pack_rules() seeds empty files, and it never overwrites.
+- mlox rules are per-pack: EVERY non-data mlox_*.txt and mlox_*.d.txt in
+  mlox_dir/<pack>/ is individual to that pack; base/user stay shared in the
+  root. Reads create nothing; only ensure_pack_rules() seeds empty files, and
+  it never overwrites. [NearEnd] = absolute end for all individual files;
+  base/user keep the standard biasing meaning.
+- Rule-file order persists as per-pack sections in the SHARED order_dir YAMLs
+  (order_store managed block; base/user under @shared). No order_dir/<pack>/,
+  no settings mlox_order. rule_paths is the single name/order source; totals()
+  feeds the paths "Found" note and the rule order tab counters.
+- Rule order dialog: flat ListStore, base/user first (swap only with each
+  other), one fold group per installed pack; header arrow+bold name, one-line
+  file rows, states in tooltips, continuous numbering, fixed 110 px table;
+  headers not selectable; Up/Down within a group by (pack, name). Fold state on
+  the block, never settings. Gate: check_order_dialog.py.
 - Every external process goes through sandbox.host_command(). A bare
   subprocess.Popen works in the .deb and silently fails inside Flatpak.
 - No personal identifiers and no absolute home paths in tracked files or in

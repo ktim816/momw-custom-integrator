@@ -13,12 +13,31 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from gi.repository import GLib
 from . import sandbox
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_PROCESS_START = time.time()
+_swept = False
+
+
+def _sweep_stale(base):
+    """Remove job dirs left by earlier app runs (crash, or a failure before
+    the reaper existed). Only dirs older than this process, so a live window
+    of this instance is never touched."""
+    global _swept
+    if _swept:
+        return
+    _swept = True
+    for p in base.glob("momw-term-*"):
+        try:
+            if p.is_dir() and p.stat().st_mtime < _PROCESS_START:
+                shutil.rmtree(p)
+        except OSError:
+            pass
 
 TERMINALS = (
     "gnome-terminal",
@@ -117,6 +136,7 @@ class TerminalJob:
         self._script = None
         self._poll = None
         self._proc = None
+        self._reap_tries = 0
 
     def read_log(self):
         """Output of the last captured run, ANSI stripped; empty when capture was off.
@@ -148,9 +168,10 @@ class TerminalJob:
             return False
 
         # A host terminal cannot read the sandbox-private /tmp.
-        self._tmp = Path(tempfile.mkdtemp(
-            prefix="momw-term-",
-            dir=str(sandbox.host_run_dir()) if sandbox.is_flatpak() else None))
+        base = (Path(sandbox.host_run_dir()) if sandbox.is_flatpak()
+                else Path(tempfile.gettempdir()))
+        _sweep_stale(base)
+        self._tmp = Path(tempfile.mkdtemp(prefix="momw-term-", dir=str(base)))
         self._status = self._tmp / "exit.code"
         self._script = self._tmp / "run.sh"
         command = self.command
@@ -211,10 +232,26 @@ class TerminalJob:
         return False
 
     def _finish(self, code, error):
-        # Keep the script on failure: bash may still be reading it at the prompt.
-        self._cleanup(code == 0)
+        # Keep the script on failure only while the terminal process lives;
+        # the reaper removes it once the emulator is gone. No process means
+        # nothing can still read it.
+        self._cleanup(code == 0 or self._proc is None)
+        if self._proc is not None:
+            self._reap_tries = 0
+            GLib.timeout_add(500, self._reap)
         self.on_finish(code, error)
         return False
+
+    def _reap(self):
+        # poll() reaps the emulator child (no zombie) and marks the terminal
+        # gone. bash reads the script through an open fd, so unlinking after
+        # the status file was published is safe even if the window lingers.
+        # The cap covers an emulator that never exits.
+        self._reap_tries += 1
+        if self._proc.poll() is not None or self._reap_tries >= 240:
+            self._cleanup(True)
+            return False
+        return True
 
     def cancel(self):
         self.cancelled = True

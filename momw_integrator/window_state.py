@@ -5,18 +5,18 @@ flushed on delete-event. Reading it inside GtkWidget::destroy is unreliable:
 the GdkWindow is already gone, get_position() returns (0, 0) and get_size()
 returns stale allocation - that is what made the window forget its placement.
 
-set_default_size() alone is only a hint for the first show. apply() therefore
-also calls resize()/move() once the window is visible, and re-applies once on
-idle after the content has settled its minimum size.
+apply() runs BEFORE show_all(): it sets the default size first, then the
+initial placement (saved position, or workarea centering when none exists).
+A single idle re-apply corrects the size once the content has settled its
+minimum size; user resizes afterwards are only captured, never re-placed.
 """
 
 import gi
 
-gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, GLib  # noqa: E402
 
-DEFAULT_W, DEFAULT_H = 780, 660
+DEFAULT_W, DEFAULT_H = 780, 600
 MIN_W, MIN_H = 720, 460
 EDGE_MARGIN = 60
 DEBOUNCE_MS = 500
@@ -35,8 +35,12 @@ def workarea(window=None):
             monitor = display.get_monitor_at_window(gdk_window)
     if monitor is None:
         monitor = display.get_primary_monitor()
-    if monitor is None and display.get_n_monitors():
-        monitor = display.get_monitor(0)
+    if monitor is None:
+        seat = display.get_default_seat()
+        pointer = seat.get_pointer() if seat is not None else None
+        if pointer is not None:
+            _screen, px, py = pointer.get_position()
+            monitor = display.get_monitor_at_point(px, py)
     return monitor.get_workarea() if monitor is not None else None
 
 
@@ -109,14 +113,13 @@ class WindowState:
         window.connect("destroy", self._on_destroy)
 
     def apply(self, window):
-        """Call right after show_all()."""
+        """Call before show_all(): size first, then the initial placement."""
         area = workarea(window)
         w, h = self.rect["w"], self.rect["h"]
         if area is not None:
             w = min(w, max(MIN_W, area.width - EDGE_MARGIN))
             h = min(h, max(MIN_H, area.height - EDGE_MARGIN))
         window.set_default_size(w, h)
-        window.resize(w, h)
         if self.rect.get("maximized"):
             window.maximize()
         else:
@@ -132,8 +135,6 @@ class WindowState:
                 area.x + max(0, (area.width - w) // 2),
                 area.y + max(0, (area.height - h) // 2),
             )
-        else:
-            window.set_position(Gtk.WindowPosition.CENTER)
 
     def _reapply_once(self):
         """Content may have forced a larger minimum size on first layout."""
@@ -144,10 +145,9 @@ class WindowState:
         self._reapplied = True
         if not self.rect.get("maximized"):
             area = workarea(window)
-            w, h = self.rect["w"], self.rect["h"]
-            if area is not None:
-                w = min(w, max(MIN_W, area.width - EDGE_MARGIN))
-                h = min(h, max(MIN_H, area.height - EDGE_MARGIN))
+            # Content may have clamped the size above the default; place by
+            # the settled size so a first-run window is truly centered.
+            w, h = window.get_size()
             window.resize(w, h)
             self._place(window, w, h, area)
         self._ready = True

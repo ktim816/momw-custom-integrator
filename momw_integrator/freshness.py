@@ -131,17 +131,34 @@ class Freshness:
         return True
 
     def mark_attempted(self, name):
-        """The configurator was launched for this pack, whatever its outcome.
+        """A configurator run for this pack finished successfully.
 
-        The obligation is to run it once after an update, not to succeed: a failed
-        run must not keep the action button in place, because the tools needed to
-        fix the failure live on the next screen. The debt itself stays recorded, so
-        the card keeps showing what changed until a rebuild actually settles it.
+        Only success opens Next (brief 05): the attempt flag flips here, on a clean
+        ok, never at launch. A failed or interrupted run leaves the debt unattempted
+        via reopen(), so the Refresh Config action stays in place of Next until a
+        run actually succeeds. The delta is preserved either way.
         """
         record = self._pending.get(name)
         if record and not record.get("attempted"):
             record["attempted"] = True
             self._save()
+
+    def reopen(self, name):
+        """A configurator run ended without success: owe the rebuild again.
+
+        Creates an unattempted record when none exists, and resets the attempt flag
+        on an existing one, preserving its delta. This keeps Next closed after a
+        failed, cancelled or interrupted run (brief 05) - including a first-ever run
+        that left no prior debt - until a successful run marks attempted or settles.
+        """
+        if not name:
+            return
+        record = self._pending.get(name)
+        if record is None:
+            self._pending[name] = {"added": [], "removed": [], "attempted": False}
+        else:
+            record["attempted"] = False
+        self._save()
 
     def owe(self, name):
         """Record a rebuild obligation without a tree delta.
@@ -156,7 +173,7 @@ class Freshness:
             self._save()
 
     def is_pending(self, name):
-        """True only while a rebuild is owed and has never been attempted."""
+        """True while a rebuild is owed and no run has succeeded yet (brief 05)."""
         record = self._pending.get(name)
         return bool(record) and not record.get("attempted")
 

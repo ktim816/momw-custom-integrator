@@ -1039,6 +1039,7 @@ class App:
         on_partial=None,
         capture_log=False,
         log_check=None,
+        on_bad=None,
     ):
         if self._job:
             self.say("A terminal job is already running.")
@@ -1055,10 +1056,12 @@ class App:
             # Lazy side effects: the partial-sync poll and the log classifier only
             # run on a non-zero exit. The classifier still runs when the artifact
             # changed, because a validator-only finding plus a produced artifact is
-            # an ok, while a fatal tool failure must stay a failure.
+            # an ok, while a fatal tool failure must stay a failure. An interrupted
+            # run (code None) has no exit status, so neither runs and no cfg evidence
+            # can upgrade it - completeness is never inferred from cfg (brief 05).
             partial_ok = False
             verdict = ""
-            if code != 0:
+            if code is not None and code != 0:
                 if on_partial is not None:
                     partial_ok = bool(on_partial())
                 if not partial_ok and capture_log and log_check is not None and job is not None:
@@ -1066,6 +1069,8 @@ class App:
             outcome, message = classify_outcome(
                 title, code, error, artifact_changed, partial_ok, verdict
             )
+            if outcome == "incomplete" and artifact:
+                message += " openmw.cfg was not rebuilt."
             self._last_outcome = outcome
             self.say(message)
             if outcome in ("ok", "warn"):
@@ -1074,6 +1079,8 @@ class App:
                     # Keep the warning visible over whatever on_ok reported.
                     self.say(message)
             else:
+                if on_bad is not None:
+                    on_bad()
                 self.refresh_all(keep_screen=True)
 
         self._job = TerminalJob(
@@ -1256,11 +1263,6 @@ class App:
 
         from momw_integrator import freshness
 
-        freshness.tracker().mark_attempted(pack)
-        screen = self.screens.get("packs")
-        hook = getattr(screen, "refresh_rebuild_state", None)
-        if callable(hook):
-            hook()
         self._run_terminal(
             "Refresh Config " + pack,
             self.configurator_command(pack, baseline_refresh=True),
@@ -1271,6 +1273,7 @@ class App:
             artifact=commands.cfg_file(self.settings),
             capture_log=True,
             log_check=run_log.configurator_ok,
+            on_bad=lambda: freshness.tracker().reopen(pack),
         )
 
     def _after_baseline(self, pack):
@@ -1301,6 +1304,10 @@ class App:
             return
         from momw_integrator import freshness
 
+        # Brief 05: only a successful run opens Next. Flip the attempt flag here
+        # (never at launch) so a failed/interrupted run keeps Refresh Config in
+        # place of Next; owe then records the outstanding full rebuild.
+        freshness.tracker().mark_attempted(pack)
         freshness.tracker().owe(pack)
         if callable(hook):
             hook()
@@ -1341,11 +1348,6 @@ class App:
 
         from momw_integrator import freshness
 
-        freshness.tracker().mark_attempted(pack)
-        screen = self.screens.get("packs")
-        hook = getattr(screen, "refresh_rebuild_state", None)
-        if callable(hook):
-            hook()
         self._run_terminal(
             "Rebuild Config " + pack,
             self.configurator_command(pack),
@@ -1356,6 +1358,7 @@ class App:
             artifact=commands.cfg_file(self.settings),
             capture_log=True,
             log_check=run_log.configurator_ok,
+            on_bad=lambda: freshness.tracker().reopen(pack),
         )
 
     def _after_pack_job(self, pack):

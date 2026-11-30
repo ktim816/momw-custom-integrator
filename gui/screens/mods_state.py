@@ -15,7 +15,7 @@ from gui.widgets import (
 from momw_integrator import baseline as baseline_store
 from momw_integrator import fresh
 from momw_integrator.blacklist import prepare, state_pre
-from momw_integrator.display_tree import build_display_tree, flatten
+from momw_integrator.display_tree import build_display_tree, flatten, split_custom
 from momw_integrator.text import norm_key, normalize_path_part
 from momw_integrator.theme import C
 
@@ -269,6 +269,26 @@ class ModsState:
                 return GROUP_NEW if self._is_new(key, item) else GROUP_OLD
             return None
 
+    def _custom_dates(self):
+            """Per-mod-folder dates from the persisted scan cache; no disk ops."""
+            cl = getattr(self.app, "custom_lists", None)
+            cache = getattr(cl, "cache", None) or {}
+            return {
+                root: entry["fp"]
+                for root, entry in (cache.get("mods") or {}).items()
+                if entry.get("fp")
+            }
+
+    @staticmethod
+    def _date_of(paths, dates):
+            """Newest mod-folder date among paths; None when no folder is known."""
+            best = None
+            for p in paths:
+                fp = dates.get(os.path.normpath(split_custom(p)[1]))
+                if fp and (best is None or fp > best):
+                    best = fp
+            return best
+
     @staticmethod
     def _row_enabled(row):
             return row.enabled if hasattr(row, "enabled") else row["enabled"]
@@ -384,6 +404,7 @@ class ModsState:
             blocked_set = {normalize_path_part(r) for r in m["remove_content"]}
             prepared = prepare(m["remove_data"]) if full_scope else []
             staged = self._staged_keys(key)
+            dates = self._custom_dates() if custom else {}
             ordered = list(names)
             seen = {normalize_path_part(n) for n in ordered}
             for n in extra:
@@ -408,6 +429,7 @@ class ModsState:
                     "state": "Active",
                     "act": True,
                     "pending": False,
+                    "mtime": self._date_of(homes, dates) if custom else None,
                 }
                 self._row_state(
                     row, m, blocked_set, prepared, full_scope, index_ready, staged
@@ -431,6 +453,7 @@ class ModsState:
                 extra_rules = [r["rule"] for r in report if r["stale"]]
                 prepared = prepare(m["remove_data"])
             staged = self._staged_keys(key)
+            dates = self._custom_dates() if custom else {}
             tree = build_display_tree(
                 paths, self.app.root_dir, custom=custom, extra_rules=extra_rules
             )
@@ -446,6 +469,7 @@ class ModsState:
                 node.pairs = pairs
                 node.replaced = bool(pairs) and len(pairs) == len(node.paths)
                 self._node_state(node, m, prepared, custom, staged)
+                node.mtime = self._date_of(node.paths, dates) if custom else None
                 self.nodes[key].append(node)
                 by_key[node.key] = node
             self.pages[key]["by_key"] = by_key

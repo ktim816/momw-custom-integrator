@@ -1,5 +1,7 @@
 """ModsScreen view mixin: page builders, filters, renderers."""
 
+import time
+
 import gi
 
 gi.require_version("Pango", "1.0")
@@ -19,6 +21,7 @@ from gui.screens.mods_state import (
     L_BG,
     L_FG,
     L_HEADER,
+    L_IDX,
     L_INCONS,
     L_NAME,
     L_ON,
@@ -31,6 +34,7 @@ from gui.screens.mods_state import (
     T_FG,
     T_HEADER,
     T_INCONS,
+    T_KEY,
     T_NAME,
     T_ON,
     T_SHOW_ON,
@@ -101,6 +105,11 @@ def _rgba_hex(rgba):
 # Padding of the step-3 On column, in px. The width gate imports this
 # constant, so tuning the value never breaks the gate.
 ON_PAD = 20
+
+
+def _mtime_key(mtime, name, order):
+    """Default Custom-tab order: newest first, ties by name, unknown dates last."""
+    return (mtime is None, -(mtime or 0.0), name, order)
 
 
 class ModsView(ModsState):
@@ -264,6 +273,9 @@ class ModsView(ModsState):
         page["filter_box"] = filter_box
 
         tree.connect("button-press-event", self._click, key)
+        if key.startswith("custom"):
+            tree.set_has_tooltip(True)
+            tree.connect("query-tooltip", self._custom_tip, key)
         root.pack_start(scrolled(tree), True, True, 0)
         root.set_focus_child(tree)
         return page
@@ -459,6 +471,35 @@ class ModsView(ModsState):
                 out.add(i)
         return out
 
+    def _custom_tip(self, tree, x, y, _kb, tip, key):
+        """Explain the default date order without a third column."""
+        bx, by = tree.convert_widget_to_bin_window_coords(x, y)
+        found = tree.get_path_at_pos(bx, by)
+        if not found:
+            return False
+        page = self.pages[key]
+        store = page["store"]
+        it = store.get_iter(found[0])
+        if page["is_tree"]:
+            if store.get_value(it, T_HEADER):
+                return False
+            node = page["by_key"].get(store.get_value(it, T_KEY))
+            mtime = getattr(node, "mtime", None)
+        else:
+            if store.get_value(it, L_HEADER):
+                return False
+            i = store.get_value(it, L_IDX)
+            rows = self.rows.get(key, [])
+            mtime = rows[i].get("mtime") if 0 <= i < len(rows) else None
+        text = (
+            "Modified: " + time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime))
+            if mtime
+            else "Modified: unknown"
+        )
+        tip.set_text(text)
+        tree.set_tooltip_row(tip, found[0])
+        return True
+
     def _cycle_name_sort(self, key):
         sort = self.pages[key]["sort"]
         if sort["key"] != "name":
@@ -602,6 +643,12 @@ class ModsView(ModsState):
             roots.sort(key=lambda n: n.label.lower(), reverse=sort["desc"])
         elif sort["key"] == "state":
             roots.sort(key=lambda n: n.state.lower(), reverse=sort["desc"])
+        elif key == "custom_paths":
+            roots.sort(
+                key=lambda n: _mtime_key(
+                    getattr(n, "mtime", None), n.label.lower(), n.order
+                )
+            )
         else:
             roots.sort(key=lambda n: n.order)
         grouped = bool(self.fresh_paths) and key == "custom_paths"
@@ -666,6 +713,12 @@ class ModsView(ModsState):
         if sort["key"]:
             field = "name" if sort["key"] == "name" else "state"
             rows.sort(key=lambda pair: pair[1][field].lower(), reverse=sort["desc"])
+        elif key == "custom_plugins":
+            rows.sort(
+                key=lambda pair: _mtime_key(
+                    pair[1].get("mtime"), pair[1]["name"].lower(), pair[0]
+                )
+            )
         if grouped:
             rows.sort(
                 key=lambda pair: 0 if self._group_of(key, pair[1]) == GROUP_NEW else 1

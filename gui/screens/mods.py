@@ -1,7 +1,8 @@
 """Step 3 - base/custom plugins and data paths, staged edits, dry-run sort.
 
-Tables carry no tooltips: the context menu offers Copy path and Copy full path
-instead. States are capitalized: Active, Disabled, Partly blocked, Replaced,
+Base tables carry no tooltips; Custom rows show their modified date to explain
+the default newest-first order. The context menu offers Copy path and Copy full
+path. States are capitalized: Active, Disabled, Partly blocked, Replaced,
 Locked, Pending, Missing on disk, Not found on disk, Orphan. A row carrying a
 staged edit reads Pending and gets its own tint, so it is obvious which rows are
 waiting on the Pending tab.

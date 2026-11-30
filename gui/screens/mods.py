@@ -39,7 +39,6 @@ from gui.screens.mods_state import (
     L_NAME,
     L_ON,
     L_STATE,
-    TABS,
     T_BG,
     T_FG,
     T_HEADER,
@@ -48,9 +47,10 @@ from gui.screens.mods_state import (
     T_NAME,
     T_ON,
     T_STATE,
+    TABS,
 )
-from gui.screens.rule_migration import MARKER_WIDTH
 from gui.screens.mods_view import ModsView
+from gui.screens.rule_migration import MARKER_WIDTH
 from gui.widgets import (
     button,
     dim,
@@ -69,31 +69,6 @@ from momw_integrator.toml_edit import commit_toml
 
 # GTK renders a disabled control at roughly 55% strength, so a Locked row mixes
 # 45% of the background into its text: same visual weight as the greyed checkbox.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def path_at_event(tree, event):
@@ -276,7 +251,6 @@ class ModsScreen(ModsView, Gtk.Box):
 
     # ---------- pages ----------
 
-
     def _fold_click(self, tree, event, key):
         """Left-click on a group arrow (or double-click on its row) folds it."""
         found = path_at_event(tree, event)
@@ -414,30 +388,11 @@ class ModsScreen(ModsView, Gtk.Box):
         menu.popup_at_pointer(event)
         return True
 
-
-
-
-
-
-
-
-
-
-
     # ---------- rendering lifecycle ----------
-
-
-
-
-
-
 
     # ---------- staged lookup ----------
 
-
-
     # ---------- shared state computation ----------
-
 
     # ---------- data ----------
     def _update_info(self):
@@ -508,9 +463,6 @@ class ModsScreen(ModsView, Gtk.Box):
                 tab.set_text(label)
         self._update_info()
 
-
-
-
     # ---------- interaction ----------
     def _toggled(self, _cell, path, key):
         page = self.pages[key]
@@ -539,13 +491,6 @@ class ModsScreen(ModsView, Gtk.Box):
             if row:
                 out.append(row)
         return out
-
-
-
-
-
-
-
 
     def _show_items(self, path):
         """Open the parent folder with this file selected, via FileManager1."""
@@ -626,13 +571,9 @@ class ModsScreen(ModsView, Gtk.Box):
         idx = min(max(self.nb.get_current_page(), 0), len(TABS) - 1)
         return TABS[idx][0]
 
-
     # ---------- data ----------
 
-
-
     # ---------- colour ----------
-
 
     # ---------- incremental patch ----------
     def patch_pending(self, kind, values):

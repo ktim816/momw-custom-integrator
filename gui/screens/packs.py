@@ -647,13 +647,14 @@ class PacksScreen(Gtk.Box):
         self._sync_next_mode()
 
     def _sync_next_mode(self):
-        """Swap Next for Refresh Config while a rebuild is owed and untried.
+        """Swap Next for Refresh Config while a rebuild is owed and unsucceeded.
 
-        Only one of the two occupies the navigation slot. The swap is safe because
-        launching the configurator marks the debt attempted whatever its outcome:
-        Next comes back after a single run, including a failed one, which is when
-        the sorter on step 3 is needed. Until that first run the button persists
-        across restarts, so the obligation cannot be forgotten.
+        Only one of the two occupies the navigation slot. Brief 05: only a clean
+        success marks the debt attempted (app._after_baseline) and returns Next;
+        a failed, cancelled or interrupted run reopens the debt unattempted
+        (freshness.reopen via on_bad), so Refresh Config stays in place of Next
+        until a run actually succeeds. The button persists across restarts, so
+        the obligation cannot be forgotten.
         """
         from momw_integrator import freshness
 

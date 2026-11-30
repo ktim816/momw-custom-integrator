@@ -96,6 +96,12 @@ from momw_integrator.toml_edit import commit_toml
 
 
 
+def path_at_event(tree, event):
+    # Button/motion events arrive on the bin window: x/y are already bin
+    # coordinates; converting them would apply the scroll offset twice.
+    return tree.get_path_at_pos(int(event.x), int(event.y))
+
+
 class ModsScreen(ModsView, Gtk.Box):
     def __init__(self, app):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
@@ -273,7 +279,7 @@ class ModsScreen(ModsView, Gtk.Box):
 
     def _fold_click(self, tree, event, key):
         """Left-click on a group arrow (or double-click on its row) folds it."""
-        found = tree.get_path_at_pos(int(event.x), int(event.y))
+        found = path_at_event(tree, event)
         if not found:
             return False
         path, column, cell_x, _cell_y = found
@@ -318,7 +324,7 @@ class ModsScreen(ModsView, Gtk.Box):
             return self._fold_click(tree, event, key)
         if event.button != 3:
             return False
-        found = tree.get_path_at_pos(int(event.x), int(event.y))
+        found = path_at_event(tree, event)
         sel = tree.get_selection()
         row = None
         if found:
@@ -909,7 +915,7 @@ class ModsScreen(ModsView, Gtk.Box):
         return root
 
     def _pending_motion(self, tree, event):
-        found = tree.get_path_at_pos(int(event.x), int(event.y))
+        found = path_at_event(tree, event)
         key = None
         if found and found[1] is self.pending_drop_col:
             key = found[0].to_string()
@@ -949,7 +955,7 @@ class ModsScreen(ModsView, Gtk.Box):
             return False
         store = self.pending_store
         sel = tree.get_selection()
-        found = tree.get_path_at_pos(int(event.x), int(event.y))
+        found = path_at_event(tree, event)
         if found and not sel.path_is_selected(found[0]):
             sel.unselect_all()
             sel.select_path(found[0])

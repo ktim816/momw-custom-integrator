@@ -928,9 +928,15 @@ class App:
         cache = self.custom_lists.cache
 
         def work():
-            result = scan_incremental(
-                self.mods_dir, cache, lambda i, t: self._scan_q.put(("p", (i, t)))
-            )
+            try:
+                result = scan_incremental(
+                    self.mods_dir, cache, lambda i, t: self._scan_q.put(("p", (i, t)))
+                )
+            except Exception as exc:
+                # A dead worker would leave the app busy forever; the failure
+                # must reach the dialog, not stay in the log.
+                self._scan_q.put(("custom_error", str(exc)))
+                return
             self._scan_q.put(("custom", result))
 
         threading.Thread(target=work, daemon=True).start()
@@ -962,6 +968,9 @@ class App:
         self._gate_nav(True)
         self.busy(False)
         self.invalidate_caches()
+        explicit = getattr(self, "_goto_mods_after_scan", False)
+        if explicit:
+            self._goto_mods_after_scan = False
         if kind_done == "custom":
             merged, note = custom_scan.apply_scan(
                 self.custom_lists, payload, self.model, self.current_list()
@@ -978,20 +987,51 @@ class App:
             if fresh_n or fresh_p:
                 note += " New: %d path(s), %d plugin(s)." % (fresh_n, fresh_p)
             self._finish_progress(note)
-            if getattr(self, "_goto_mods_after_scan", False):
-                self._goto_mods_after_scan = False
-                self.goto("mods")
-            if not self.custom_index_ready():
-                GLib.idle_add(self._offer_custom_update)
+        else:
+            self._finish_progress("Custom scan failed: " + payload)
+        if explicit:
+            self.goto("mods")
+        outcome = self._custom_scan_outcome(kind_done, payload)
+        if outcome is not None:
+            if explicit:
+                GLib.idle_add(self._show_custom_result, outcome)
+            elif not self.settings["custom_offer_answered"]:
+                GLib.idle_add(self._offer_custom_update, outcome)
         return False
 
-    def _offer_custom_update(self):
+    def _custom_scan_outcome(self, kind_done, payload):
+        """Three-case empty-state classification (brief 14); None = nothing to report."""
+        if kind_done == "custom_error":
+            return ("error", (payload,))
+        if self.custom_index_ready():
+            return None
+        missing, errors = custom_scan.roots_status(self.mods_dir)
+        if errors:
+            return ("error", tuple(errors))
+        if missing:
+            return ("missing", tuple(missing))
+        return ("empty", ())
+
+    def _offer_custom_update(self, outcome=None):
         """The walk found no custom mods: offer the umo update, not blank tabs."""
-        dlg = NoCustomModsDialog(self)
+        kind, detail = outcome or ("empty", ())
+        dlg = NoCustomModsDialog(self, kind, detail)
         answer = dlg.run()
         dlg.destroy()
+        # Any answer spends the one automatic offer. Written here, not on
+        # show: a crash before the answer must not burn the only chance.
+        self.settings["custom_offer_answered"] = True
+        self.settings.save()
         if answer == Gtk.ResponseType.OK:
             self.scan_custom_mods()
+        return False
+
+    def _show_custom_result(self, outcome):
+        """Explicit Update finished empty: report the reason, never re-offer."""
+        kind, detail = outcome
+        dlg = NoCustomModsDialog(self, kind, detail, offer=False)
+        dlg.run()
+        dlg.destroy()
         return False
 
     # ---------- commands ----------

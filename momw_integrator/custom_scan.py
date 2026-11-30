@@ -73,6 +73,27 @@ def mod_dirs(mods_dir):
     return sorted(out)
 
 
+def roots_status(mods_dir):
+    """Classify the custom roots for the empty-state dialog (brief 14).
+
+    Returns (missing, errors): missing lists absent root paths, errors lists
+    "path: reason" lines for roots that exist but cannot be opened. The
+    scanner tolerates unreadable folders; the dialog must report them.
+    """
+    base = Path(mods_dir) / "custom"
+    missing, errors = [], []
+    for root in (base, base / "umo"):
+        if not root.is_dir():
+            missing.append(str(root))
+            continue
+        try:
+            with os.scandir(root):
+                pass
+        except OSError as exc:
+            errors.append("%s: %s" % (root, exc))
+    return missing, errors
+
+
 def fingerprint(mod_root):
     """Cheap change signature: the mod dir plus its immediate subdirectories."""
     try:

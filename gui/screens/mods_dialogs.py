@@ -244,11 +244,23 @@ class RebuildPromptDialog(Gtk.Dialog):
 
 
 class NoCustomModsDialog(Gtk.Dialog):
-    """The custom walk ran and found nothing; offer the umo update."""
+    """Empty custom state: offer the umo update, or report an Update result.
 
-    def __init__(self, app):
+    kind/detail name the condition (brief 14): "empty" (scanned, no mods),
+    "missing" (detail = absent root paths), "error" (detail = failure lines).
+    offer=False is the report after an explicit Update: Close only, so the
+    offer's own OK can never loop back into the same offer.
+    """
+
+    TITLES = {
+        "empty": "No custom mods found",
+        "missing": "Custom folders not found",
+        "error": "Custom scan failed",
+    }
+
+    def __init__(self, app, kind="empty", detail=(), offer=True):
         super().__init__(
-            title="No custom mods found", transient_for=app.win, modal=True,
+            title=self.TITLES[kind], transient_for=app.win, modal=True,
             destroy_with_parent=True,
         )
         # Same fixed footprint as RebuildPromptDialog (brief 11 contract).
@@ -258,33 +270,32 @@ class NoCustomModsDialog(Gtk.Dialog):
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         close = button(
             "Close",
-            tip="Leave the Custom tabs empty; Update custom mods stays available",
+            tip=(
+                "Leave the Custom tabs empty; Update custom mods stays available"
+                if offer
+                else "Close this report; Update custom mods stays in the header "
+                "menu and step 2"
+            ),
             icon="window-close-symbolic",
         )
-        update = button(
-            "Update custom mods",
-            tip="Run umo install for the custom list, then scan again",
-            style="suggested-action",
-            icon="view-refresh-symbolic",
-        )
         close.set_always_show_image(True)
-        update.set_always_show_image(True)
         close.set_can_default(True)
-        update.set_can_default(True)
         self.add_action_widget(close, Gtk.ResponseType.CANCEL)
-        self.add_action_widget(update, Gtk.ResponseType.OK)
+        if offer:
+            update = button(
+                "Update custom mods",
+                tip="Run umo install for the custom list, then scan again",
+                style="suggested-action",
+                icon="view-refresh-symbolic",
+            )
+            update.set_always_show_image(True)
+            update.set_can_default(True)
+            self.add_action_widget(update, Gtk.ResponseType.OK)
 
         area = self.get_content_area()
         area.set_spacing(4)
         area.set_border_width(8)
-        body = dim(
-            "The custom mod folders were scanned and no mods were found, so "
-            "Custom Plugins and Custom Paths are empty. Update custom mods "
-            "runs umo install for the custom list and scans again. Close "
-            "leaves the tabs empty; you can update later from the header "
-            "menu or step 2.",
-            wrap=True,
-        )
+        body = dim(self._body(kind, detail, offer), wrap=True)
         body.set_max_width_chars(46)
         area.pack_start(body, False, False, 0)
         area.pack_start(Gtk.Box(), True, True, 0)
@@ -294,6 +305,47 @@ class NoCustomModsDialog(Gtk.Dialog):
         decorate_dialog(self)
         self.show_all()
         self.set_default_response(Gtk.ResponseType.CANCEL)
+
+    @staticmethod
+    def _body(kind, detail, offer):
+        lines = "\n".join(detail)
+        if kind == "missing":
+            if offer:
+                return (
+                    "The custom mod folders were not found:\n" + lines + "\n"
+                    "Update custom mods runs umo install for the custom list, "
+                    "which creates these folders. Close leaves the tabs empty; "
+                    "you can update later from the header menu or step 2."
+                )
+            return (
+                "Update custom mods finished, but the custom mod folders were "
+                "not found:\n" + lines + "\numo install creates these folders; "
+                "check the terminal output for why they are missing."
+            )
+        if kind == "error":
+            if offer:
+                return (
+                    "The custom mod scan did not complete:\n" + lines + "\n"
+                    "Update custom mods runs umo install for the custom list "
+                    "and scans again. Close leaves the tabs as they are."
+                )
+            return (
+                "Update custom mods finished, but the custom mod scan did not "
+                "complete:\n" + lines
+            )
+        if offer:
+            return (
+                "The custom mod folders were scanned and no mods were found, so "
+                "Custom Plugins and Custom Paths are empty. Update custom mods "
+                "runs umo install for the custom list and scans again. Close "
+                "leaves the tabs empty; you can update later from the header "
+                "menu or step 2."
+            )
+        return (
+            "Update custom mods finished and the folders were scanned again: "
+            "no mods were found, so Custom Plugins and Custom Paths are empty. "
+            "You can update again later from the header menu or step 2."
+        )
 
 
 class MergeDialog(Gtk.Dialog):

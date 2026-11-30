@@ -98,6 +98,11 @@ def _rgba_hex(rgba):
     )
 
 
+# Padding of the step-3 On column, in px. The width gate imports this
+# constant, so tuning the value never breaks the gate.
+ON_PAD = 20
+
+
 class ModsView(ModsState):
     nb: Gtk.Notebook
 
@@ -305,7 +310,7 @@ class ModsView(ModsState):
         layout = tree.create_pango_layout("On")
         text_w, _h = layout.get_pixel_size()
         _min, nat = tog.get_preferred_width(tree)
-        return max(text_w, nat or 18) + 16
+        return max(text_w, nat or 18) + ON_PAD
 
     def _name_state(self, column, cell, model, it, data):
         is_tree, tree, key = data

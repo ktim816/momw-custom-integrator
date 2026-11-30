@@ -130,11 +130,11 @@ class App:
         self.status.pack_end(self.progress, False, False, 6)
         root.pack_start(self.status, False, False, 0)
 
+        self.window_state.apply(self.win)
         self.win.show_all()
         ensure_card_style(self.win)
         self.progress.hide()
         theme.init(self.win)
-        self.window_state.apply(self.win)
         # No disk work here: only settings and state were read.
         self.goto("paths" if not self.settings.ready() else "packs")
         GLib.idle_add(self._auto_update_check)

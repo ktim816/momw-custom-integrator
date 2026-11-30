@@ -257,14 +257,17 @@ class ModsScreen(ModsView, Gtk.Box):
         found = path_at_event(tree, event)
         if not found:
             return False
-        path, column, cell_x, _cell_y = found
+        path, column, _cell_x, _cell_y = found
         page = self.pages[key]
         if column is not page["name_col"]:
             return False
         model = tree.get_model()
         it = model.get_iter(path)
         is_tree = page["is_tree"]
-        on_arrow = cell_x <= MARKER_WIDTH + 6
+        # cell_x ignores level indentation, missing a child folder's drawn
+        # slot; the slot bounds from get_cell_area are in bin coordinates.
+        area = tree.get_cell_area(path, column)
+        on_arrow = int(event.x) <= area.x + MARKER_WIDTH + 6
         double = event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS
         if not (on_arrow or double):
             return False

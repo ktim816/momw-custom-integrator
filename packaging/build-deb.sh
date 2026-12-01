@@ -9,7 +9,7 @@
 # `python3 -m momw_integrator`, so no launcher script or sys.path hack is needed.
 set -euo pipefail
 
-VERSION="${1:-0.1.0}"
+VERSION="${1:-0.5.1}"
 NAME=momw-custom-integrator
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STAGE="$ROOT/build/deb"

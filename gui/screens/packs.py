@@ -656,7 +656,7 @@ class PacksScreen(Gtk.Box):
         until a run actually succeeds. The button persists across restarts, so
         the obligation cannot be forgotten.
         """
-        from momw_integrator import freshness
+        from momw_integrator import baseline, freshness
 
         btn = self._ensure_rebuild_btn()
         if btn is None:
@@ -664,7 +664,11 @@ class PacksScreen(Gtk.Box):
         name = self.selected
         session = self.app.session
         selectable = bool(name) and self.installed.get(name)
-        owed = selectable and freshness.tracker().is_pending(name)
+        # A missing baseline means the pack's configuredness is unknown: that is
+        # a debt, not freshness (brief 21). Absence of state never opens Next.
+        owed = selectable and (
+            freshness.tracker().is_pending(name) or baseline.load(name) is None
+        )
         unsynced = (
             selectable
             and name == session.active_list

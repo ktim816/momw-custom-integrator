@@ -1253,14 +1253,35 @@ class App:
             "browser tab that opens.",
         )
 
-    def _preflight_ok(self, pack):
+    def _preflight_ok(self, pack, allow_missing=False):
         """Block a configurator job whose TOML would duplicate a content entry.
 
         Rebuilds base - removeContent + inserts with the MergeDialog simulator and
         refuses to start when a name repeats, naming the plugin and both sources.
+
+        A missing baseline FILE is unknown, not a clean pass (brief 23): Rebuild
+        cannot verify duplicates without it and owes a Refresh Config first. The
+        Refresh path passes allow_missing=True because it captures the base and
+        applies no TOML. An existing-but-empty content list is a real answer.
         """
         snap = baseline_store.load(pack)
-        base_content = list((snap or {}).get("content") or [])
+        if snap is None:
+            if allow_missing:
+                return True
+            dlg = Gtk.MessageDialog(
+                transient_for=self.win, modal=True,
+                message_type=Gtk.MessageType.WARNING, buttons=Gtk.ButtonsType.OK,
+                text="No baseline captured - cannot check duplicates")
+            dlg.format_secondary_text(
+                "%s has no baseline snapshot, so the duplicate-content check "
+                "cannot run. Run Refresh Config first to capture the clean pack "
+                "order, then Rebuild Config." % pack)
+            dlg.run()
+            dlg.destroy()
+            self.say("Rebuild blocked: no baseline for %s; run Refresh Config first."
+                     % pack)
+            return False
+        base_content = list(snap.get("content") or [])
         if not base_content:
             return True
         dups = preflight.duplicate_content(
@@ -1310,7 +1331,7 @@ class App:
             return
         if not self._require("configurator", "momw-configurator"):
             return
-        if not self._preflight_ok(pack):
+        if not self._preflight_ok(pack, allow_missing=True):
             return
         if confirm and not self._confirm_config(pack, baseline=True):
             self.say("Refresh cancelled.")

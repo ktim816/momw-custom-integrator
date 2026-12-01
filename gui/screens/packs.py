@@ -520,10 +520,10 @@ class PacksScreen(Gtk.Box):
         # Clear separation between the description and the action row.
         acts.set_margin_top(20)
         if ml.installed:
-            # Same source as the badge, so the two can never disagree. Unknown
-            # remote means no check has run yet: offer Update rather than claim
-            # the pack is current.
-            info = self._version_info or {}
+            # Per-pack verdict (brief 21): updating one pack must not mark another
+            # Up to date. Unknown remote means no check has run yet: offer Update
+            # rather than claim the pack is current.
+            info = momw_api.update_status(ml.name, cached_only=True)
             known = bool(info.get("remote"))
             if known and not info.get("available"):
                 done = dim("Up to date")
@@ -656,7 +656,7 @@ class PacksScreen(Gtk.Box):
         until a run actually succeeds. The button persists across restarts, so
         the obligation cannot be forgotten.
         """
-        from momw_integrator import freshness
+        from momw_integrator import baseline, freshness
 
         btn = self._ensure_rebuild_btn()
         if btn is None:
@@ -664,7 +664,11 @@ class PacksScreen(Gtk.Box):
         name = self.selected
         session = self.app.session
         selectable = bool(name) and self.installed.get(name)
-        owed = selectable and freshness.tracker().is_pending(name)
+        # A missing baseline means the pack's configuredness is unknown: that is
+        # a debt, not freshness (brief 21). Absence of state never opens Next.
+        owed = selectable and (
+            freshness.tracker().is_pending(name) or baseline.load(name) is None
+        )
         unsynced = (
             selectable
             and name == session.active_list

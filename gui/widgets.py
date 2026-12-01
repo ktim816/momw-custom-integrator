@@ -320,6 +320,10 @@ class TerminalProgressDialog(Gtk.Dialog):
         super().__init__(title="Running in terminal", transient_for=parent, modal=False)
         self.set_default_size(470, 190)
         self.set_deletable(False)
+        # The notice must not steal focus from the terminal it announces: under
+        # focus-stealing prevention a focused dialog makes the asynchronously
+        # mapped terminal open behind it (brief 21).
+        self.set_focus_on_map(False)
         area = self.get_content_area()
         area.set_spacing(10)
         area.set_border_width(16)

@@ -1138,6 +1138,22 @@ class App:
             dlg.destroy()
             self.busy(False)
             self._job = None
+        else:
+            GLib.idle_add(self._lower_for_terminal, dlg)
+
+    def _lower_for_terminal(self, dlg):
+        """Sink the app's windows so the terminal comes frontmost (brief 21).
+
+        The terminal window appears asynchronously through its server; lowering
+        the main window and the notice to the bottom of the stack guarantees the
+        terminal maps above them, whatever the WM's focus-stealing verdict. The
+        notice is lowered last so it cannot cover the terminal either.
+        """
+        for widget in (self.win, dlg):
+            window = widget.get_window()
+            if window is not None:
+                window.lower()
+        return False
 
     def _require(self, key, label):
         if commands.has_tool(self.tools, key):

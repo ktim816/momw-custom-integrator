@@ -1411,7 +1411,7 @@ class App:
         """
         from momw_integrator import momw_api
 
-        momw_api.mark_installed()
+        momw_api.mark_installed(pack)
         screen = self.screens.get("packs")
         if screen is not None and hasattr(screen, "_version_done"):
             screen._version_done(momw_api.update_status(cached_only=True))

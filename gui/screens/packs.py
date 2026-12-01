@@ -520,10 +520,10 @@ class PacksScreen(Gtk.Box):
         # Clear separation between the description and the action row.
         acts.set_margin_top(20)
         if ml.installed:
-            # Same source as the badge, so the two can never disagree. Unknown
-            # remote means no check has run yet: offer Update rather than claim
-            # the pack is current.
-            info = self._version_info or {}
+            # Per-pack verdict (brief 21): updating one pack must not mark another
+            # Up to date. Unknown remote means no check has run yet: offer Update
+            # rather than claim the pack is current.
+            info = momw_api.update_status(ml.name, cached_only=True)
             known = bool(info.get("remote"))
             if known and not info.get("available"):
                 done = dim("Up to date")

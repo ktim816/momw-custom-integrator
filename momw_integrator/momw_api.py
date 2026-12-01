@@ -196,20 +196,35 @@ def site_version(force=False, cached_only=False):
     return best[1] if best else {"version": "", "tag": "", "date": ""}
 
 
-def installed_version():
-    return str(_read_cache().get("installed_version") or "")
+def installed_version(pack):
+    """Version stamped onto ONE pack; empty when it was never recorded.
+
+    The stamp is per pack (brief 21): updating one list must not move another
+    list's recorded version, so each pack carries its own entry.
+    """
+    versions = _read_cache().get("installed_versions") or {}
+    return str(versions.get(pack) or "")
 
 
-def mark_installed(version=None):
+def mark_installed(pack, version=None):
+    """Record the site version for one pack, leaving every other pack alone."""
     raw = _read_cache()
-    raw["installed_version"] = str(version or site_version().get("version") or "")
+    versions = raw.get("installed_versions") or {}
+    versions[pack] = str(version or site_version().get("version") or "")
+    raw["installed_versions"] = versions
     _write_cache(raw)
-    return raw["installed_version"]
+    return versions[pack]
 
 
-def update_status(force=False, cached_only=False):
+def update_status(pack=None, force=False, cached_only=False):
+    """Per-pack verdict when a pack is named; remote-only snapshot otherwise.
+
+    With no pack the local version is unknown, so the result carries the site
+    version for the shared indicator and badge; the Update/Up-to-date decision
+    on a card always names its pack.
+    """
     remote = site_version(force=force, cached_only=cached_only)
-    local = installed_version()
+    local = installed_version(pack) if pack else ""
     got = remote.get("version") or ""
     return {
         "available": bool(got) and _version_key(got) > _version_key(local),
@@ -457,9 +472,11 @@ def main():
     args = ap.parse_args()
     base = BETA if args.beta else BASE
     if args.mark:
-        print("installed version recorded:", mark_installed())
+        if not args.slug:
+            ap.error("--mark needs --slug <pack>")
+        print("installed version recorded:", mark_installed(args.slug))
         return
-    status = update_status(force=args.force)
+    status = update_status(args.slug, force=args.force)
     print(
         "site version: %s (tag %s, %s)"
         % (status["remote"] or "?", status["tag"] or "?", status["date"][:10])

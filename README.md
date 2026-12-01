@@ -36,8 +36,9 @@ Developed and tested on Linux Mint (Cinnamon, X11). Other platforms are untested
 ### Debian / Ubuntu / Mint
 
 ```bash
-./packaging/build-deb.sh 0.5.0
-sudo dpkg -i build/momw-custom-integrator_0.5.0_all.deb
+V=$(python3 -c "import momw_integrator; print(momw_integrator.__version__)")
+./packaging/build-deb.sh "$V"
+sudo dpkg -i "build/momw-custom-integrator_${V}_all.deb"
 sudo apt-get install -f
 ```
 

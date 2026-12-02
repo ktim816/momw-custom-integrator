@@ -243,6 +243,65 @@ class RebuildPromptDialog(Gtk.Dialog):
         self.set_default_response(Gtk.ResponseType.CANCEL)
 
 
+class UmoRemoveDialog(Gtk.Dialog):
+    """Confirm deleting whole custom/umo mods through umo (brief 24).
+
+    Same fixed footprint as RebuildPromptDialog. Every target is listed,
+    never "and N more"; the body scrolls so a long list cannot inflate the
+    window. Cancel is the default response, so Escape or a stray Enter
+    never deletes anything.
+    """
+
+    def __init__(self, app, targets):
+        super().__init__(
+            title="Remove with umo?", transient_for=app.win, modal=True,
+            destroy_with_parent=True,
+        )
+        self.set_default_size(420, 260)
+        self.set_resizable(False)
+        self.set_size_request(420, 260)
+        self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
+        cancel = button(
+            "Cancel",
+            tip="Keep the mods; nothing is deleted",
+            icon="window-close-symbolic",
+        )
+        remove = button(
+            "Remove",
+            tip="Run umo remove for every listed mod",
+            style="destructive-action",
+            icon="edit-delete-symbolic",
+        )
+        cancel.set_always_show_image(True)
+        remove.set_always_show_image(True)
+        cancel.set_can_default(True)
+        remove.set_can_default(True)
+        self.add_action_widget(cancel, Gtk.ResponseType.CANCEL)
+        self.add_action_widget(remove, Gtk.ResponseType.OK)
+
+        area = self.get_content_area()
+        area.set_spacing(4)
+        area.set_border_width(8)
+        names = "\n".join(name for name, _path in targets)
+        body = dim(
+            "umo will remove the mod(s) below from the custom modlist and "
+            "delete %d mod folder(s) from disk. This cannot be undone.\n"
+            "%s\n"
+            "openmw.cfg and momw-customizations.toml are not changed; until "
+            "Rebuild Config runs, the config still references the deleted "
+            "folders." % (len(targets), names),
+            wrap=True,
+        )
+        body.set_max_width_chars(46)
+        area.pack_start(scrolled(body), True, True, 0)
+        gap = Gtk.Box()
+        gap.set_size_request(-1, 8)
+        area.pack_start(gap, False, False, 0)
+        decorate_dialog(self)
+        self.show_all()
+        self.set_default_response(Gtk.ResponseType.CANCEL)
+
+
 class NoCustomModsDialog(Gtk.Dialog):
     """Empty custom state: offer the umo update, or report an Update result.
 

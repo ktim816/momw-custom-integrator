@@ -99,6 +99,7 @@ class Settings:
             "active_list": "",
             "last_built": {},
             "umo_ready": False,
+            "umo_remove_delete_from_disk": False,
             "custom_packs": [],
             "list_flags": {},
             "list_extra": {},

@@ -285,13 +285,19 @@ class UmoRemoveDialog(Gtk.Dialog):
         remove.set_can_default(True)
         self.add_action_widget(cancel, Gtk.ResponseType.CANCEL)
         self.add_action_widget(remove, Gtk.ResponseType.OK)
+        self._app = app
         self.delete_check = Gtk.Switch()
-        self.delete_check.set_active(False)
+        # UI preference, not consent: absent key means OFF, so an existing
+        # install never gets an armed destructive default. Consent is Remove.
+        self.delete_check.set_active(
+            bool(app.settings["umo_remove_delete_from_disk"])
+        )
         self.delete_check.set_halign(Gtk.Align.END)
         self.delete_check.set_valign(Gtk.Align.CENTER)
         self.delete_check.set_tooltip_text(
             "Permanent deletion, not the trash; the downloaded archive goes too"
         )
+        self.delete_check.connect("notify::active", self._save_preference)
 
         area = self.get_content_area()
         area.set_spacing(4)
@@ -327,6 +333,13 @@ class UmoRemoveDialog(Gtk.Dialog):
         decorate_dialog(self)
         self.show_all()
         self.set_default_response(Gtk.ResponseType.CANCEL)
+
+    def _save_preference(self, *_):
+        """Persist the toggle immediately, even if Cancel follows."""
+        self._app.settings["umo_remove_delete_from_disk"] = (
+            self.delete_check.get_active()
+        )
+        self._app.settings.save()
 
     def _build_text(self):
         """One-shot text: nothing here reacts to the toggle afterwards."""

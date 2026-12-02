@@ -30,6 +30,7 @@ from .mlox_rules import (
     expand_data_rule_blocks,
     parse_data_path_order_blocks,
     parse_mlox_rules,
+    resolve_pattern,
 )
 from .openmw_cfg import read_cfg
 from .seed_yaml import parse_data_rules_yaml, parse_plugin_order_yml, plugin_index
@@ -56,6 +57,8 @@ class SortResult:
     data_forced: dict = field(default_factory=dict)
     plugin_forced: dict = field(default_factory=dict)
     stats: dict = field(default_factory=dict)
+    data_hard: set = field(default_factory=set)
+    plugin_hard: set = field(default_factory=set)
 
 
 def active_pack(cfg_data):
@@ -172,109 +175,49 @@ def run(progress=None, state=None):
     replace_map = load_replace_map(rule_pack)
     (base_plugins_list, base_data_raw, custom_plugins_list, custom_data_list,
      base_content_raw) = collect_lists(state=state, progress=progress)
+    return simulate_order(
+        rule_pack, replace_map, base_plugins_list, base_data_raw,
+        custom_plugins_list, custom_data_list, base_content_raw,
+        progress=progress,
+    )
 
-    base_plugins_set = {p.lower() for p in base_plugins_list}
-    # The configurator's content list is the clean snapshot, not the reclassified
-    # base_plugins_list: a custom mod sharing a base plugin's name does not remove
-    # that name from the base order. Inserts must be checked against this set.
-    base_content_lower = {n.lower() for n in base_content_raw}
-    base_data_list, replaced_dests = apply_replacements(base_data_raw, replace_map)
-    base_data_set = set(base_data_list)
-    custom_plugins_set = set(custom_plugins_list)
-    custom_data_set = set(custom_data_list) - replaced_dests
 
-    report(0.40, "Parsing rules")
+def hard_nearend(rule_pack, all_data, all_plugins):
+    """The generator's hard [NearEnd] source, shared with the MOVED labeling.
+
+    Hard [NearEnd] comes from every individual per-pack mlox file (my_rules and
+    the pack's other rules) and from mlox_*.d.txt. In mlox_base.txt /
+    mlox_user.txt the rule merely biases an entry toward the end ("move this
+    plugin closer to the end, where possible"), so those files never trigger
+    the relocation. Returns (data_near_end, plugin_hard_order, standard_ne,
+    my_ne, data_patterns).
+    """
     _order_blocks, standard_ne, my_ne = parse_mlox_rules(
         rule_paths.plugin_rule_files(pack=rule_pack)
     )
-    my_order_blocks, _, _ = parse_mlox_rules(
-        [rule_paths.my_rules_file(pack=rule_pack)]
-    )
-    yml_index = plugin_index(parse_plugin_order_yml(rule_paths.plugin_order_file()))
-    yaml_order = parse_data_rules_yaml(rule_paths.data_rules_file())
     data_patterns, near_end_patterns = [], []
     for file in rule_paths.data_path_rule_files(pack=rule_pack):
         blocks, near = parse_data_path_order_blocks(file)
         data_patterns.extend(blocks)
         near_end_patterns.extend(near)
-
-    all_data = list(base_data_list)
-    for p in sorted(custom_data_set):
-        if p not in all_data:
-            all_data.append(p)
-    all_plugins = list(base_plugins_list)
-    for p in sorted(custom_plugins_set):
-        if p.lower() not in base_plugins_set:
-            all_plugins.append(p)
-
-    data_rules_blocks = expand_data_rule_blocks(data_patterns, all_data)
     data_near_end = expand_data_near_end(near_end_patterns, all_data)
-    near_end_set = set(data_near_end)
-
-    report(0.55, "Sorting paths and plugins")
-    sorted_data = sort_data_paths(
-        all_data,
-        base_data_set,
-        yaml_order,
-        replace_map,
-        data_rules_blocks,
-        data_near_end,
-    )
-    sorted_plugins, plugin_forced = sort_plugins(
-        all_plugins, base_plugins_set, yml_index, my_order_blocks, standard_ne, my_ne
-    )
-    data_forced = build_data_before_anchors(
-        data_rules_blocks, custom_data_set, base_data_set
-    )
-
-    # The last base element is the only anchor that guarantees a tail position.
-    from . import config
-    from .disabled import read_removed
-
-    # Entries listed in removeData/removeContent are part of the clean snapshot,
-    # so they sit in base_*_set, yet they are gone when inserts are applied.
-    # Anchors must be filtered by presence as well as by uniqueness; base_*_set
-    # itself stays complete so the walk still knows where the vanished entries
-    # were and can pick the closest surviving neighbour.
-    toml_path = getattr(config, "TOML_PATH", "") or ""
-    removed = read_removed(toml_path, rule_pack) if toml_path else None
-    data_gone = removed.data_hit if removed else None
-
-    # The anchor must be the last base entry as it stands in openmw.cfg, not the
-    # last one in sorted_data. sort_data_paths moves every [NearEnd] entry to the
-    # tail, base paths included, so a base path listed there would be picked as
-    # "last" while sitting mid-file in the real config - dropping the whole tail
-    # block into the middle of the order instead of the end.
-    last_base = None
-    for p in base_data_raw:
-        if p in base_data_set and not (data_gone(p) if data_gone else False):
-            last_base = p
-
-    report(0.70, "Grouping insert blocks")
-
-    from . import config
-    from .disabled import read_removed
-    from .mlox_rules import resolve_pattern
-
-    # Hard [NearEnd] comes from every individual per-pack mlox file (my_rules and
-    # the pack's other rules) and from mlox_*.d.txt. In mlox_base.txt /
-    # mlox_user.txt the rule merely biases an entry toward the end ("move this
-    # plugin closer to the end, where possible"), so those files never trigger the
-    # relocation below.
     plugin_hard_order = []
     for pattern in my_ne:
         for name in resolve_pattern(pattern, all_plugins):
             if name not in plugin_hard_order:
                 plugin_hard_order.append(name)
-    plugin_hard_lower = {n.lower() for n in plugin_hard_order}
-    plugin_rank = {n.lower(): i for i, n in enumerate(plugin_hard_order)}
-    data_hard = set(near_end_set)
+    return data_near_end, plugin_hard_order, standard_ne, my_ne, data_patterns
 
-    toml_path = getattr(config, "TOML_PATH", "") or ""
-    _pack_name, _mods_dir, pack_root = active_pack(_cfg_data)
-    removed = (
-        read_removed(toml_path, target_list() or _pack_name) if toml_path else None
-    )
+
+def absent_predicates(data_hard, plugin_hard_lower, removed, pack_root):
+    """Presence filters for anchors: what inserts will no longer find in place.
+
+    Entries listed in removeData/removeContent are part of the clean snapshot,
+    so they sit in base_*_set, yet they are gone when inserts are applied.
+    Anchors must be filtered by presence as well as by uniqueness; base_*_set
+    itself stays complete so the walk still knows where the vanished entries
+    were and can pick the closest surviving neighbour.
+    """
 
     def data_absent(entry):
         # A hard [NearEnd] entry is removed and written back at the tail, so it is
@@ -299,6 +242,102 @@ def run(progress=None, state=None):
             return True
         return bool(removed and removed.plugin_hit(entry))
 
+    return data_absent, plugin_absent
+
+
+def tail_anchor(base_list, base_set, absent, lower=False):
+    """The last base entry as it stands in openmw.cfg, skipping absent ones.
+
+    The only anchor that guarantees a tail position; taking it from sorted_*
+    would pick a relocated entry that sits mid-file in the real config.
+    """
+    last = None
+    for p in base_list:
+        if (p.lower() if lower else p) in base_set and not absent(p):
+            last = p
+    return last
+
+
+def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
+                   custom_plugins_list, custom_data_list, base_content_raw,
+                   progress=None):
+    """The pure part of run(): sort, group inserts, build TOML, simulate.
+
+    The caller supplies the lists, so the MOVED labeling can reuse the GUI
+    model's lists with the exact simulation the generator runs.
+    """
+
+    def report(fraction, label):
+        if progress:
+            progress(fraction, label)
+
+    _cfg_data, _cfg_content = read_cfg(OPENMW_CFG_PATH)
+    base_plugins_set = {p.lower() for p in base_plugins_list}
+    # The configurator's content list is the clean snapshot, not the reclassified
+    # base_plugins_list: a custom mod sharing a base plugin's name does not remove
+    # that name from the base order. Inserts must be checked against this set.
+    base_content_lower = {n.lower() for n in base_content_raw}
+    base_data_list, replaced_dests = apply_replacements(base_data_raw, replace_map)
+    base_data_set = set(base_data_list)
+    custom_plugins_set = set(custom_plugins_list)
+    custom_data_set = set(custom_data_list) - replaced_dests
+
+    report(0.40, "Parsing rules")
+    my_order_blocks, _, _ = parse_mlox_rules(
+        [rule_paths.my_rules_file(pack=rule_pack)]
+    )
+    yml_index = plugin_index(parse_plugin_order_yml(rule_paths.plugin_order_file()))
+    yaml_order = parse_data_rules_yaml(rule_paths.data_rules_file())
+
+    all_data = list(base_data_list)
+    for p in sorted(custom_data_set):
+        if p not in all_data:
+            all_data.append(p)
+    all_plugins = list(base_plugins_list)
+    for p in sorted(custom_plugins_set):
+        if p.lower() not in base_plugins_set:
+            all_plugins.append(p)
+
+    data_near_end, plugin_hard_order, standard_ne, my_ne, data_patterns = (
+        hard_nearend(rule_pack, all_data, all_plugins)
+    )
+    near_end_set = set(data_near_end)
+    data_rules_blocks = expand_data_rule_blocks(data_patterns, all_data)
+
+    report(0.55, "Sorting paths and plugins")
+    sorted_data = sort_data_paths(
+        all_data,
+        base_data_set,
+        yaml_order,
+        replace_map,
+        data_rules_blocks,
+        data_near_end,
+    )
+    sorted_plugins, plugin_forced = sort_plugins(
+        all_plugins, base_plugins_set, yml_index, my_order_blocks, standard_ne, my_ne
+    )
+    data_forced = build_data_before_anchors(
+        data_rules_blocks, custom_data_set, base_data_set
+    )
+
+    report(0.70, "Grouping insert blocks")
+
+    from . import config
+    from .disabled import read_removed
+
+    plugin_hard_lower = {n.lower() for n in plugin_hard_order}
+    plugin_rank = {n.lower(): i for i, n in enumerate(plugin_hard_order)}
+    data_hard = set(near_end_set)
+
+    toml_path = getattr(config, "TOML_PATH", "") or ""
+    _pack_name, _mods_dir, pack_root = active_pack(_cfg_data)
+    removed = (
+        read_removed(toml_path, target_list() or _pack_name) if toml_path else None
+    )
+    data_absent, plugin_absent = absent_predicates(
+        data_hard, plugin_hard_lower, removed, pack_root
+    )
+
     # Base entries caught by a hard rule are the exception: an insert block cannot
     # move them, so their lines are removed and re-inserted last.
     data_relocate = [p for p in base_data_list if p in data_hard]
@@ -307,14 +346,10 @@ def run(progress=None, state=None):
     # Tail anchors come from the base order as it stands in openmw.cfg, skipping
     # everything that will be absent. Taking them from sorted_* would pick a
     # relocated entry that sits mid-file in the real config.
-    last_base = None
-    for p in base_data_list:
-        if p in base_data_set and not data_absent(p):
-            last_base = p
-    last_plugin = None
-    for p in base_plugins_list:
-        if p.lower() in base_plugins_set and not plugin_absent(p):
-            last_plugin = p
+    last_base = tail_anchor(base_data_list, base_data_set, data_absent)
+    last_plugin = tail_anchor(
+        base_plugins_list, base_plugins_set, plugin_absent, lower=True
+    )
 
     grouped_data = defaultdict(list)
     grouped_plugins = defaultdict(list)
@@ -444,4 +479,90 @@ def run(progress=None, state=None):
         data_forced=data_forced,
         plugin_forced=plugin_forced,
         stats=stats,
+        data_hard=set(data_hard),
+        plugin_hard=set(plugin_hard_lower),
     )
+
+
+def moved_base_entries(rule_pack, base_data, base_content, base_plugins,
+                       custom_data, custom_plugins):
+    """Base entries a hard [NearEnd] relocates to the tail: path/name -> rule file.
+
+    MOVED means the generator strips the entry from its base position AND
+    re-inserts it into the final order; an owner-disabled entry the order does
+    not restore stays OFF. With a surviving tail anchor every hard base entry
+    is re-inserted unconditionally, so the cheap path mirrors the generator's
+    own relocation decision; without an anchor the full simulation decides.
+    Returns ({abs path: file name}, {lower plugin name: file name}).
+    """
+    if not base_data and not base_content:
+        return {}, {}
+    from . import config
+    from .disabled import read_removed
+
+    replace_map = load_replace_map(rule_pack)
+    base_data_list, replaced_dests = apply_replacements(list(base_data), replace_map)
+    base_data_set = set(base_data_list)
+    base_plugins_set = {p.lower() for p in base_plugins}
+    custom_data_set = set(custom_data) - replaced_dests
+    all_data = list(base_data_list)
+    for p in sorted(custom_data_set):
+        if p not in all_data:
+            all_data.append(p)
+    all_plugins = list(base_plugins)
+    for p in sorted(set(custom_plugins)):
+        if p.lower() not in base_plugins_set:
+            all_plugins.append(p)
+    data_near_end, plugin_hard_order, _std, _my, _patterns = hard_nearend(
+        rule_pack, all_data, all_plugins
+    )
+    data_hard = set(data_near_end)
+    plugin_hard_lower = {n.lower() for n in plugin_hard_order}
+
+    toml_path = getattr(config, "TOML_PATH", "") or ""
+    _cfg_data, _cfg_content = read_cfg(OPENMW_CFG_PATH)
+    _pack_name, _mods_dir, _root = active_pack(_cfg_data)
+    pack_name = target_list() or _pack_name
+    pack_root = os.path.join(_mods_dir, pack_name) if _mods_dir else _root
+    removed = read_removed(toml_path, pack_name) if toml_path else None
+    data_absent, plugin_absent = absent_predicates(
+        data_hard, plugin_hard_lower, removed, pack_root
+    )
+    last_base = tail_anchor(base_data_list, base_data_set, data_absent)
+    last_plugin = tail_anchor(
+        base_plugins, base_plugins_set, plugin_absent, lower=True
+    )
+
+    sim_data = sim_plugins = None
+    if last_base is None or last_plugin is None:
+        result = simulate_order(
+            rule_pack, replace_map, list(base_plugins), list(base_data),
+            list(custom_plugins), list(custom_data), list(base_content),
+        )
+        sim_data, sim_plugins = set(result.sim_data), set(result.sim_plugins)
+    moved_data = {
+        p for p in base_data_list
+        if p in data_hard and (last_base is not None or p in sim_data)
+    }
+    moved_plugins = {
+        n.lower() for n in base_content
+        if n.lower() in plugin_hard_lower
+        and (last_plugin is not None or n in sim_plugins)
+    }
+    # Attribute each moved entry to the individual rule file that names it.
+    data_files = {}
+    for file in rule_paths.data_path_rule_files(pack=rule_pack):
+        _blocks, near = parse_data_path_order_blocks(file)
+        for p in expand_data_near_end(near, all_data):
+            if p in moved_data:
+                data_files.setdefault(p, file.name)
+    plugin_files = {}
+    for file in rule_paths.plugin_rule_files(pack=rule_pack):
+        if file.name in rule_paths.SHARED_RULE_NAMES:
+            continue
+        _ob, _std, my_ne = parse_mlox_rules([file])
+        for pattern in my_ne:
+            for n in resolve_pattern(pattern, all_plugins):
+                if n.lower() in moved_plugins:
+                    plugin_files.setdefault(n.lower(), file.name)
+    return data_files, plugin_files

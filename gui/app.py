@@ -855,12 +855,35 @@ class App:
             getattr(self, "replace_pairs", []), self.custom_lists,
             self.model, self.pending_edits(),
         )
+        self._label_moved()
         self._sync_actions()
         if only == "base_paths" and getattr(self, "index_scope", "custom") == "full":
             self.screens["mods"].load()
         else:
             self.screens["mods"].load(only=only)
         self.screens["mods"].refresh_pending()
+
+    def _label_moved(self):
+        """MOVED labels from the generator's own NearEnd set and order logic."""
+        m = self.model
+        if not m:
+            return
+        moved_data, moved_plugins = {}, {}
+        if m["base_paths"] or m["base_content"]:
+            try:
+                moved_data, moved_plugins = pipeline.moved_base_entries(
+                    m["name"], m["base_paths"], m["base_content"],
+                    m["base_plugins"],
+                    [p for p in m["custom_paths"]
+                     if p not in m["custom_off_paths"]],
+                    [n for n in m["custom_plugins"]
+                     if n not in m["custom_off_plugins"]],
+                )
+            except (OSError, ValueError):
+                # Missing rules/state leave the labels unknown, never a verdict.
+                pass
+        m["moved_data"] = moved_data
+        m["moved_plugins"] = moved_plugins
 
     def reload_mods(self, quiet=False):
         self.invalidate_mods()

@@ -183,6 +183,17 @@ class ModsState:
             node.enabled, node.mixed, node.orphan = True, False, False
             state = "Active"
 
+        # A hard [NearEnd] relocation writes removeData AND re-inserts the entry
+        # at the tail: blocked in place, active in the final order -> Moved, not
+        # Disabled. The generator's moved set is the only source (brief 24).
+        node.moved_rule = None
+        moved = m.get("moved_data") or {}
+        if (not custom and not locked and state == "Disabled" and node.paths
+                and all(p in moved for p in node.paths)):
+            node.enabled, node.mixed = True, False
+            state = "Moved"
+            node.moved_rule = ", ".join(sorted({moved[p] for p in node.paths}))
+
         node.blocked = not node.enabled
         node.pending = self._node_pending(node, staged, custom)
         node.state = "Pending" if node.pending else state
@@ -218,8 +229,16 @@ class ModsState:
                     is None
                 ]
                 r["orphan"] = not live and not r["blocked"]
+            moved = m.get("moved_plugins") or {}
+            r["moved_rule"] = None
             if r["locked"]:
                 state = "Locked"
+            elif r["blocked"] and name.lower() in moved:
+                # Relocated by a hard [NearEnd]: removeContent names it, but the
+                # generator re-inserts it at the tail, so it stays enabled.
+                state = "Moved"
+                r["enabled"] = True
+                r["moved_rule"] = moved[name.lower()]
             elif r["blocked"]:
                 state = "Disabled"
             elif r["pairs"]:
@@ -498,7 +517,7 @@ class ModsState:
             return C["warn"], C["row_warn"]
         if state == "Disabled":
             return C["bad"], C["row_bad"]
-        if state == "Replaced":
+        if state in ("Replaced", "Moved"):
             return C["info"], C["row_info"]
         if state == "Missing on disk":
             return C["warn"], C["row_warn"]
@@ -514,7 +533,7 @@ class ModsState:
             return None, None
         if state == "Disabled":
             return C["bad"], C["row_bad"]
-        if state == "Replaced":
+        if state in ("Replaced", "Moved"):
             return C["info"], C["row_info"]
         if state in ("Orphan", "Not found on disk"):
             return C["warn"], C["row_warn"]

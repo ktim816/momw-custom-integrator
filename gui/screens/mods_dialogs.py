@@ -253,8 +253,10 @@ class UmoRemoveDialog(Gtk.Dialog):
     Same fixed footprint as RebuildPromptDialog. Every target is listed,
     never "and N more"; the body scrolls so a long list cannot inflate the
     window. Cancel is the default response, so Escape or a stray Enter
-    never deletes anything. The disk-deletion checkbox starts OFF on every
-    show and is persisted nowhere.
+    never deletes anything. All text is built once at open and never
+    changes while the window lives; the description states the deletion
+    conditionally ("When on, ...") and names both roots, so an armed
+    switch never reads as a promise about the current toggle state.
     """
 
     def __init__(self, app, targets):
@@ -290,12 +292,12 @@ class UmoRemoveDialog(Gtk.Dialog):
         self.delete_check.set_tooltip_text(
             "Permanent deletion, not the trash; the downloaded archive goes too"
         )
-        self.delete_check.connect("notify::active", self._refresh_body)
 
         area = self.get_content_area()
         area.set_spacing(4)
         area.set_border_width(8)
         self._targets = targets
+        self._mods_dir = app.mods_dir
         self._cache_dir = app.settings["momw_cache_dir"]
         body = dim("", wrap=True)
         body.set_max_width_chars(46)
@@ -321,46 +323,38 @@ class UmoRemoveDialog(Gtk.Dialog):
         gap = Gtk.Box()
         gap.set_size_request(-1, 8)
         area.pack_start(gap, False, False, 0)
-        self._refresh_body()
+        self._build_text()
         decorate_dialog(self)
         self.show_all()
         self.set_default_response(Gtk.ResponseType.CANCEL)
 
-    def _refresh_body(self, *_):
+    def _build_text(self):
+        """One-shot text: nothing here reacts to the toggle afterwards."""
+        umo_root = os.path.join(self._mods_dir, "custom", "umo")
         desc = (
-            "Permanent deletion, not the trash: the mod folder and its "
-            "downloaded archive are removed from disk. Restoring a mod will "
-            "require downloading it again."
+            "When on, the mod folder and its downloaded archive are "
+            "permanently deleted from disk, not to the trash; restoring a "
+            "mod will require downloading it again."
         )
-        if not self._cache_dir:
+        if self._cache_dir:
+            desc += "\nRoots: %s and %s." % (
+                umo_root, os.path.join(self._cache_dir, "archive-cache")
+            )
+        else:
+            desc += "\nRoot: %s." % umo_root
             desc += (
                 "\nMOMW Cache is not set - the cached archive will not be "
                 "deleted."
             )
         self.delete_desc.set_text(desc)
         names = "\n".join(name for name, _path in self._targets)
-        text = (
+        self._body.set_text(
             "umo will remove the mod(s) below from the custom modlist.\n"
             "%s\n"
             "openmw.cfg and momw-customizations.toml are not changed; until "
             "Rebuild Config runs, the config still references the removed "
             "folders." % names
         )
-        if self.delete_check.get_active():
-            paths = []
-            for name, path in self._targets:
-                paths.append(path)
-                if self._cache_dir:
-                    paths.append(
-                        os.path.join(self._cache_dir, "archive-cache", name)
-                    )
-            text += (
-                "\nThese folders will be permanently deleted from disk, not "
-                "moved to the trash. The downloaded archive is deleted too; "
-                "restoring a mod will require downloading it again:\n"
-                + "\n".join(paths)
-            )
-        self._body.set_text(text)
 
 
 class NoCustomModsDialog(Gtk.Dialog):

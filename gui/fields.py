@@ -58,6 +58,16 @@ FIELDS = (
         None,
     ),
     Field(
+        "r_cache",
+        "momw_cache_dir",
+        "MOMW Cache",
+        "~/Modding/mwcache",
+        "cache",
+        True,
+        None,
+        None,
+    ),
+    Field(
         "r_mlox",
         "mlox_dir",
         "MLOX Rules Folder",
@@ -88,6 +98,9 @@ TIPS = {
     "Executables are taken only from here, never from PATH.",
     "mods": "Parent folder where umo installs mod packs. Each pack is a subfolder "
     "named after the list, e.g. expanded-vanilla.",
+    "cache": "Folder where umo keeps downloaded archives. Optional: empty leaves "
+    "umo's own configured cache in place. Auto-detect only fills in a cache "
+    "folder that already exists - the app never moves an existing cache.",
     "mlox": "Rule folder. mlox_*.txt are plugin rules, mlox_*.d.txt are data path "
     "rules. [NearEnd] works in every mlox_*.d.txt and means the absolute end "
     "of the data path order, just like [NearEnd] in mlox_my_rules.txt does "

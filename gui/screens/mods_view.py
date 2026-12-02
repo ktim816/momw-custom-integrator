@@ -273,9 +273,11 @@ class ModsView(ModsState):
         page["filter_box"] = filter_box
 
         tree.connect("button-press-event", self._click, key)
+        tree.set_has_tooltip(True)
         if key.startswith("custom"):
-            tree.set_has_tooltip(True)
             tree.connect("query-tooltip", self._custom_tip, key)
+        else:
+            tree.connect("query-tooltip", self._base_tip, key)
         root.pack_start(scrolled(tree), True, True, 0)
         root.set_focus_child(tree)
         return page
@@ -497,6 +499,29 @@ class ModsView(ModsState):
             else "Modified: unknown"
         )
         tip.set_text(text)
+        tree.set_tooltip_row(tip, found[0])
+        return True
+
+    def _base_tip(self, tree, x, y, _kb, tip, key):
+        """MOVED rows name the rule file that relocated them to the tail."""
+        bx, by = tree.convert_widget_to_bin_window_coords(x, y)
+        found = tree.get_path_at_pos(bx, by)
+        if not found:
+            return False
+        row = self._row(key, tree.get_model().get_iter(found[0]))
+        if row is None:
+            return False
+        if isinstance(row, dict):
+            state, rule = row["state"], row.get("moved_rule")
+        else:
+            state, rule = row.state, getattr(row, "moved_rule", None)
+        if state != "Moved":
+            return False
+        tip.set_text(
+            "Moved to the end of the load order by [NearEnd] in %s. "
+            "The entry is active at the tail, so its checkbox stays on."
+            % (rule or "a per-pack rule file")
+        )
         tree.set_tooltip_row(tip, found[0])
         return True
 

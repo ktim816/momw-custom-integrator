@@ -1,9 +1,10 @@
 """Step 3 - base/custom plugins and data paths, staged edits, dry-run sort.
 
-Base tables carry no tooltips; Custom rows show their modified date to explain
-the default newest-first order. The context menu offers Copy path and Copy full
-path. States are capitalized: Active, Disabled, Partly blocked, Replaced,
-Locked, Pending, Missing on disk, Not found on disk, Orphan. A row carrying a
+Base tables tooltip only MOVED rows (the rule file that relocated them);
+Custom rows show their modified date to explain the default newest-first
+order. The context menu offers Copy path and Copy full path. States are
+capitalized: Active, Disabled, Moved, Partly blocked, Replaced, Locked,
+Pending, Missing on disk, Not found on disk, Orphan. A row carrying a
 staged edit reads Pending and gets its own tint, so it is obvious which rows are
 waiting on the Pending tab.
 
@@ -385,12 +386,60 @@ class ModsScreen(ModsView, Gtk.Box):
             )
         else:
             item("Nothing under the cursor", lambda: None, False)
+        if key == "custom_paths":
+            header = False
+            if found:
+                it = tree.get_model().get_iter(found[0])
+                header = bool(tree.get_model().get_value(it, T_HEADER))
+            targets, reason = self._umo_remove_targets(rows, header)
+            menu.append(Gtk.SeparatorMenuItem())
+            suffix = " (%d)" % len(targets) if len(targets) > 1 else ""
+            item(
+                "Remove with umo" + suffix,
+                lambda: self.app.remove_custom_mods(targets),
+                bool(targets) and not reason,
+                reason or "Delete the whole mod folder(s) from disk via umo remove",
+            )
         menu.append(Gtk.SeparatorMenuItem())
         item("Select all", lambda: sel.select_all())
         item("Clear selection", lambda: sel.unselect_all())
         menu.show_all()
         menu.popup_at_pointer(event)
         return True
+
+    def _umo_remove_targets(self, rows, header=False):
+        """Whole-mod targets under custom/umo, or the reason removal is blocked.
+
+        A nested row custom/umo/<Mod>/A/B targets <Mod>, never the leaf.
+        Resolution starts at settings mods_dir; no pack name is hardcoded.
+        """
+        if self.app.is_busy():
+            return [], "A terminal job is already running"
+        if not rows:
+            return [], ("Group headers are not mods" if header
+                        else "Select mod rows under custom/umo first")
+        mods_dir = self.app.mods_dir
+        if not mods_dir:
+            return [], "Set the mods folder on step 1 first"
+        umo_root = os.path.join(mods_dir, "custom", "umo")
+        targets = {}
+        for node in rows:
+            inside = []
+            for p in getattr(node, "paths", None) or []:
+                rel = os.path.relpath(p, umo_root)
+                if rel.startswith(".."):
+                    continue
+                first = rel.split(os.sep)[0]
+                if first and first != ".":
+                    inside.append(first)
+            if not inside:
+                return [], "Only mods under custom/umo can be removed with umo"
+            for name in inside:
+                targets.setdefault(name, os.path.join(umo_root, name))
+        for path in sorted(targets.values()):
+            if not self.app.isdir(path):
+                return [], "The mod folder is not on disk: " + path
+        return sorted(targets.items()), ""
 
     # ---------- rendering lifecycle ----------
 

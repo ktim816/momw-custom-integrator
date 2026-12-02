@@ -307,7 +307,8 @@ class PathRow(Gtk.Box):
 
     def value(self):
         v = self.entry.get_text().strip()
-        return expand_home(v) if v else ""
+        # Persisted paths are absolute: a typed ~ is expanded like $HOME.
+        return expand_home(os.path.expanduser(v)) if v else ""
 
     def set_value(self, v):
         self.entry.set_text(v or "")

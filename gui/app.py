@@ -855,12 +855,35 @@ class App:
             getattr(self, "replace_pairs", []), self.custom_lists,
             self.model, self.pending_edits(),
         )
+        self._label_moved()
         self._sync_actions()
         if only == "base_paths" and getattr(self, "index_scope", "custom") == "full":
             self.screens["mods"].load()
         else:
             self.screens["mods"].load(only=only)
         self.screens["mods"].refresh_pending()
+
+    def _label_moved(self):
+        """MOVED labels from the generator's own NearEnd set and order logic."""
+        m = self.model
+        if not m:
+            return
+        moved_data, moved_plugins = {}, {}
+        if m["base_paths"] or m["base_content"]:
+            try:
+                moved_data, moved_plugins = pipeline.moved_base_entries(
+                    m["name"], m["base_paths"], m["base_content"],
+                    m["base_plugins"],
+                    [p for p in m["custom_paths"]
+                     if p not in m["custom_off_paths"]],
+                    [n for n in m["custom_plugins"]
+                     if n not in m["custom_off_plugins"]],
+                )
+            except (OSError, ValueError):
+                # Missing rules/state leave the labels unknown, never a verdict.
+                pass
+        m["moved_data"] = moved_data
+        m["moved_plugins"] = moved_plugins
 
     def reload_mods(self, quiet=False):
         self.invalidate_mods()
@@ -900,6 +923,62 @@ class App:
             note="Runs umo install for the custom list. Afterwards custom/umo is "
             "walked again and newly appeared mods are grouped as New.",
         )
+
+    def remove_custom_mods(self, targets):
+        """Delete whole custom/umo mods through umo; the app deletes nothing.
+
+        targets is [(mod name, absolute mod folder)]. The confirmation lists
+        every target; consent runs one umo remove per mod through the same
+        terminal path as Update custom mods.
+        """
+        if self.is_busy():
+            self.say("Busy - wait for the current task to finish.")
+            return
+        if not self.mods_dir:
+            self.say("Set the mods folder on step 1 first.")
+            return
+        if not self._require("umo", "umo"):
+            return
+        from gui.screens.mods_dialogs import UmoRemoveDialog
+
+        dlg = UmoRemoveDialog(self, targets)
+        answer = dlg.run()
+        dlg.destroy()
+        if answer != Gtk.ResponseType.OK:
+            self.say("Remove cancelled.")
+            return
+        command = " && ".join(
+            self.umo_command("remove", "custom", mod=name)
+            for name, _path in targets
+        )
+        self._run_terminal(
+            "Remove with umo",
+            command,
+            lambda: self._after_custom_remove(targets),
+            note="Runs umo remove for each listed mod, then walks custom/umo "
+            "again. openmw.cfg and momw-customizations.toml are left untouched; "
+            "Rebuild Config is owed afterwards.",
+        )
+
+    def _after_custom_remove(self, targets):
+        """umo remove exited 0: rescan like Update, owe the rebuild, verify disk."""
+        self._after_custom_update()
+        pack = self.current_list()
+        if pack:
+            from momw_integrator import freshness
+
+            freshness.tracker().owe(pack)
+            screen = self.screens.get("packs")
+            hook = getattr(screen, "refresh_rebuild_state", None)
+            if callable(hook):
+                hook()
+        survived = [path for _name, path in targets if os.path.isdir(path)]
+        if survived:
+            # exit 0 with the folder still on disk is not a clean removal.
+            self.say(
+                "umo exited 0, but these folders are still on disk: "
+                + ", ".join(survived)
+            )
 
     def _after_custom_update(self):
         """umo finished: drop the signature cache so every folder is walked again."""
@@ -1038,8 +1117,8 @@ class App:
     def _tool_name(self, key, fallback):
         return commands.tool_name(self.tools, key, fallback)
 
-    def umo_command(self, action, pack=""):
-        return commands.umo_command(self.tools, self.settings, action, pack)
+    def umo_command(self, action, pack="", mod=""):
+        return commands.umo_command(self.tools, self.settings, action, pack, mod=mod)
 
     def configurator_command(self, pack, baseline_refresh=False):
         return commands.configurator_command(

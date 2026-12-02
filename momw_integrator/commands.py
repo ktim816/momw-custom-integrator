@@ -12,10 +12,15 @@ def tool_name(tools, key, fallback):
     return os.path.basename(path) if path else fallback
 
 
-def umo_command(tools, settings, action, pack=""):
+def umo_command(tools, settings, action, pack="", mod=""):
     name = tool_name(tools, "umo", "umo")
     if action == "setup":
         return "./%s setup" % name
+    if action == "remove":
+        # Flags verbatim from `umo remove --help`: [--modlist <str>] {mod}.
+        return "./%s remove --modlist %s %s" % (
+            name, shlex.quote(pack), shlex.quote(mod)
+        )
     parts = ["./%s" % name, "install"]
     if pack:
         for flag, on in settings.umo_flags(pack).items():

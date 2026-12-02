@@ -1,4 +1,4 @@
-"""Step 1 - six locations in a single column, built from one field table."""
+"""Step 1 - seven locations in a single column, built from one field table."""
 
 from pathlib import Path
 
@@ -35,6 +35,7 @@ class PathsScreen(Gtk.Box):
     r_toml: PathRow
     r_tools: PathRow
     r_mods: PathRow
+    r_cache: PathRow
     r_mlox: PathRow
     r_order: PathRow
 
@@ -145,6 +146,10 @@ class PathsScreen(Gtk.Box):
             if not value and f.default:
                 value = str(getattr(config, f.default))
                 self._ensure_dir(value)
+            if f.key == "momw_cache_dir" and value:
+                # A saved cache folder is re-created idempotently before
+                # validation; its contents are never touched (brief 01 rule).
+                self._ensure_dir(value)
             self.rows[f.key].set_value(value or "")
         self._validate()
 
@@ -164,6 +169,13 @@ class PathsScreen(Gtk.Box):
             md = discovery.find_mods_dir()
             if md:
                 self.r_mods.set_value(md)
+        if not self.r_cache.value():
+            # Only an EXISTING cache folder is adopted: default stays empty,
+            # and a fresh directory would mean re-downloading umo's archives.
+            cache = discovery.find_cache_dir()
+            if cache:
+                self._ensure_dir(cache)
+                self.r_cache.set_value(cache)
         if not self.r_mlox.value():
             value = str(config.MLOX_DIR)
             self._ensure_dir(value)

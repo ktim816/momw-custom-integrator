@@ -93,6 +93,7 @@ class Settings:
             "customizations": "",
             "tools_pack": "",
             "mods_dir": "",
+            "momw_cache_dir": "",
             "mlox_dir": "",
             "order_dir": "",
             "active_list": "",

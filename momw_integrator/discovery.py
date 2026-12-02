@@ -32,6 +32,11 @@ MODS_CANDIDATES = [
     HOME / "Games/mwmods",
     HOME / "mwmods",
 ]
+CACHE_CANDIDATES = [
+    HOME / "Modding/mwcache",
+    HOME / "Games/mwcache",
+    HOME / "mwcache",
+]
 
 CATALOG = [
     (
@@ -121,6 +126,18 @@ def find_file(candidates):
 
 def find_mods_dir():
     for cand in MODS_CANDIDATES:
+        if cand.is_dir():
+            return str(cand)
+    return ""
+
+
+def find_cache_dir():
+    """An EXISTING umo cache folder only.
+
+    Auto-detect never invents a new cache location: pointing umo at a fresh
+    directory would re-download every archive without the owner's consent.
+    """
+    for cand in CACHE_CANDIDATES:
         if cand.is_dir():
             return str(cand)
     return ""

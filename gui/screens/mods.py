@@ -387,11 +387,18 @@ class ModsScreen(ModsView, Gtk.Box):
         else:
             item("Nothing under the cursor", lambda: None, False)
         if key == "custom_paths":
+            model = tree.get_model()
             header = False
             if found:
-                it = tree.get_model().get_iter(found[0])
-                header = bool(tree.get_model().get_value(it, T_HEADER))
-            targets, reason = self._umo_remove_targets(rows, header)
+                it = model.get_iter(found[0])
+                header = bool(model.get_value(it, T_HEADER))
+            sel_paths = sel.get_selected_rows()[1]
+            check_paths = sel_paths or ([found[0]] if found else [])
+            nested = any(
+                not self._top_level_row(model, model.get_iter(p))
+                for p in check_paths
+            )
+            targets, reason = self._umo_remove_targets(rows, header, nested)
             menu.append(Gtk.SeparatorMenuItem())
             suffix = " (%d)" % len(targets) if len(targets) > 1 else ""
             item(
@@ -407,10 +414,22 @@ class ModsScreen(ModsView, Gtk.Box):
         menu.popup_at_pointer(event)
         return True
 
-    def _umo_remove_targets(self, rows, header=False):
+    @staticmethod
+    def _top_level_row(model, it):
+        """Top of the mod tree: the parent is a group header or the root.
+
+        Position, never has_children: a single-folder mod collapses to a
+        childless top row and stays removable; a collapsed path deeper than
+        custom/umo/<Mod> is still the top row of its mod.
+        """
+        parent = model.iter_parent(it)
+        return parent is None or bool(model.get_value(parent, T_HEADER))
+
+    def _umo_remove_targets(self, rows, header=False, nested=False):
         """Whole-mod targets under custom/umo, or the reason removal is blocked.
 
-        A nested row custom/umo/<Mod>/A/B targets <Mod>, never the leaf.
+        Only the top-level row of a mod qualifies; any child row in the
+        selection blocks the whole item, nothing is silently dropped.
         Resolution starts at settings mods_dir; no pack name is hardcoded.
         """
         if self.app.is_busy():
@@ -418,6 +437,8 @@ class ModsScreen(ModsView, Gtk.Box):
         if not rows:
             return [], ("Group headers are not mods" if header
                         else "Select mod rows under custom/umo first")
+        if nested:
+            return [], "Select the top-level folder of the mod"
         mods_dir = self.app.mods_dir
         if not mods_dir:
             return [], "Set the mods folder on step 1 first"

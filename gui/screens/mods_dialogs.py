@@ -254,8 +254,8 @@ class UmoRemoveDialog(Gtk.Dialog):
     window. Cancel is the default response, so Escape or a stray Enter
     never deletes anything. All text is built once at open and never
     changes while the window lives; the description states the deletion
-    conditionally ("When on, ...") and names both roots, so an armed
-    switch never reads as a promise about the current toggle state.
+    conditionally ("When on, ..."), so an armed switch never reads as a
+    promise about the current toggle state.
     """
 
     def __init__(self, app, targets):

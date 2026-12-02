@@ -1,7 +1,6 @@
 """MergeDialog preview and the drop-cell renderer, split out of mods.py."""
 
 import math
-import os
 
 import gi
 
@@ -303,7 +302,6 @@ class UmoRemoveDialog(Gtk.Dialog):
         area.set_spacing(4)
         area.set_border_width(8)
         self._targets = targets
-        self._mods_dir = app.mods_dir
         self._cache_dir = app.settings["momw_cache_dir"]
         body = dim("", wrap=True)
         body.set_max_width_chars(46)
@@ -343,18 +341,12 @@ class UmoRemoveDialog(Gtk.Dialog):
 
     def _build_text(self):
         """One-shot text: nothing here reacts to the toggle afterwards."""
-        umo_root = os.path.join(self._mods_dir, "custom", "umo")
         desc = (
             "When on, the mod folder and its downloaded archive are "
             "permanently deleted from disk, not to the trash; restoring a "
             "mod will require downloading it again."
         )
-        if self._cache_dir:
-            desc += "\nRoots: %s and %s." % (
-                umo_root, os.path.join(self._cache_dir, "archive-cache")
-            )
-        else:
-            desc += "\nRoot: %s." % umo_root
+        if not self._cache_dir:
             desc += (
                 "\nMOMW Cache is not set - the cached archive will not be "
                 "deleted."

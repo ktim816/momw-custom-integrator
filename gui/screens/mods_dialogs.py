@@ -504,8 +504,8 @@ class MergeDialog(Gtk.Dialog):
         if stuck:
             area.pack_start(
                 dim(
-                    "%d [NearEnd] entry(ies) are base paths. Insert blocks only move custom "
-                    "entries, so these stay where openmw.cfg already puts them."
+                    "%d [NearEnd] entry(ies) are base paths: they are removed from "
+                    "their base position and re-inserted at the tail, tagged MOVED."
                     % len(stuck),
                     wrap=True,
                 ),
@@ -611,6 +611,14 @@ class MergeDialog(Gtk.Dialog):
                     tag, fg, bg = "OFF", C["bad"], C["row_bad"]
                     entry = shown
                     off_total += 1
+                elif item in base_set and item in inserted and (
+                    item in result.data_hard if is_path
+                    else item.lower() in result.plugin_hard
+                ):
+                    # Relocated by a hard [NearEnd]: stripped from the base
+                    # position and re-inserted at the tail, even in a dry-run.
+                    tag, fg, bg = "MOVED", C["info"], C["row_info"]
+                    entry = shown
                 elif item in base_set:
                     tag, fg, bg = "BASE", None, None
                     entry = shown

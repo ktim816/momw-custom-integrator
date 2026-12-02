@@ -1,6 +1,5 @@
 """ModsScreen view mixin: page builders, filters, renderers."""
 
-import time
 
 import gi
 
@@ -273,10 +272,10 @@ class ModsView(ModsState):
         page["filter_box"] = filter_box
 
         tree.connect("button-press-event", self._click, key)
-        tree.set_has_tooltip(True)
-        if key.startswith("custom"):
-            tree.connect("query-tooltip", self._custom_tip, key)
-        else:
+        # Custom tabs carry no hover tooltip (the date one was removed); base
+        # tabs tooltip only MOVED rows, naming the rule file that moved them.
+        if not key.startswith("custom"):
+            tree.set_has_tooltip(True)
             tree.connect("query-tooltip", self._base_tip, key)
         root.pack_start(scrolled(tree), True, True, 0)
         root.set_focus_child(tree)
@@ -472,35 +471,6 @@ class ModsView(ModsState):
             if smart_match(query, r["name"], r["state"], r["where"]):
                 out.add(i)
         return out
-
-    def _custom_tip(self, tree, x, y, _kb, tip, key):
-        """Explain the default date order without a third column."""
-        bx, by = tree.convert_widget_to_bin_window_coords(x, y)
-        found = tree.get_path_at_pos(bx, by)
-        if not found:
-            return False
-        page = self.pages[key]
-        store = page["store"]
-        it = store.get_iter(found[0])
-        if page["is_tree"]:
-            if store.get_value(it, T_HEADER):
-                return False
-            node = page["by_key"].get(store.get_value(it, T_KEY))
-            mtime = getattr(node, "mtime", None)
-        else:
-            if store.get_value(it, L_HEADER):
-                return False
-            i = store.get_value(it, L_IDX)
-            rows = self.rows.get(key, [])
-            mtime = rows[i].get("mtime") if 0 <= i < len(rows) else None
-        text = (
-            "Modified: " + time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime))
-            if mtime
-            else "Modified: unknown"
-        )
-        tip.set_text(text)
-        tree.set_tooltip_row(tip, found[0])
-        return True
 
     def _base_tip(self, tree, x, y, _kb, tip, key):
         """MOVED rows name the rule file that relocated them to the tail."""

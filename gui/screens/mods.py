@@ -405,7 +405,7 @@ class ModsScreen(ModsView, Gtk.Box):
                 "Remove with umo" + suffix,
                 lambda: self.app.remove_custom_mods(targets),
                 bool(targets) and not reason,
-                reason or "Delete the whole mod folder(s) from disk via umo remove",
+                reason or "Remove the mod via umo; optionally move its folders to the trash",
             )
         menu.append(Gtk.SeparatorMenuItem())
         item("Select all", lambda: sel.select_all())

@@ -294,7 +294,7 @@ class UmoRemoveDialog(Gtk.Dialog):
         self.delete_check.set_halign(Gtk.Align.END)
         self.delete_check.set_valign(Gtk.Align.CENTER)
         self.delete_check.set_tooltip_text(
-            "Permanent deletion, not the trash; the downloaded archive goes too"
+            "Moves the mod folder and its downloaded archive to the trash"
         )
         self.delete_check.connect("notify::active", self._save_preference)
 
@@ -314,7 +314,7 @@ class UmoRemoveDialog(Gtk.Dialog):
         # Owner layout: a flag-style row (bold head, dim description, toggle
         # at the right) one level above the button row, like the flags dialog.
         col = vbox(spacing=0)
-        col.pack_start(bold("Delete from disk"), False, False, 0)
+        col.pack_start(bold("Move to trash"), False, False, 0)
         self.delete_desc = dim("", wrap=True)
         # resizable=False sizes to the NATURAL request: cap the description's
         # natural width so the row cannot push the fixed 420 px window wider.
@@ -342,9 +342,9 @@ class UmoRemoveDialog(Gtk.Dialog):
     def _build_text(self):
         """One-shot text: nothing here reacts to the toggle afterwards."""
         desc = (
-            "When on, the mod folder and its downloaded archive are "
-            "permanently deleted from disk, not to the trash; restoring a "
-            "mod will require downloading it again."
+            "When on, the mod folder and its downloaded archive are moved "
+            "to the trash after umo removes the mod from the custom "
+            "modlist; they stay recoverable until the trash is emptied."
         )
         if not self._cache_dir:
             desc += (

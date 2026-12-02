@@ -960,8 +960,8 @@ class App:
         def refused():
             if delete_disk:
                 self.say(
-                    "umo did not finish successfully - nothing was deleted "
-                    "from disk."
+                    "umo did not finish successfully - nothing was moved "
+                    "to the trash."
                 )
 
         self._run_terminal(
@@ -975,7 +975,7 @@ class App:
         )
 
     def _after_custom_remove(self, targets, delete_disk=False):
-        """umo remove exited 0: optional guarded disk deletion, then rescan."""
+        """umo remove exited 0: optional guarded trash move, then rescan."""
         if not delete_disk:
             self._finish_custom_remove(targets, report_survivors=True)
             return
@@ -1005,16 +1005,16 @@ class App:
             ]
             lines += ["%s: refused (%s)" % (name, why) for name, why in refused]
             self._finish_custom_remove(targets, report_survivors=False)
-            self.say("Disk deletion - " + "; ".join(lines))
+            self.say("Moved to trash - " + "; ".join(lines))
 
-        self.run_task("Deleting mod folders", work, done)
+        self.run_task("Moving mod folders to trash", work, done)
 
     def _delete_one(self, path):
-        """Permanently delete one guarded path, reusing the pack-card builder."""
+        """Move one guarded path to the trash, reusing the pack-card builder."""
         if not os.path.exists(path):
             return path, "not found", ""
         command, _title = commands.remove_command(
-            path, os.path.basename(path), "delete"
+            path, os.path.basename(path), "trash"
         )
         argv = sandbox.host_command(["bash", "-c", command])
         proc = subprocess.run(argv, capture_output=True, text=True)
@@ -1023,8 +1023,8 @@ class App:
                 proc.stderr.strip() or "exit code %d" % proc.returncode
             )
         if os.path.exists(path):
-            return path, "failed", "still present after rm"
-        return path, "deleted", ""
+            return path, "failed", "still present after gio trash"
+        return path, "trashed", ""
 
     def _finish_custom_remove(self, targets, report_survivors):
         """Rescan like Update custom mods and owe the rebuild debt."""

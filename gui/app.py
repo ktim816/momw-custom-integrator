@@ -6,6 +6,7 @@ Every command is preceded by its flag dialog, which carries the Run button.
 import contextlib
 import os
 import queue
+import subprocess
 import threading
 from pathlib import Path
 
@@ -35,6 +36,7 @@ from momw_integrator import (
     rule_paths,
     rules_updater,
     run_log,
+    sandbox,
     theme,
 )
 from momw_integrator.blacklist import scan_plugin_homes
@@ -925,11 +927,13 @@ class App:
         )
 
     def remove_custom_mods(self, targets):
-        """Delete whole custom/umo mods through umo; the app deletes nothing.
+        """Remove whole custom/umo mods through umo; disk deletion is opt-in.
 
         targets is [(mod name, absolute mod folder)]. The confirmation lists
         every target; consent runs one umo remove per mod through the same
-        terminal path as Update custom mods.
+        terminal path as Update custom mods. Only after a clean umo exit does
+        the explicit checkbox allow permanent deletion of the mod folder and
+        its cached archive, under the guarded two-root plan.
         """
         if self.is_busy():
             self.say("Busy - wait for the current task to finish.")
@@ -943,6 +947,7 @@ class App:
 
         dlg = UmoRemoveDialog(self, targets)
         answer = dlg.run()
+        delete_disk = dlg.delete_check.get_active()
         dlg.destroy()
         if answer != Gtk.ResponseType.OK:
             self.say("Remove cancelled.")
@@ -951,17 +956,78 @@ class App:
             self.umo_command("remove", "custom", mod=name)
             for name, _path in targets
         )
+
+        def refused():
+            if delete_disk:
+                self.say(
+                    "umo did not finish successfully - nothing was deleted "
+                    "from disk."
+                )
+
         self._run_terminal(
             "Remove with umo",
             command,
-            lambda: self._after_custom_remove(targets),
+            lambda: self._after_custom_remove(targets, delete_disk),
             note="Runs umo remove for each listed mod, then walks custom/umo "
             "again. openmw.cfg and momw-customizations.toml are left untouched; "
             "Rebuild Config is owed afterwards.",
+            on_bad=refused,
         )
 
-    def _after_custom_remove(self, targets):
-        """umo remove exited 0: rescan like Update, owe the rebuild, verify disk."""
+    def _after_custom_remove(self, targets, delete_disk=False):
+        """umo remove exited 0: optional guarded disk deletion, then rescan."""
+        if not delete_disk:
+            self._finish_custom_remove(targets, report_survivors=True)
+            return
+        approved, refused = commands.deletion_plan(
+            targets, self.mods_dir, self.settings["momw_cache_dir"]
+        )
+
+        def work():
+            results = []
+            try:
+                for _name, paths in approved:
+                    for path in paths:
+                        try:
+                            results.append(self._delete_one(path))
+                        except Exception as exc:
+                            # EACCES and friends reach the user, not the log.
+                            results.append((path, "failed", str(exc)))
+            except Exception as exc:
+                # Whatever happens, return a result so busy is released.
+                results.append(("", "failed", str(exc)))
+            return results
+
+        def done(results):
+            lines = [
+                "%s: %s" % (path, status + (" (%s)" % reason if reason else ""))
+                for path, status, reason in results
+            ]
+            lines += ["%s: refused (%s)" % (name, why) for name, why in refused]
+            self._finish_custom_remove(targets, report_survivors=False)
+            self.say("Disk deletion - " + "; ".join(lines))
+
+        self.run_task("Deleting mod folders", work, done)
+
+    def _delete_one(self, path):
+        """Permanently delete one guarded path, reusing the pack-card builder."""
+        if not os.path.exists(path):
+            return path, "not found", ""
+        command, _title = commands.remove_command(
+            path, os.path.basename(path), "delete"
+        )
+        argv = sandbox.host_command(["bash", "-c", command])
+        proc = subprocess.run(argv, capture_output=True, text=True)
+        if proc.returncode != 0:
+            return path, "failed", (
+                proc.stderr.strip() or "exit code %d" % proc.returncode
+            )
+        if os.path.exists(path):
+            return path, "failed", "still present after rm"
+        return path, "deleted", ""
+
+    def _finish_custom_remove(self, targets, report_survivors):
+        """Rescan like Update custom mods and owe the rebuild debt."""
         self._after_custom_update()
         pack = self.current_list()
         if pack:
@@ -972,13 +1038,14 @@ class App:
             hook = getattr(screen, "refresh_rebuild_state", None)
             if callable(hook):
                 hook()
-        survived = [path for _name, path in targets if os.path.isdir(path)]
-        if survived:
-            # exit 0 with the folder still on disk is not a clean removal.
-            self.say(
-                "umo exited 0, but these folders are still on disk: "
-                + ", ".join(survived)
-            )
+        if report_survivors:
+            survived = [path for _name, path in targets if os.path.isdir(path)]
+            if survived:
+                # exit 0 with the folder still on disk is not a clean removal.
+                self.say(
+                    "umo exited 0, but these folders are still on disk: "
+                    + ", ".join(survived)
+                )
 
     def _after_custom_update(self):
         """umo finished: drop the signature cache so every folder is walked again."""

@@ -1,6 +1,7 @@
 """MergeDialog preview and the drop-cell renderer, split out of mods.py."""
 
 import math
+import os
 
 import gi
 
@@ -13,10 +14,13 @@ from gi.repository import Gdk, Gtk
 from gui.icons import decorate_dialog
 from gui.strike import StrikeCellRenderer
 from gui.widgets import (
+    bold,
     button,
     dim,
+    hbox,
     scrolled,
     short_path,
+    vbox,
 )
 from momw_integrator.theme import C
 
@@ -244,12 +248,13 @@ class RebuildPromptDialog(Gtk.Dialog):
 
 
 class UmoRemoveDialog(Gtk.Dialog):
-    """Confirm deleting whole custom/umo mods through umo (brief 24).
+    """Confirm removing whole custom/umo mods through umo (briefs 24/25).
 
     Same fixed footprint as RebuildPromptDialog. Every target is listed,
     never "and N more"; the body scrolls so a long list cannot inflate the
     window. Cancel is the default response, so Escape or a stray Enter
-    never deletes anything.
+    never deletes anything. The disk-deletion checkbox starts OFF on every
+    show and is persisted nowhere.
     """
 
     def __init__(self, app, targets):
@@ -278,32 +283,84 @@ class UmoRemoveDialog(Gtk.Dialog):
         remove.set_can_default(True)
         self.add_action_widget(cancel, Gtk.ResponseType.CANCEL)
         self.add_action_widget(remove, Gtk.ResponseType.OK)
+        self.delete_check = Gtk.Switch()
+        self.delete_check.set_active(False)
+        self.delete_check.set_halign(Gtk.Align.END)
+        self.delete_check.set_valign(Gtk.Align.CENTER)
+        self.delete_check.set_tooltip_text(
+            "Permanent deletion, not the trash; the downloaded archive goes too"
+        )
+        self.delete_check.connect("notify::active", self._refresh_body)
 
         area = self.get_content_area()
         area.set_spacing(4)
         area.set_border_width(8)
-        names = "\n".join(name for name, _path in targets)
-        body = dim(
-            "umo will remove the mod(s) below from the custom modlist and "
-            "delete %d mod folder(s) from disk. This cannot be undone.\n"
-            "%s\n"
-            "openmw.cfg and momw-customizations.toml are not changed; until "
-            "Rebuild Config runs, the config still references the deleted "
-            "folders." % (len(targets), names),
-            wrap=True,
-        )
+        self._targets = targets
+        self._cache_dir = app.settings["momw_cache_dir"]
+        body = dim("", wrap=True)
         body.set_max_width_chars(46)
         # The expanding scroll area stretches the label; its default yalign 0.5
         # would centre the text 43 px below the declared content border. Pin it
         # to the top like the Rebuild prompt; slack stays above the buttons.
         body.set_valign(Gtk.Align.START)
+        self._body = body
         area.pack_start(scrolled(body), True, True, 0)
+        # Owner layout: a flag-style row (bold head, dim description, toggle
+        # at the right) one level above the button row, like the flags dialog.
+        col = vbox(spacing=0)
+        col.pack_start(bold("Delete from disk"), False, False, 0)
+        self.delete_desc = dim("", wrap=True)
+        # resizable=False sizes to the NATURAL request: cap the description's
+        # natural width so the row cannot push the fixed 420 px window wider.
+        self.delete_desc.set_max_width_chars(40)
+        col.pack_start(self.delete_desc, False, False, 0)
+        self.delete_row = hbox(spacing=12)
+        self.delete_row.pack_start(col, True, True, 0)
+        self.delete_row.pack_start(self.delete_check, False, False, 0)
+        area.pack_start(self.delete_row, False, False, 0)
         gap = Gtk.Box()
         gap.set_size_request(-1, 8)
         area.pack_start(gap, False, False, 0)
+        self._refresh_body()
         decorate_dialog(self)
         self.show_all()
         self.set_default_response(Gtk.ResponseType.CANCEL)
+
+    def _refresh_body(self, *_):
+        desc = (
+            "Permanent deletion, not the trash: the mod folder and its "
+            "downloaded archive are removed from disk. Restoring a mod will "
+            "require downloading it again."
+        )
+        if not self._cache_dir:
+            desc += (
+                "\nMOMW Cache is not set - the cached archive will not be "
+                "deleted."
+            )
+        self.delete_desc.set_text(desc)
+        names = "\n".join(name for name, _path in self._targets)
+        text = (
+            "umo will remove the mod(s) below from the custom modlist.\n"
+            "%s\n"
+            "openmw.cfg and momw-customizations.toml are not changed; until "
+            "Rebuild Config runs, the config still references the removed "
+            "folders." % names
+        )
+        if self.delete_check.get_active():
+            paths = []
+            for name, path in self._targets:
+                paths.append(path)
+                if self._cache_dir:
+                    paths.append(
+                        os.path.join(self._cache_dir, "archive-cache", name)
+                    )
+            text += (
+                "\nThese folders will be permanently deleted from disk, not "
+                "moved to the trash. The downloaded archive is deleted too; "
+                "restoring a mod will require downloading it again:\n"
+                + "\n".join(paths)
+            )
+        self._body.set_text(text)
 
 
 class NoCustomModsDialog(Gtk.Dialog):

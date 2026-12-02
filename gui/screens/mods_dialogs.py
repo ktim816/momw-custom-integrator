@@ -293,6 +293,10 @@ class UmoRemoveDialog(Gtk.Dialog):
             wrap=True,
         )
         body.set_max_width_chars(46)
+        # The expanding scroll area stretches the label; its default yalign 0.5
+        # would centre the text 43 px below the declared content border. Pin it
+        # to the top like the Rebuild prompt; slack stays above the buttons.
+        body.set_valign(Gtk.Align.START)
         area.pack_start(scrolled(body), True, True, 0)
         gap = Gtk.Box()
         gap.set_size_request(-1, 8)

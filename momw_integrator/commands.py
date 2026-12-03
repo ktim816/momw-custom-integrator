@@ -58,10 +58,10 @@ def configurator_command(tools, settings, mods_dir, pack, baseline_refresh=False
                 "--customization-files",
                 shlex.quote(settings["customizations"]),
             ]
-    # One flag set for both passes, taken from the same modal: switches and
-    # extra arguments alike. The only intended difference between the clean
-    # capture and the reapply is --no-customizations above.
-    parts += ["--" + f for f, on in settings.flags(pack).items() if on]
+    # Each pass reads its own profile: the clean capture the Refresh set, the
+    # reapply the stored list_flags. Extra arguments stay shared.
+    profile = settings.refresh_flags(pack) if baseline_refresh else settings.flags(pack)
+    parts += ["--" + f for f, on in profile.items() if on]
     extra = settings.extra(pack).strip()
     if extra:
         parts += shlex.split(extra)

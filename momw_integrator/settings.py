@@ -37,6 +37,13 @@ FLAG_HELP = {
     "only-tools": "Only set up the tools, skip the mod list",
 }
 
+# Refresh layer over DEFAULT_FLAGS: the baseline capture skips the navmesh build.
+REFRESH_DEFAULT_FLAGS = {
+    "verbose": True,
+    "run-validator": True,
+    "run-navmeshtool": False,
+}
+
 UMO_DEFAULT_FLAGS = {
     "sync": True,
     "verbose": False,
@@ -102,6 +109,7 @@ class Settings:
             "umo_remove_delete_from_disk": False,
             "custom_packs": [],
             "list_flags": {},
+            "refresh_flags": {},
             "list_extra": {},
             "umo_flags": {},
             "umo_values": {},
@@ -171,6 +179,23 @@ class Settings:
         if flag not in DEFAULT_FLAGS:
             return
         self.data.setdefault("list_flags", {}).setdefault(pack, {})[flag] = value
+        self.save()
+
+    def refresh_defaults(self):
+        merged = dict(DEFAULT_FLAGS)
+        merged.update(REFRESH_DEFAULT_FLAGS)
+        return merged
+
+    def refresh_flags(self, pack):
+        merged = self.refresh_defaults()
+        saved = self.data.get("refresh_flags", {}).get(pack, {})
+        merged.update({k: v for k, v in saved.items() if k in DEFAULT_FLAGS})
+        return merged
+
+    def set_refresh_flag(self, pack, flag, value):
+        if flag not in DEFAULT_FLAGS:
+            return
+        self.data.setdefault("refresh_flags", {}).setdefault(pack, {})[flag] = value
         self.save()
 
     def extra(self, pack):

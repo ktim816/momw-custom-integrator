@@ -215,9 +215,12 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
             )
             pin.attach(fixed, 1, 0, 1, 1)
             self.body.pack_start(pin, False, False, 0)
-        grid, self.switches = self._switch_grid(
-            FLAG_HELP, app.settings.flags(pack), self._changed
+        current = (
+            app.settings.refresh_flags(pack)
+            if self._baseline
+            else app.settings.flags(pack)
         )
+        grid, self.switches = self._switch_grid(FLAG_HELP, current, self._changed)
         self.body.pack_start(grid, False, False, 0)
         self.body.pack_start(Gtk.Separator(), False, False, 4)
         self.body.pack_start(bold("Resulting command"), False, False, 0)
@@ -230,12 +233,20 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
         self.show_all()
 
     def _changed(self, *_):
+        store = (
+            self.app.settings.set_refresh_flag
+            if self._baseline
+            else self.app.settings.set_flag
+        )
         for flag, sw in self.switches.items():
-            self.app.settings.set_flag(self.pack, flag, sw.get_active())
+            store(self.pack, flag, sw.get_active())
         self.preview.set_text(
             self.app.configurator_command(self.pack, baseline_refresh=self._baseline)
         )
 
     def _reset(self, *_):
+        defaults = (
+            self.app.settings.refresh_defaults() if self._baseline else DEFAULT_FLAGS
+        )
         for flag, sw in self.switches.items():
-            sw.set_active(DEFAULT_FLAGS.get(flag, False))
+            sw.set_active(defaults.get(flag, False))

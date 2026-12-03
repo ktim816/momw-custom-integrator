@@ -138,7 +138,7 @@ class UmoFlagsDialog(_SwitchDialog):
         self.body.pack_start(bold("Resulting command"), False, False, 0)
         self.preview = dim("", wrap=True)
         self.body.pack_start(self.preview, False, False, 0)
-        self._changed()
+        self._preview()
         from gui.icons import decorate_dialog
 
         decorate_dialog(self)
@@ -159,6 +159,9 @@ class UmoFlagsDialog(_SwitchDialog):
                 self.app.settings.set_umo_value(self.pack, key, entry.get_text())
         finally:
             self._updating = False
+        self._preview()
+
+    def _preview(self):
         self.preview.set_text(self.app.umo_command("install", self.pack))
 
     def _reset(self, *_):
@@ -226,7 +229,7 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
         self.body.pack_start(bold("Resulting command"), False, False, 0)
         self.preview = dim("", wrap=True)
         self.body.pack_start(self.preview, False, False, 0)
-        self._changed()
+        self._preview()
         from gui.icons import decorate_dialog
 
         decorate_dialog(self)
@@ -240,6 +243,9 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
         )
         for flag, sw in self.switches.items():
             store(self.pack, flag, sw.get_active())
+        self._preview()
+
+    def _preview(self):
         self.preview.set_text(
             self.app.configurator_command(self.pack, baseline_refresh=self._baseline)
         )

@@ -39,8 +39,8 @@ FLAG_HELP = {
 
 UMO_DEFAULT_FLAGS = {
     "sync": True,
-    "verbose": True,
-    "no-notifications": False,
+    "verbose": False,
+    "no-notifications": True,
     "beta": False,
     "no-presynced": False,
     "use-dev-mods": False,

@@ -119,6 +119,10 @@ def collect_lists(state=None, progress=None):
     # Only common user dirs (custom/) are custom; another pack's paths in the cfg
     # are foreign data, not custom mods of the selected list.
     pack_names = {m.name for m in packs if m.installed}
+    # The active pack's own root on disk is never custom, even when the site
+    # catalog cache is empty and the pack is absent from packs.
+    if root and os.path.isdir(root):
+        pack_names.add(name)
     cfg_custom = [
         p
         for p in cfg_data

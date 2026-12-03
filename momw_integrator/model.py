@@ -11,9 +11,11 @@ def base_paths_for(packs, mods_dir, name, cfg_data, cfg_content):
     root_dir = ml.root if ml and ml.root else (
         os.path.join(mods_dir, name) if mods_dir and name else "")
     snap = baseline.load(name)
-    if not (ml and ml.root):
-        # Pack not on disk: empty base, no rules. Falling back to mods_dir made
-        # the prefix match every pack, borrowing a foreign cfg into this block.
+    if not (root_dir and os.path.isdir(root_dir)):
+        # Pack not on disk: empty base, no rules. Installed-ness is disk data,
+        # never catalog membership: an empty site cache must not strip the base
+        # of a pack whose folder exists. Falling back to mods_dir made the
+        # prefix match every pack, borrowing a foreign cfg into this block.
         return root_dir, snap, [], []
     prefix = root_dir + os.sep
     mods_prefix = (mods_dir + os.sep) if mods_dir else None

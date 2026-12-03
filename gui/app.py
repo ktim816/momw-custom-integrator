@@ -1543,6 +1543,9 @@ class App:
         if callable(hook):
             hook()
         self.goto("mods")
+        # Auto-landing on step 3 after the final chain job: focus the main window.
+        # Never between runs (the next terminal must stay frontmost) or on Next.
+        self.win.present()
 
     def run_configurator(self, pack):
         """Reapply the TOML only, without recapturing the baseline."""

@@ -109,7 +109,7 @@ def collect_lists(state=None, progress=None):
         state.prune_paths(set(paths))
     state.flush()
 
-    packs = discovery.discover_lists(cfg_data, mods_dir)
+    packs = discovery.packs_from_catalog(mods_dir, Settings().custom_packs())
     root, _snap, base_paths, base_content = model.base_paths_for(
         packs, mods_dir, name, cfg_data, cfg_content
     )

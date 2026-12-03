@@ -324,7 +324,7 @@ class App:
         else:
             summary = (
                 "Modding-OpenMW.com returned no list data. "
-                "Check the connection and press Check for updates."
+                "Check the connection and press Retry."
             )
         if screen is not None:
             if self.packs:
@@ -590,6 +590,12 @@ class App:
         if key == "mods" and not self.current_list():
             self.say("Select an installed mod pack first.")
             return
+        if key == "mods":
+            from momw_integrator import momw_api
+
+            if not momw_api.catalog():
+                self.say("List data has not been fetched yet - finish loading on step 2.")
+                return
         self.stack.set_visible_child_name(key)
         titles = dict(STEPS)
         idx = [k for k, _ in STEPS].index(key) + 1

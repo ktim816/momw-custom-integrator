@@ -1,8 +1,7 @@
 """Locate config files, the MOMW tools pack and installed mod lists.
 
-The pack list is the published catalog plus names the user adds by hand.
-Seed on_lists is deliberately NOT used: it contains entries that are no
-longer offered by the automatic install guide (e.g. morrowind-pbr).
+Slugs and card metadata come only from the site index (momw_api: a fresh cache
+or a fetch) plus names the user adds by hand. There is no local list constant.
 A pack counts as installed when its folder exists - the tree is never walked.
 """
 
@@ -37,74 +36,6 @@ CACHE_CANDIDATES = [
     HOME / "Games/mwcache",
     HOME / "mwcache",
 ]
-
-CATALOG = [
-    (
-        "i-heart-vanilla",
-        "I Heart Vanilla",
-        25,
-        "This list is for those that want to play the vanilla game, but with a few "
-        "quality of life improvements.",
-    ),
-    (
-        "i-heart-vanilla-directors-cut",
-        "I Heart Vanilla: Director's Cut",
-        39,
-        "An extension of the I Heart Vanilla list that includes Tamriel Rebuilt and "
-        "related mods to greatly expand the available landmasses, with other goodies.",
-    ),
-    (
-        "just-good-morrowind",
-        "Just Good Morrowind",
-        85,
-        "Limited but impactful graphical mods, performance optimizations, many gameplay "
-        "mods, and no extra content or quests.",
-    ),
-    (
-        "just-beautiful-morrowind",
-        "Just Beautiful Morrowind",
-        121,
-        "Builds on Just Good Morrowind by adding Beautiful Cities of Morrowind, province "
-        "mods, cut content mods, and select quest mods into the mix.",
-    ),
-    (
-        "morrowind-starter-pack",
-        "Morrowind Starter Pack",
-        116,
-        "A successor to the One Day Morrowind Modernization list. Modernize Morrowind with "
-        "a reasonably short but effective list.",
-    ),
-    (
-        "graphics-overhaul",
-        "Graphics Overhaul",
-        382,
-        "The graphics-focused version of the Total Overhaul list, with a greatly reduced "
-        "number of extra quest content.",
-    ),
-    (
-        "expanded-vanilla",
-        "Expanded Vanilla",
-        459,
-        "Tries to preserve the look and feel of the vanilla game while adding a large "
-        "amount of new content.",
-    ),
-    (
-        "total-overhaul",
-        "Total Overhaul",
-        631,
-        "Aims to replace virtually every mesh and texture in the game, as well as add a "
-        "significant amount of content and gameplay tweaks.",
-    ),
-    (
-        "starwind-modded",
-        "Starwind: Modded",
-        77,
-        "A mod list centered around the Total Conversion Starwind, adding various "
-        "features and extra content.",
-    ),
-]
-_INFO = {n: (t, c, b) for n, t, c, b in CATALOG}
-
 
 @dataclass
 class ModList:
@@ -196,13 +127,22 @@ def guess_mwmods(cfg_data):
 
 
 def discover_lists(cfg_data, mods_dir="", extra_names=()):
-    """Catalog first, then hand-added names. Installed packs float to the top."""
+    """Build cards from the given slugs; installed-ness comes from disk.
+
+    extra_names are the site catalog slugs plus hand-added custom packs (dicts
+    with name/title, or bare strings). No local list constant is consulted: the
+    caller sources slugs from momw_api. A slug present in the cached catalog is
+    a published list; anything else is a manual entry. Installed packs float up.
+    """
+    from . import momw_api
+
     if mods_dir and Path(mods_dir).is_dir():
         base = Path(mods_dir)
     else:
         base = guess_mwmods(cfg_data)
 
-    names = [n for n, *_ in CATALOG]
+    catalog = momw_api.catalog() or {}
+    names = []
     extra_titles = {}
     for item in extra_names:
         name = item.get("name") if isinstance(item, dict) else str(item)
@@ -213,14 +153,10 @@ def discover_lists(cfg_data, mods_dir="", extra_names=()):
 
     out = []
     for name in names:
-        if name in _INFO:
-            title, mods, blurb = _INFO[name]
-            custom = False
-        else:
-            title = extra_titles.get(name) or name.replace("-", " ").title()
-            mods, blurb = 0, "Added manually."
-            custom = True
-        ml = ModList(name, title, blurb, mods=mods, custom=custom)
+        custom = name not in catalog
+        title = extra_titles.get(name) or name.replace("-", " ").title()
+        blurb = "Added manually." if custom else ""
+        ml = ModList(name, title, blurb, mods=0, custom=custom)
         if base and (base / name).is_dir():
             ml.root = str(base / name)
             ml.installed = True
@@ -272,12 +208,13 @@ def apply_catalog(packs):
 
 
 def packs_from_catalog(mods_dir, custom_packs):
-    """Build ModList objects for the catalog slugs plus hand-added custom packs."""
+    """Build ModList objects for the cached site slugs plus hand-added packs."""
     from . import momw_api
 
     names = sorted(momw_api.catalog() or {})
     for extra in custom_packs:
-        if extra not in names:
+        name = extra.get("name") if isinstance(extra, dict) else str(extra)
+        if name and name not in names:
             names.append(extra)
     packs = discover_lists((), mods_dir, names)
     apply_catalog(packs)

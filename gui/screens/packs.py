@@ -277,6 +277,15 @@ class PacksScreen(Gtk.Box):
         note = dim("", wrap=True)
         note.set_halign(Gtk.Align.CENTER)
         box.pack_start(note, False, False, 0)
+        retry = button(
+            "Retry",
+            lambda *_: self.app.refresh_catalog_now(),
+            tip="Fetch the list index from Modding-OpenMW.com again",
+        )
+        retry.set_halign(Gtk.Align.CENTER)
+        retry.set_no_show_all(True)
+        retry.hide()
+        box.pack_start(retry, False, False, 0)
         stack.add_named(box, "loading")
 
         self.pack_start(stack, True, True, 0)
@@ -285,6 +294,7 @@ class PacksScreen(Gtk.Box):
         self._loader_stack = stack
         self._loader_spin = spin
         self._loader_note = note
+        self._loader_retry = retry
         return stack
 
     def is_loading(self):
@@ -296,6 +306,7 @@ class PacksScreen(Gtk.Box):
         if stack is None:
             return
         self._loader_note.set_text(text or "")
+        self._loader_retry.hide()
         self._loader_spin.show()
         stack.set_visible_child_name("loading")
         self._loader_spin.start()
@@ -309,17 +320,20 @@ class PacksScreen(Gtk.Box):
         if stack is None:
             return
         self._loader_spin.stop()
+        self._loader_retry.hide()
         stack.set_visible_child_name("content")
 
     def fail_load(self, text):
-        """Stay on the loading page with an explanation instead of empty cards."""
+        """Stay on the loading page with a reason and Retry, never empty cards."""
         stack = self._ensure_loader()
         if stack is None:
             return
         self._loader_spin.stop()
         self._loader_spin.hide()
         self._loader_note.set_text(text or "")
+        self._loader_retry.show()
         stack.set_visible_child_name("loading")
+        self._update_nav()
 
     def _version_done(self, info):
         self._version_busy = False

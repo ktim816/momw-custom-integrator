@@ -89,6 +89,13 @@ FIELDS = (
     ),
 )
 
+# Layout: equal-width pairs first; the remaining fields stay full width in
+# FIELDS order. Keys name settings entries, so the table stays the one source.
+FIELD_PAIRS = (
+    ("openmw_cfg", "customizations"),
+    ("mods_dir", "momw_cache_dir"),
+)
+
 TIPS = {
     "cfg": "Live OpenMW configuration. Its data= and content= lines define the base "
     "load order that everything else is merged into.",

@@ -1,10 +1,10 @@
-"""Step 1 - seven locations in a single column, built from one field table."""
+"""Step 1 - seven locations: two equal-width pairs, then three full-width rows."""
 
 from pathlib import Path
 
 from gi.repository import Gtk
 
-from gui.fields import FIELDS, TIPS
+from gui.fields import FIELD_PAIRS, FIELDS, TIPS
 from gui.widgets import (
     PathRow,
     button,
@@ -60,7 +60,19 @@ class PathsScreen(Gtk.Box):
             # Kept as named attributes so validation and auto-detect read as before.
             setattr(self, f.attr, row)
             self.rows[f.key] = row
-            fields.pack_start(row, False, False, 0)
+
+        for left, right in FIELD_PAIRS:
+            pair = hbox(spacing=10)
+            pair.set_homogeneous(True)
+            for key in (left, right):
+                self.rows[key].set_hexpand(True)
+                pair.pack_start(self.rows[key], True, True, 0)
+            fields.pack_start(pair, False, False, 0)
+        paired = {key for pair in FIELD_PAIRS for key in pair}
+        for f in FIELDS:
+            if f.key in paired:
+                continue
+            fields.pack_start(self.rows[f.key], False, False, 0)
             if f.bar == "mlox":
                 fields.pack_start(self._mlox_bar(app), False, False, 0)
             elif f.bar == "seeds":

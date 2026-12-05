@@ -254,6 +254,8 @@ class App:
         self._catalog_busy = True
         self._catalog_auto = auto
         seeds = [m.name for m in getattr(self, "packs", []) or [] if m.installed]
+        active = self.current_list()
+        targets = sorted(set(seeds) | ({active} if active else set()))
         screen = self.screens.get("packs")
         if screen is not None:
             screen.begin_fetch("Checking Modding-OpenMW.com...")
@@ -269,15 +271,16 @@ class App:
             GLib.idle_add(self._catalog_progress, text)
 
         def work():
-            result = version = None
+            result = None
             error = ""
             versions = {}
             try:
                 versions = pack_versions(self.settings["tools_pack"])
                 with momw_api.forced() if force else contextlib.nullcontext():
                     result = momw_api.refresh_catalog(seeds, force=force, progress=note)
-                    GLib.idle_add(self._catalog_progress, "Checking list version...")
-                    version = momw_api.update_status()
+                    GLib.idle_add(self._catalog_progress, "Checking list versions...")
+                    for slug in targets:
+                        momw_api.list_version(slug)
             except Exception as exc:
                 error = "%s: %s" % (type(exc).__name__, exc)
             try:
@@ -287,11 +290,11 @@ class App:
                 tool_flags.refresh(force=force)
             except Exception:
                 pass
-            GLib.idle_add(self._catalog_done, result, version, error, versions)
+            GLib.idle_add(self._catalog_done, result, error, versions)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _catalog_done(self, result, version=None, error="", versions=None):
+    def _catalog_done(self, result, error="", versions=None):
         auto = getattr(self, "_catalog_auto", False)
         self._catalog_auto = False
         self._catalog_busy = False
@@ -303,8 +306,6 @@ class App:
         screen = self.screens.get("packs")
         if screen is not None:
             screen.end_fetch()
-            if version:
-                screen.set_version_info(version)
         if result:
             self._packs_from_catalog()
             for m in self.packs:
@@ -1625,7 +1626,7 @@ class App:
         momw_api.mark_installed(pack)
         screen = self.screens.get("packs")
         if screen is not None and hasattr(screen, "_version_done"):
-            screen._version_done(momw_api.update_status(cached_only=True))
+            screen._version_done()
         self._after_select(self.session.select(pack))
         self.index_scope = "custom"
         self._packs_loaded = False

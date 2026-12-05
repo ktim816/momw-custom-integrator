@@ -82,10 +82,8 @@ class PacksScreen(Gtk.Box):
         self.selected = ""
         self._updating = False
         self._nav_enabled = True
-        # Shared list version indicator beside each Update button.
+        # Per-list version badge beside each Update button.
         self._badges = []
-        self._version_info = None
-        self._version_busy = False
 
         body = vbox(spacing=10)
         body.pack_start(bold("Choose Mod Pack"), False, False, 0)
@@ -223,27 +221,16 @@ class PacksScreen(Gtk.Box):
         box.connect("button-press-event", click)
         return box
 
-    # ---------- shared list version indicator ----------
-    def _update_badge(self):
-        """Warning chip beside Update when a newer shared list version exists."""
+    # ---------- per-list version indicator ----------
+    def _update_badge(self, pack):
+        """Warning chip beside Update when a newer version of THIS list exists."""
         label = Gtk.Label(xalign=0.0)
         label.set_no_show_all(True)
         label.hide()
+        label._badge_pack = pack
         self._badges.append(label)
         self._apply_badge(label)
-        self._kick_version_check()
         return label
-
-    def _kick_version_check(self):
-        """Cache only. The network read belongs to Check for updates."""
-        from momw_integrator import momw_api
-
-        try:
-            self._version_info = momw_api.update_status(cached_only=True) or {}
-        except Exception:
-            self._version_info = {}
-        for label in getattr(self, "_badges", []):
-            self._apply_badge(label)
 
     def _ensure_loader(self):
         """Move the whole screen into a Stack: content page and loading page.
@@ -335,10 +322,7 @@ class PacksScreen(Gtk.Box):
         stack.set_visible_child_name("loading")
         self._update_nav()
 
-    def _version_done(self, info):
-        self._version_busy = False
-        if info:
-            self._version_info = info
+    def _version_done(self, info=None):
         for badge in self._badges:
             self._apply_badge(badge)
         return False
@@ -447,13 +431,13 @@ class PacksScreen(Gtk.Box):
         self._card_theme_done = True
 
     def _apply_badge(self, label):
-        """Version chip beside Update when a newer shared list version exists.
+        """Version chip beside Update when a newer version of THIS list exists.
 
         No colour of its own: the chip inherits the card's text colour from the
         stylesheet, so it stays neutral and readable on every theme and on a
         selected card alike. Bold alone carries the emphasis.
         """
-        info = self._version_info or {}
+        info = momw_api.update_status(label._badge_pack, cached_only=True)
         if not info.get("available"):
             label.hide()
             return
@@ -462,7 +446,7 @@ class PacksScreen(Gtk.Box):
         label.set_markup("<b>%s available</b>" % GLib.markup_escape_text(version))
         date = (info.get("date") or "")[:10]
         label.set_tooltip_text(
-            "Mod lists were updated to %s%s. Run Update to bring this pack "
+            "This list was updated to %s%s. Run Update to bring this pack "
             "up to date." % (version, " on " + date if date else "")
         )
         label.show()
@@ -471,14 +455,6 @@ class PacksScreen(Gtk.Box):
         ensure_card_style(self)
         self._install_card_theme()
         self.listbox.get_style_context().add_class("pack-list")
-        # Read the verdict before any card is built. _version_info starts as None,
-        # so a card deciding on it would fall back to Update and only correct
-        # itself on the next populate - which is why the button used to change
-        # only after leaving step 2 and coming back. This is a cache-only read.
-        try:
-            self._version_info = momw_api.update_status(cached_only=True) or {}
-        except Exception:
-            self._version_info = self._version_info or {}
         self._updating = True
         for child in self.listbox.get_children():
             self.listbox.remove(child)
@@ -548,17 +524,20 @@ class PacksScreen(Gtk.Box):
                 )
                 acts.pack_start(done, False, False, 0)
             else:
+                tip = "Review umo flags, then Run"
+                if not known and info.get("error"):
+                    tip = "Site version unknown (%s). %s" % (info["error"], tip)
                 acts.pack_start(
                     button(
                         "Update",
                         lambda *_: self.app.update_pack(ml.name),
-                        tip="Review umo flags, then Run",
+                        tip=tip,
                     ),
                     False,
                     False,
                     0,
                 )
-                acts.pack_start(self._update_badge(), False, False, 0)
+                acts.pack_start(self._update_badge(ml.name), False, False, 0)
             acts.pack_start(spacer(), True, True, 0)
             acts.pack_start(
                 button(
@@ -589,31 +568,13 @@ class PacksScreen(Gtk.Box):
         return inner
 
     def mark_updated(self, name):
-        """Re-read the stamped version so the card reflects the finished update.
+        """Rebuild cards so the finished update's stamped version is reflected.
 
-        _after_pack_job calls mark_installed(), which writes the version into the
-        cache; the screen still holds the pre-update reading until it is fetched
-        again, so the button would otherwise stay on Update until the next check.
+        _after_pack_job calls mark_installed(), which writes the per-list version
+        into the cache; populate re-reads each card's verdict from that cache.
         """
-        from momw_integrator import momw_api
-
-        try:
-            self._version_info = momw_api.update_status(cached_only=True) or {}
-        except Exception:
-            pass
         if getattr(self.app, "packs", None):
             self.populate(self.app.packs)
-
-    def set_version_info(self, info):
-        """Fresh news from Check for updates; rebuild cards if the verdict flipped."""
-        info = info or {}
-        before = bool((self._version_info or {}).get("available"))
-        self._version_info = info
-        if bool(info.get("available")) != before and getattr(self.app, "packs", None):
-            self.populate(self.app.packs)
-            return
-        for label in getattr(self, "_badges", []):
-            self._apply_badge(label)
 
     def _hook_next_mode(self):
         """Follow selection and sensitivity without touching the existing handlers.

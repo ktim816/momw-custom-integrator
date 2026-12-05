@@ -1,10 +1,15 @@
-"""Cached catalog of Modding-OpenMW.com lists, plus the shared list version.
+"""Cached catalog of Modding-OpenMW.com lists, plus the per-list release version.
 
 Verified sources:
   /api/lists/<slug>                     ModDesc[]; entries carry on_lists[], so the
                                         union over one payload yields every slug
   /lists/                               HTML table: list name, description, mod count
-  gitlab /repository/tags               site release tags, e.g. 9.4.2
+  /lists/<slug>/changelog               HTML release sections; the first one is the
+                                        newest published version of THAT list
+
+The site's OpenAPI contract (/openapi.json) carries no version field in any schema
+and no changelog/release route, so the version can only come from the changelog
+HTML. It is per-list, not a shared site tag: each list has its own release history.
 
 /api/lists.json does not exist. The per-list payload has no name/description
 envelope, so those two fields come from the lists page.
@@ -17,6 +22,7 @@ Stdlib only, no authentication.
 """
 
 import argparse
+import codecs
 import contextlib
 import hashlib
 import html
@@ -25,7 +31,6 @@ import re
 import threading
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -39,8 +44,8 @@ BASE = "https://modding-openmw.com"
 BETA = "https://beta.modding-openmw.com"
 LIST_PATH = "/api/lists/{slug}"
 LISTS_PAGE = "/lists/"
-GITLAB_PROJECT = "modding-openmw/modding-openmw.com"
-GITLAB_TAGS = "https://gitlab.com/api/v4/projects/{project}/repository/tags"
+CHANGELOG_PATH = "/lists/{slug}/changelog"
+CHANGELOG_LIMIT = 256 * 1024
 CACHE_FILE = STATE_FILE.parent / "momw_api.json"
 TTL = CACHE_FOREVER
 VERSION_TTL = CACHE_FOREVER
@@ -52,6 +57,13 @@ _LIST_CARD = re.compile(
     r'\s*<div\s+class="listdesc">(.*?)</div>'
     r'\s*<div\s+class="listcount">\s*(\d+)\s*</div>',
     re.S,
+)
+
+_RELEASE_HEAD = re.compile(
+    r'<h3[^>]*>\s*Release:\s*<span[^>]*>\s*([0-9][0-9.]*)\s*</span>', re.I | re.S
+)
+_CL_DATE = re.compile(
+    r'<div\s+class="cl-date[^"]*">\s*([0-9]{4}-[0-9]{2}-[0-9]{2})\s*</div>', re.I
 )
 
 
@@ -164,51 +176,85 @@ def list_url(slug, base=None):
     return "%s/lists/%s/" % (_base(base).rstrip("/"), slug)
 
 
-# ---------- shared list version ----------
-def _base_version(tag):
-    """9.4.1-2 is a packaging revision of site version 9.4.1."""
-    return str(tag or "").split("-")[0].strip()
-
-
+# ---------- per-list release version ----------
 def _version_key(text):
     parts = re.findall(r"\d+", str(text or ""))
     return tuple(int(p) for p in parts) if parts else (0,)
 
 
-def _tags_url():
-    return (
-        GITLAB_TAGS.format(project=urllib.parse.quote(GITLAB_PROJECT, safe=""))
-        + "?order_by=updated&sort=desc&per_page=20"
+def changelog_url(slug, base=None):
+    return _base(base).rstrip("/") + CHANGELOG_PATH.format(slug=slug)
+
+
+def _parse_first_release(text):
+    """(version, date) of the FIRST release section; ("", "") when none.
+
+    The site orders releases newest-first, so the first <h3>Release: ...</h3> is
+    the latest published version. Never the last, never a string maximum.
+    """
+    m = _RELEASE_HEAD.search(text or "")
+    if not m:
+        return "", ""
+    d = _CL_DATE.search(text, m.end())
+    return m.group(1).strip(), (d.group(1) if d else "")
+
+
+def _read_changelog(url, limit=CHANGELOG_LIMIT):
+    """Stream the page in chunks, stopping at the first release or the cap.
+
+    The changelog is large (hundreds of entries); the newest release sits in the
+    first kilobytes, so an early stop avoids downloading the whole document.
+    """
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "text/html",
+            "Accept-Encoding": "identity",
+        },
     )
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    text = ""
+    read = 0
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        while read < limit:
+            chunk = resp.read(min(16384, limit - read))
+            if not chunk:
+                break
+            read += len(chunk)
+            text += decoder.decode(chunk)
+            if _parse_first_release(text)[0]:
+                break
+    text += decoder.decode(b"", final=True)
+    return text
 
 
-def site_version(force=False, cached_only=False):
-    """Newest site release tag: {version, tag, date}. Empty version on failure."""
-    url = _tags_url()
+def list_version(slug, force=False, cached_only=False, base=None):
+    """Newest published version of ONE list: {version, date, error}.
+
+    version "" means UNKNOWN (no badge); error carries the reason for a tooltip.
+    No fallback to GitLab tags: a missing or unparseable page is unknown, not a
+    lagging number from a different source.
+    """
+    url = changelog_url(slug, base)
     raw = _read_cache()
     entry = raw.get(url) or {}
     fresh = entry.get("at", 0) + VERSION_TTL > time.time()
-    if cached_only or (not force and fresh and "body" in entry):
-        tags = entry.get("body") or []
+    if cached_only or (not force and not _force_active() and "body" in entry and fresh):
+        body = entry.get("body") or ""
+        error = "" if "body" in entry else "changelog not cached"
     else:
         try:
-            tags = _get_json(url)
-        except (urllib.error.URLError, urllib.error.HTTPError, ValueError, OSError):
-            tags = entry.get("body") or []
-        else:
-            raw[url] = {"at": time.time(), "body": tags}
-            _write_cache(raw)
-    best = None
-    for tag in tags if isinstance(tags, list) else []:
-        name = tag.get("name") or ""
-        base = _base_version(name)
-        if not re.fullmatch(r"\d+(\.\d+)*", base):
-            continue
-        date = (tag.get("commit") or {}).get("created_at") or ""
-        rank = (_version_key(base), date)
-        if best is None or rank > best[0]:
-            best = (rank, {"version": base, "tag": name, "date": date})
-    return best[1] if best else {"version": "", "tag": "", "date": ""}
+            body = _read_changelog(url)
+        except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
+            return {"version": "", "date": "", "error": "%s: %s" % (url, exc)}
+        raw[url] = {"at": time.time(), "body": body}
+        _write_cache(raw)
+        error = ""
+    version, date = _parse_first_release(body)
+    if not version and not error:
+        error = "no release entry found in changelog"
+    return {"version": version, "date": date, "error": error}
 
 
 def installed_version(pack):
@@ -222,31 +268,34 @@ def installed_version(pack):
 
 
 def mark_installed(pack, version=None):
-    """Record the site version for one pack, leaving every other pack alone."""
+    """Record the list version for one pack, leaving every other pack alone."""
     raw = _read_cache()
     versions = raw.get("installed_versions") or {}
-    versions[pack] = str(version or site_version().get("version") or "")
+    versions[pack] = str(version or list_version(pack).get("version") or "")
     raw["installed_versions"] = versions
     _write_cache(raw)
     return versions[pack]
 
 
 def update_status(pack=None, force=False, cached_only=False):
-    """Per-pack verdict when a pack is named; remote-only snapshot otherwise.
+    """Per-pack verdict: the remote version is THAT list's published release.
 
-    With no pack the local version is unknown, so the result carries the site
-    version for the shared indicator and badge; the Update/Up-to-date decision
-    on a card always names its pack.
+    With no pack there is no single site version any more, so the remote is
+    unknown; the Update/Up-to-date decision on a card always names its pack.
     """
-    remote = site_version(force=force, cached_only=cached_only)
+    remote = (
+        list_version(pack, force=force, cached_only=cached_only)
+        if pack
+        else {"version": "", "date": "", "error": ""}
+    )
     local = installed_version(pack) if pack else ""
     got = remote.get("version") or ""
     return {
         "available": bool(got) and _version_key(got) > _version_key(local),
         "local": local,
         "remote": got,
-        "tag": remote.get("tag") or "",
         "date": remote.get("date") or "",
+        "error": remote.get("error") or "",
     }
 
 
@@ -494,8 +543,8 @@ def main():
         return
     status = update_status(args.slug, force=args.force)
     print(
-        "site version: %s (tag %s, %s)"
-        % (status["remote"] or "?", status["tag"] or "?", status["date"][:10])
+        "list version: %s (%s)"
+        % (status["remote"] or "?", status["date"][:10] or "unknown")
     )
     print(
         "local version: %s -> update available: %s"

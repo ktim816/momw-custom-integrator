@@ -66,6 +66,11 @@ class PackOutOfSyncError(RuntimeError):
 class PackSession:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
+        # The cfg reading behind the last sync verdict. The pack-card
+        # "configured" label reads this same data, so card and footer never
+        # disagree; None means no verdict has been computed yet (unknown),
+        # an empty list is a real reading of a cfg with no data paths.
+        self.last_cfg_data: list[str] | None = None
 
     @property
     def active_list(self) -> str:
@@ -84,6 +89,7 @@ class PackSession:
     def sync_status(self) -> SyncStatus:
         cfg_path = self._settings["openmw_cfg"] or str(config.OPENMW_CFG_PATH)
         cfg_data, _content = read_cfg(cfg_path)
+        self.last_cfg_data = cfg_data
         return evaluate_sync(self.active_list, cfg_data)
 
     def require_sync(self) -> SyncStatus:

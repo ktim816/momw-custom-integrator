@@ -810,24 +810,26 @@ class App:
         hook = getattr(screen, "refresh_rebuild_state", None)
         if callable(hook):
             hook()
+        states = getattr(screen, "refresh_pack_states", None)
+        if callable(states):
+            states()
 
     def custom_index_ready(self):
         """Custom plugin locations are known only after a scan has run."""
         return bool(self.custom_lists.cache.get("mods"))
 
     def pack_configured(self, pack):
-        """True when the pack already has data= entries. Works before the cfg
-        is read, using the baseline snapshot and a cached marker."""
+        """Configured verdict from the SAME cfg reading the footer's sync
+        verdict uses (session.last_cfg_data). None when no reading exists yet:
+        absence of evidence is unknown, never a guessed "not configured"."""
         ml = next((m for m in self.packs if m.name == pack), None)
         if not ml or not ml.root:
             return False
-        if self.cfg_data:
-            prefix = ml.root + os.sep
-            return any(p.startswith(prefix) for p in self.cfg_data)
-        snap = baseline_store.load(pack)
-        if snap and snap.get("data"):
-            return True
-        return pack in (self.settings.data.get("configured_packs") or [])
+        data = self.session.last_cfg_data
+        if data is None:
+            return None
+        prefix = ml.root + os.sep
+        return any(p.startswith(prefix) for p in data)
 
     def add_custom_pack(self, name, title=""):
         if not self.settings.add_custom_pack(name, title):

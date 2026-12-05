@@ -2116,9 +2116,12 @@ class App:
         self.run_task("Rejecting staged changes", work, done)
 
     def write_removes(self, remove_data, remove_content):
+        name = self.current_list()
+        if not name:
+            self.say("No pack selected - pick a list before writing removals.")
+            return None
         text = set_removes(
-            self.settings["customizations"], remove_data, remove_content,
-            self.current_list(),
+            self.settings["customizations"], remove_data, remove_content, name,
         )
         self._remove_data = list(remove_data)
         self._remove_content = list(remove_content)

@@ -23,40 +23,37 @@ def write_array(text, key, values):
     return body + "\n\n" + text
 
 
-def set_removes(path, remove_data, remove_content, list_name=None):
+def set_removes(path, remove_data, remove_content, list_name):
     """Rewrite removeData / removeContent in one pack's span only.
 
-    Searching the whole text always edited the first block, so changes staged for
-    a second pack landed in the first one. With list_name the matching
-    [[Customizations]] span is edited (or appended when absent); without it the
-    first block is edited, preserving legacy single-pack behaviour.
+    list_name is mandatory: the matching [[Customizations]] span is edited, or
+    appended when absent. An unnamed write used to fall back to the first block
+    (or to bare arrays over the whole text), guessing a pack the caller never
+    chose; it is refused instead.
     """
     from .toml_writer import _blocks
 
+    if not list_name:
+        raise ValueError("set_removes needs a pack name; refusing to guess a block")
     p = Path(path)
     text = p.read_text("utf-8", errors="replace") if p.is_file() else ""
     data = sorted(set(remove_data), key=str.lower)
     content = sorted(set(remove_content), key=str.lower)
 
     blocks = _blocks(text)
-    span = next((b for b in blocks if b[0] == list_name), None) if list_name else None
-    if span is None and not list_name:
-        span = blocks[0] if blocks else None
+    span = next((b for b in blocks if b[0] == list_name), None)
 
     if span is not None:
         _name, start, end = span
         chunk = write_array(text[start:end], "removeData", data)
         chunk = write_array(chunk, "removeContent", content)
         text = text[:start] + chunk + text[end:]
-    elif list_name:
+    else:
         prefix = text.rstrip() + "\n\n" if text.strip() else ""
         chunk = '[[Customizations]]\nlistName = "%s"\n' % list_name
         chunk = write_array(chunk, "removeData", data)
         chunk = write_array(chunk, "removeContent", content)
         text = prefix + chunk
-    else:
-        text = write_array(text, "removeData", data)
-        text = write_array(text, "removeContent", content)
     commit_toml(path, text)
     return text
 

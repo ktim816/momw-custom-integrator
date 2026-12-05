@@ -106,14 +106,18 @@ def _merge_removals(text, key, values, list_name=None):
 
 def build_toml(
     grouped_data, grouped_plugins, unresolved, remove_data=(), remove_content=(),
-    list_name=None
+    *, list_name
 ):
     """Rewrite one pack's insert section; every other pack's text is untouched.
 
     Hard [NearEnd] base entries cannot be moved by an insert block, so they are
     removed and written back at the tail. Those removals merge into that pack's
     existing arrays; everything the user wrote stays.
+
+    list_name is mandatory: an unnamed write used to guess the first block.
     """
+    if not list_name:
+        raise ValueError("build_toml needs a pack name; refusing to guess a block")
     if TOML_PATH.exists():
         with open(TOML_PATH, "r", encoding="utf-8") as f:
             text = f.read()
@@ -121,16 +125,13 @@ def build_toml(
         text = ""
 
     blocks = _blocks(text)
-    span = next((b for b in blocks if b[0] == list_name), None) if list_name else None
-    if span is None and not list_name:
-        span = _pick_span(blocks, None)
+    span = next((b for b in blocks if b[0] == list_name), None)
 
     if span is None:
         prefix = text.rstrip() + "\n\n" if text.strip() else ""
         text = prefix
         start = end = len(prefix)
-        chunk = '[[Customizations]]\nlistName = "%s"\n' % (
-            list_name or "expanded-vanilla")
+        chunk = '[[Customizations]]\nlistName = "%s"\n' % list_name
     else:
         _name, start, end = span
         chunk = _strip_chunk(text[start:end])

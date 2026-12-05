@@ -508,17 +508,18 @@ def fetch_text(path, base=None, force=False, ttl=TTL):
 _LIST_TITLE = re.compile(
     r'<div\s+class="listtitle">\s*<a[^>]*href="/lists/([^"/]+)/?"', re.I
 )
+# Narrow on purpose: pack descriptions mention other OpenMW versions, only
+# the requirement banner ("Our lists now require OpenMW X.Y") may match.
+_REQUIRED_OPENMW = re.compile(r"now\s+require\s+OpenMW\s+(\d+)\.(\d+)", re.I)
 
 
-def page_meta(base=None, force=False):
-    """slug -> {name, description, mod_count} from the lists index.
+def parse_required(body):
+    """The engine requirement from the lists index banner, or None."""
+    m = _REQUIRED_OPENMW.search(body or "")
+    return "%s.%s" % (m.group(1), m.group(2)) if m else None
 
-    One 11 KB document carries every field the pack cards show. Zero parsed
-    rows is a FAILURE, never an empty catalog, and so is a row count that
-    disagrees with the title rows the page declares: both raise ApiError so
-    the loading state keeps the reason and Retry.
-    """
-    body = fetch_text("/lists/", base=_base(base), force=force, ttl=CATALOG_TTL)
+
+def _meta_from_body(body):
     out = {}
     for slug, name, desc, count in _LIST_CARD.findall(body or ""):
         if slug == "add":
@@ -542,6 +543,19 @@ def page_meta(base=None, force=False):
     return out
 
 
+def page_meta(base=None, force=False):
+    """slug -> {name, description, mod_count} from the lists index.
+
+    One 11 KB document carries every field the pack cards show. Zero parsed
+    rows is a FAILURE, never an empty catalog, and so is a row count that
+    disagrees with the title rows the page declares: both raise ApiError so
+    the loading state keeps the reason and Retry.
+    """
+    return _meta_from_body(
+        fetch_text("/lists/", base=_base(base), force=force, ttl=CATALOG_TTL)
+    )
+
+
 def refresh_catalog(seeds, base=None, force=False, progress=None):
     """Build the catalog from the index alone; heavy payloads only as a fallback.
 
@@ -560,7 +574,10 @@ def refresh_catalog(seeds, base=None, force=False, progress=None):
 
     if progress:
         progress(0, 1, "list index")
-    meta = page_meta(base=base, force=force)
+    # One document read feeds both the catalog and the engine requirement.
+    body = fetch_text(LISTS_PAGE, base=base, force=force, ttl=CATALOG_TTL)
+    meta = _meta_from_body(body)
+    required = parse_required(body)
 
     entries = {}
     for slug, page in meta.items():
@@ -609,7 +626,11 @@ def refresh_catalog(seeds, base=None, force=False, progress=None):
             kept["stale"] = True
             entries[slug] = kept
 
-    raw[key] = {"at": time.time(), "entries": entries}
+    raw[key] = {
+        "at": time.time(),
+        "entries": entries,
+        "required_openmw": required or "",
+    }
     _write_cache(raw)
     return entries
 
@@ -628,6 +649,21 @@ def catalog(base=None):
 def catalog_age(base=None):
     entry = _read_cache().get(catalog_key(base)) or {}
     return time.time() - entry.get("at", 0) if entry.get("at") else None
+
+
+def required_version(base=None):
+    """The site's OpenMW requirement cached with the catalog; None = unknown.
+
+    A catalog written before the field existed falls back to the already
+    cached index body - still no network. Absence is never a verdict.
+    """
+    base = _base(base)
+    raw = _read_cache()
+    text = (raw.get(catalog_key(base)) or {}).get("required_openmw")
+    if text is None:
+        body = (raw.get(base.rstrip("/") + LISTS_PAGE) or {}).get("body")
+        text = parse_required(body)
+    return text or None
 
 
 def info_for(slug, base=None):

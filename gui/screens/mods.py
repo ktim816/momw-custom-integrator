@@ -206,8 +206,9 @@ class ModsScreen(ModsView, Gtk.Box):
         self._pack_args = (name, configured, can_run, can_update)
         self.configured = configured
         gate = self._nav_enabled
-        # Engine veto (brief 24): NO configurator run may bypass the step-2 ban.
-        blocked = self.app.openmw_gate() == "block"
+        # Engine veto (brief 24): NO configurator run may bypass the step-2 ban;
+        # pending holds the buttons until the check settles.
+        blocked = self.app.openmw_gate() in ("block", "pending")
         self.baseline_btn.set_sensitive(gate and bool(name and can_run) and not blocked)
         self.rebuild_btn.set_sensitive(gate and bool(name and can_run) and not blocked)
         self.configure_btn.set_sensitive(gate and bool(name and can_run) and not blocked)

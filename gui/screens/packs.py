@@ -727,29 +727,32 @@ class PacksScreen(Gtk.Box):
         self._sync_next_mode()
 
     def refresh_openmw_bar(self):
-        """Two-tier engine bar (brief 24): red blocks, yellow only warns.
+        """Four-state engine bar (brief 24, owner amendment): pending is neutral.
 
-        Red demands a confident old comparison and offers Check again; every
-        unknown is a closable yellow warning. While the first probe is still
-        in flight the header carries the progress and no bar flashes. The
-        veto re-gates navigation HERE, above the debt swap: _update_nav reads
-        the verdict and _sync_next_mode copies it to Refresh Config.
+        pending = a check is in flight or not requested yet: neutral OTHER, no
+        close, no yellow - never a false alarm at startup. failed = a settled
+        check produced no number: closable yellow WARNING with the reason.
+        block = confident installed < required: red ERROR with Check again.
+        ok = no bar. The veto re-gates navigation HERE, above the debt swap.
         """
         app = self.app
         gate = app.openmw_gate()
         probe = getattr(app, "_openmw_probe", None)
-        checking = probe is None and (
-            getattr(app, "_openmw_busy", False)
-            or getattr(app, "_catalog_busy", False)
-        )
         req = momw_api.required_version()
-        dismissed = gate == "warn" and getattr(app, "_openmw_dismissed", None) == (
-            req or "unknown"
+        dismissed = (
+            gate == "failed"
+            and bool(req)
+            and getattr(app, "_openmw_dismissed", None) == req
         )
-        if gate == "ok" or checking or dismissed:
+        if gate == "ok" or dismissed:
             self.openmw_bar.hide()
         else:
-            if gate == "block":
+            if gate == "pending":
+                self.openmw_bar.set_message_type(Gtk.MessageType.OTHER)
+                self.openmw_bar_label.set_text("Checking OpenMW version...")
+                self.openmw_bar.set_tooltip_text(None)
+                self.openmw_bar.set_show_close_button(False)
+            elif gate == "block":
                 inst = (probe or {}).get("version")
                 self.openmw_bar.set_message_type(Gtk.MessageType.ERROR)
                 self.openmw_bar_label.set_text(
@@ -850,11 +853,14 @@ class PacksScreen(Gtk.Box):
 
     def _update_nav(self):
         ok = bool(self.selected and self.installed.get(self.selected))
-        blocked = self.app.openmw_gate() == "block"
+        gate = self.app.openmw_gate()
+        blocked = gate in ("block", "pending")
         self.next_btn.set_sensitive(self._nav_enabled and ok and not blocked)
         tip = step_tip(2) if ok else step_tip(2) + " - select an installed mod pack first"
-        if blocked:
+        if gate == "block":
             tip = "The beta site requires a newer OpenMW - see the bar above."
+        elif gate == "pending":
+            tip = "Checking the OpenMW version required by the beta site..."
         self.next_btn.set_tooltip_text(tip)
 
     def set_index_status(self, text):

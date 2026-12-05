@@ -665,6 +665,19 @@ def required_version(base=None):
     return text or None
 
 
+def requirement_fetched(base=None):
+    """True when this site's index was fetched at all (catalog or body cached).
+
+    Lets the GUI tell "not requested yet" (pending) from "fetched but the
+    banner did not parse" (failed), the brief-29 badge distinction.
+    """
+    base = _base(base)
+    raw = _read_cache()
+    return bool(raw.get(catalog_key(base))) or bool(
+        raw.get(base.rstrip("/") + LISTS_PAGE)
+    )
+
+
 def info_for(slug, base=None):
     """One cached entry, or {} when the slug was never seen."""
     return catalog(base).get(slug) or {}

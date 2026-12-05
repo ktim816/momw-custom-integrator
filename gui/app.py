@@ -93,6 +93,9 @@ class App:
         self._openmw_probe = None
         self._openmw_busy = False
         self._openmw_dismissed = None
+        self._openmw_settled = False
+        self._openmw_deadline_src = None
+        self._openmw_deadline_ms = 30000
         self._custom_auto_scanned = False
         self._sorting = False
         self._tasking = False
@@ -338,13 +341,19 @@ class App:
                 GLib.idle_add(self._catalog_progress, "Checking OpenMW version...")
                 if bar:
                     GLib.idle_add(self._set_progress, 0.99, "Checking OpenMW version...")
-                version, raw, omw_error = openmw_version.probe()
+                GLib.idle_add(self._openmw_begin, ogen)
+                try:
+                    version, raw, omw_error = openmw_version.probe()
+                except Exception as exc:
+                    version, raw, omw_error = None, "", "version check failed: %s" % exc
                 GLib.idle_add(self._openmw_done, ogen, version, raw, omw_error)
             GLib.idle_add(
                 self._catalog_done, result, error, versions, version_errors, gen
             )
 
         threading.Thread(target=work, daemon=True).start()
+        if base == momw_api.BETA:
+            self._refresh_openmw_gate()
 
     def _version_stage(self, gen, slug, status, done, total, error):
         """One version request's state: badge text, header note, progress bar."""
@@ -378,6 +387,8 @@ class App:
         self._catalog_auto = False
         self._catalog_busy = False
         stale = gen is not None and gen != self._catalog_gen
+        if not stale:
+            self._openmw_settled = True
         if self._catalog_bar:
             self._catalog_bar = False
             self._finish_progress()
@@ -574,6 +585,7 @@ class App:
         self._catalog_gen += 1
         self._openmw_gen += 1
         self._version_state = {}
+        self._openmw_settled = False
         # Beta OFF unblocks at once, before any fetch.
         self._refresh_openmw_gate()
         screen = self.screens.get("packs")
@@ -585,7 +597,7 @@ class App:
                 screen.populate(self.packs)
                 screen.set_index_status(self.custom_summary())
             self._say_pack_state()
-            self._openmw_probe_async()
+            self._openmw_probe_async(force=True)
             if getattr(self, "_catalog_busy", False):
                 self._site_switch_pending = True
                 return
@@ -607,12 +619,12 @@ class App:
 
     # ---------- OpenMW engine gate (brief 24) ----------
     def openmw_gate(self):
-        """Two-tier engine verdict on the ACTIVE site: ok | warn | block.
+        """Four-state engine verdict on the ACTIVE site: ok|pending|failed|block.
 
-        Block demands two confident numbers under beta; every unknown is a
-        warning that blocks nothing. Release is always ok. The requirement is
-        read for the CURRENT site, so a stale probe can never impose another
-        site's requirement.
+        pending = not checked yet (requirement unfetched or probe in flight);
+        failed = a settled check could not produce a number; block = confident
+        installed < required. Only block vetoes; pending holds the buttons
+        until the check settles, failed never blocks. Release is always ok.
         """
         from momw_integrator import momw_api, openmw_version
 
@@ -620,12 +632,33 @@ class App:
             return "ok"
         required = openmw_version.parse_installed(momw_api.required_version())
         if required is None:
-            return "warn"
+            if momw_api.requirement_fetched():
+                return "failed"
+            if self._openmw_busy or getattr(self, "_catalog_busy", False):
+                return "pending"
+            return "pending" if not self._openmw_settled else "failed"
         probe = self._openmw_probe
-        installed = probe.get("version") if probe else None
+        if probe is None or self._openmw_busy:
+            return "pending"
+        installed = probe.get("version")
         if installed is None:
-            return "warn"
+            return "failed"
         return "block" if installed < required else "ok"
+
+    def _openmw_veto_ok(self):
+        """Entrance guarantee: no configurator run under the engine veto.
+
+        Button sensitivity is UX; this predicate is the guarantee, so a future
+        dialog cannot bypass the ban the way configure_btn and the post-Apply
+        prompt did. Pattern: _preflight_ok.
+        """
+        if self.openmw_gate() == "block":
+            self.say(
+                "Blocked: the beta site requires a newer OpenMW - update it, "
+                "then Check again on step 2."
+            )
+            return False
+        return True
 
     def _refresh_openmw_gate(self):
         screen = self.screens.get("packs")
@@ -633,11 +666,44 @@ class App:
             screen.refresh_openmw_bar()
         self._sync_actions()
 
+    def _openmw_begin(self, gen):
+        """Mark the probe in flight and arm its deadline (main thread)."""
+        if gen != self._openmw_gen:
+            return False
+        self._openmw_busy = True
+        self.busy(True, "openmw")
+        self._catalog_say("Checking OpenMW version...")
+        if self._openmw_deadline_src is not None:
+            GLib.source_remove(self._openmw_deadline_src)
+        self._openmw_deadline_src = GLib.timeout_add(
+            self._openmw_deadline_ms, self._openmw_deadline, gen
+        )
+        self._refresh_openmw_gate()
+        return False
+
+    def _openmw_deadline(self, gen):
+        """The probe died silently: force a failed outcome, release the buttons."""
+        self._openmw_deadline_src = None
+        if gen != self._openmw_gen:
+            return False
+        if self._openmw_probe is not None and not self._openmw_busy:
+            return False
+        self._openmw_busy = False
+        self.busy(False, "openmw")
+        self._catalog_say("")
+        self._openmw_probe = {
+            "version": None,
+            "raw": "",
+            "error": "OpenMW version check timed out",
+        }
+        self._refresh_openmw_gate()
+        return False
+
     def _openmw_probe_async(self, force=False):
         """Session-cached engine probe off the UI thread.
 
         The catalog worker probes under beta itself; this covers Check again
-        and a warm site switch. A revoked generation drops its answer.
+        and a site switch. A revoked generation drops its answer.
         """
         from momw_integrator import openmw_version
 
@@ -648,13 +714,14 @@ class App:
             return
         if self._openmw_busy or getattr(self, "_catalog_busy", False):
             return
-        self._openmw_busy = True
-        self.busy(True, "openmw")
-        self._catalog_say("Checking OpenMW version...")
         gen = self._openmw_gen
+        self._openmw_begin(gen)
 
         def work():
-            version, raw, error = openmw_version.probe()
+            try:
+                version, raw, error = openmw_version.probe()
+            except Exception as exc:
+                version, raw, error = None, "", "version check failed: %s" % exc
             GLib.idle_add(self._openmw_done, gen, version, raw, error)
 
         threading.Thread(target=work, daemon=True).start()
@@ -665,16 +732,27 @@ class App:
         self.busy(False, "openmw")
         if gen != self._openmw_gen:
             return False
+        if self._openmw_deadline_src is not None:
+            GLib.source_remove(self._openmw_deadline_src)
+            self._openmw_deadline_src = None
         self._catalog_say("")
         self._openmw_probe = {"version": version, "raw": raw, "error": error}
         self._refresh_openmw_gate()
         return False
 
     def dismiss_openmw_warning(self):
-        """Closing the yellow bar is remembered per requirement key."""
+        """Remember a closed yellow bar per requirement key.
+
+        Never record during pending or with an unknown key: an "unknown"
+        dismissal would suppress a future real bar.
+        """
         from momw_integrator import momw_api
 
-        self._openmw_dismissed = momw_api.required_version() or "unknown"
+        if self.openmw_gate() == "pending":
+            return
+        key = momw_api.required_version()
+        if key:
+            self._openmw_dismissed = key
 
     def check_openmw_again(self):
         self._openmw_probe_async(force=True)
@@ -1700,6 +1778,8 @@ class App:
             self.say("Select a mod pack on step 2 first.")
             self.goto("packs")
             return
+        if not self._openmw_veto_ok():
+            return
         if not self._require("configurator", "momw-configurator"):
             return
         if not self._preflight_ok(pack, allow_missing=True):
@@ -1787,6 +1867,8 @@ class App:
         if not pack:
             self.say("Select a mod pack on step 2 first.")
             self.goto("packs")
+            return
+        if not self._openmw_veto_ok():
             return
         if not self._require("configurator", "momw-configurator"):
             return

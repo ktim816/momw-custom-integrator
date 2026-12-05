@@ -216,7 +216,7 @@ class RebuildPromptDialog(Gtk.Dialog):
         self.add_action_widget(later, Gtk.ResponseType.CANCEL)
         self.add_action_widget(run, Gtk.ResponseType.OK)
         # Engine veto (brief 24): the post-Apply prompt is a configurator run too.
-        if app.openmw_gate() == "block":
+        if app.openmw_gate() in ("block", "pending"):
             run.set_sensitive(False)
             run.set_tooltip_text("The beta site requires a newer OpenMW - see step 2.")
 

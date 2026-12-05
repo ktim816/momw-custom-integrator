@@ -71,7 +71,7 @@ def active_pack(cfg_data):
             name = c["listName"]
             break
     if not name:
-        name = settings["active_list"] or "expanded-vanilla"
+        name = settings["active_list"] or ""
     mods_dir = settings["mods_dir"] or str(discovery.guess_mwmods(cfg_data) or "")
     root = os.path.join(mods_dir, name) if mods_dir else ""
     return name, mods_dir, root
@@ -435,6 +435,10 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     _cfg_data, _cfg_content = read_cfg(OPENMW_CFG_PATH)
     _cfg_pack, _mods_dir, _root = active_pack(_cfg_data)
     pack_name = target_list() or _cfg_pack
+    if not pack_name:
+        raise ValueError(
+            "No pack selected: cannot write customizations without a list name"
+        )
     # removeData is a pack-relative fragment; write generated removals relative
     # to the SELECTED pack root, not as absolute cfg paths (data_relocate debt).
     pack_root = os.path.join(_mods_dir, pack_name) if _mods_dir else _root

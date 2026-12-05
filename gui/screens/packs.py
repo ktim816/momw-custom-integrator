@@ -171,6 +171,7 @@ class PacksScreen(Gtk.Box):
 
         url = momw_api.list_url(ml.name)
         label = Gtk.Label(xalign=0.0)
+        label.get_style_context().add_class("pack-title")
         label.set_markup(self._title_markup(ml, False))
         label.set_tooltip_text(url)
         box = Gtk.EventBox()
@@ -227,6 +228,7 @@ class PacksScreen(Gtk.Box):
     def _update_badge(self, pack):
         """Version chip beside Update for THIS list, under the pair rule."""
         label = Gtk.Label(xalign=0.0)
+        label.get_style_context().add_class("pack-badge")
         label.set_no_show_all(True)
         label.hide()
         label._badge_pack = pack
@@ -362,13 +364,13 @@ class PacksScreen(Gtk.Box):
         """Hover and selection are painted by the card, never by the row.
 
         The row is stripped to a transparent, padding-free box so its hover fill
-        cannot spill past the card outline. Card labels are re-asserted with the
-        .pack-list prefix because the theme's row:selected label rule outranks a
-        bare .pack-card selector - but that rule also reaches the labels inside
-        buttons, and an explicit label colour beats inheritance from the button.
-        Suggested and destructive actions therefore get their own rules, matching
-        what Next uses outside the card. The version badge has no rule of its own:
-        it inherits the card text colour.
+        cannot spill past the card outline. The theme's row:selected label rule
+        outranks a bare .pack-card selector, so card text is re-asserted with the
+        .pack-list prefix - but ONLY by class (title, dim, badge, button), never
+        a general .pack-card label rule, which once reached the button labels and
+        made Remove/Install dark. The version badge owns its colour: neutral on a
+        selected card (the selection foreground), semantic warn otherwise.
+        Suggested and destructive actions keep their own rules, matching Next.
         """
         if getattr(self, "_card_theme_done", False):
             return
@@ -409,15 +411,24 @@ class PacksScreen(Gtk.Box):
         .pack-list row:selected:hover .pack-card {
             background-color: mix(@theme_selected_bg_color, @theme_base_color, 0.26);
         }
-        .pack-list row .pack-card label {
+        .pack-list row .pack-card .pack-title {
             color: @theme_fg_color;
         }
         .pack-list row .pack-card .dim-label {
             color: alpha(@theme_fg_color, 0.62);
             opacity: 1;
         }
+        .pack-list row .pack-card button label {
+            color: @theme_fg_color;
+        }
+        .pack-list row .pack-card label.pack-badge {
+            color: @theme_fg_color;
+        }
         .pack-list row .pack-card label.pack-badge-warn {
             color: @warning_color;
+        }
+        .pack-list row:selected .pack-card label.pack-badge-warn {
+            color: @theme_selected_fg_color;
         }
         .pack-list row .pack-card button.suggested-action label,
         .pack-list row .pack-card button.destructive-action label {

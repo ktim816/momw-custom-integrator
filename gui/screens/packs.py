@@ -98,6 +98,21 @@ class PacksScreen(Gtk.Box):
             False,
             0,
         )
+        # Engine requirement bar (brief 24): the engine, not a list version.
+        self.openmw_bar = Gtk.InfoBar()
+        self.openmw_bar.set_no_show_all(True)
+        self.openmw_bar_label = Gtk.Label(xalign=0.0)
+        self.openmw_bar_label.set_line_wrap(True)
+        self.openmw_bar.get_content_area().pack_start(
+            self.openmw_bar_label, False, False, 0
+        )
+        self.openmw_check = self.openmw_bar.add_button("Check again", 1)
+        self.openmw_check.set_tooltip_text(
+            "Run openmw --version again after updating the engine"
+        )
+        self.openmw_bar.connect("response", self._openmw_bar_response)
+        body.pack_start(self.openmw_bar, False, False, 0)
+
         self.listbox = Gtk.ListBox()
         self.listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.listbox.set_activate_on_single_click(True)
@@ -711,6 +726,67 @@ class PacksScreen(Gtk.Box):
         """Public re-check, for the app to call after a disk change lands."""
         self._sync_next_mode()
 
+    def refresh_openmw_bar(self):
+        """Two-tier engine bar (brief 24): red blocks, yellow only warns.
+
+        Red demands a confident old comparison and offers Check again; every
+        unknown is a closable yellow warning. While the first probe is still
+        in flight the header carries the progress and no bar flashes. The
+        veto re-gates navigation HERE, above the debt swap: _update_nav reads
+        the verdict and _sync_next_mode copies it to Refresh Config.
+        """
+        app = self.app
+        gate = app.openmw_gate()
+        probe = getattr(app, "_openmw_probe", None)
+        checking = probe is None and (
+            getattr(app, "_openmw_busy", False)
+            or getattr(app, "_catalog_busy", False)
+        )
+        req = momw_api.required_version()
+        dismissed = gate == "warn" and getattr(app, "_openmw_dismissed", None) == (
+            req or "unknown"
+        )
+        if gate == "ok" or checking or dismissed:
+            self.openmw_bar.hide()
+        else:
+            if gate == "block":
+                inst = (probe or {}).get("version")
+                self.openmw_bar.set_message_type(Gtk.MessageType.ERROR)
+                self.openmw_bar_label.set_text(
+                    "MOMW now requires OpenMW %s, found %d.%d. Update OpenMW, "
+                    "then check again." % (req, inst[0], inst[1])
+                )
+                self.openmw_bar.set_tooltip_text(None)
+                self.openmw_bar.set_show_close_button(False)
+            else:
+                self.openmw_bar.set_message_type(Gtk.MessageType.WARNING)
+                if req:
+                    text = (
+                        "MOMW now requires OpenMW %s, but the installed version "
+                        "could not be determined." % req
+                    )
+                else:
+                    text = (
+                        "Could not determine the OpenMW version required by the "
+                        "beta site."
+                    )
+                self.openmw_bar_label.set_text(text)
+                self.openmw_bar.set_tooltip_text((probe or {}).get("error") or None)
+                self.openmw_bar.set_show_close_button(True)
+            # no_show_all: show_all() would skip the bar, show it explicitly.
+            self.openmw_bar.show()
+            self.openmw_bar_label.show()
+            self.openmw_check.set_visible(gate == "block")
+        self._update_nav()
+        self._sync_next_mode()
+
+    def _openmw_bar_response(self, bar, response):
+        if response == Gtk.ResponseType.CLOSE:
+            self.app.dismiss_openmw_warning()
+            bar.hide()
+        elif response == 1:
+            self.app.check_openmw_again()
+
     def _sync_next_mode(self):
         """Swap Next for Refresh Config while a rebuild is owed and unsucceeded.
 
@@ -774,10 +850,12 @@ class PacksScreen(Gtk.Box):
 
     def _update_nav(self):
         ok = bool(self.selected and self.installed.get(self.selected))
-        self.next_btn.set_sensitive(self._nav_enabled and ok)
-        self.next_btn.set_tooltip_text(
-            step_tip(2) if ok else step_tip(2) + " - select an installed mod pack first"
-        )
+        blocked = self.app.openmw_gate() == "block"
+        self.next_btn.set_sensitive(self._nav_enabled and ok and not blocked)
+        tip = step_tip(2) if ok else step_tip(2) + " - select an installed mod pack first"
+        if blocked:
+            tip = "The beta site requires a newer OpenMW - see the bar above."
+        self.next_btn.set_tooltip_text(tip)
 
     def set_index_status(self, text):
         self.index_info.set_text(text)

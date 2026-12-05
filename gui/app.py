@@ -89,6 +89,10 @@ class App:
         self._version_state = {}
         self._catalog_gen = 0
         self._catalog_bar = False
+        self._openmw_gen = 0
+        self._openmw_probe = None
+        self._openmw_busy = False
+        self._openmw_dismissed = None
         self._custom_auto_scanned = False
         self._sorting = False
         self._tasking = False
@@ -253,7 +257,7 @@ class App:
         pinned base travel with the job: a site switch mid-flight revokes its
         UI rights, and its fetches never drift to the newly chosen site.
         """
-        from momw_integrator import momw_api
+        from momw_integrator import momw_api, openmw_version
 
         if getattr(self, "_catalog_busy", False):
             if force:
@@ -264,6 +268,7 @@ class App:
         self._catalog_bar = bar
         self._catalog_gen += 1
         gen = self._catalog_gen
+        ogen = self._openmw_gen
         base = momw_api.current_base()
         seeds = [m.name for m in getattr(self, "packs", []) or [] if m.installed]
         screen = self.screens.get("packs")
@@ -329,6 +334,12 @@ class App:
                 tool_flags.refresh(force=force)
             except Exception:
                 pass
+            if base == momw_api.BETA:
+                GLib.idle_add(self._catalog_progress, "Checking OpenMW version...")
+                if bar:
+                    GLib.idle_add(self._set_progress, 0.99, "Checking OpenMW version...")
+                version, raw, omw_error = openmw_version.probe()
+                GLib.idle_add(self._openmw_done, ogen, version, raw, omw_error)
             GLib.idle_add(
                 self._catalog_done, result, error, versions, version_errors, gen
             )
@@ -561,7 +572,10 @@ class App:
         from momw_integrator import momw_api
 
         self._catalog_gen += 1
+        self._openmw_gen += 1
         self._version_state = {}
+        # Beta OFF unblocks at once, before any fetch.
+        self._refresh_openmw_gate()
         screen = self.screens.get("packs")
         base = momw_api.current_base()
         if momw_api.catalog(base):
@@ -571,6 +585,7 @@ class App:
                 screen.populate(self.packs)
                 screen.set_index_status(self.custom_summary())
             self._say_pack_state()
+            self._openmw_probe_async()
             if getattr(self, "_catalog_busy", False):
                 self._site_switch_pending = True
                 return
@@ -589,6 +604,80 @@ class App:
     def refresh_catalog_now(self):
         """Header menu action: fetch again regardless of cache freshness."""
         self._refresh_catalog_async(force=True)
+
+    # ---------- OpenMW engine gate (brief 24) ----------
+    def openmw_gate(self):
+        """Two-tier engine verdict on the ACTIVE site: ok | warn | block.
+
+        Block demands two confident numbers under beta; every unknown is a
+        warning that blocks nothing. Release is always ok. The requirement is
+        read for the CURRENT site, so a stale probe can never impose another
+        site's requirement.
+        """
+        from momw_integrator import momw_api, openmw_version
+
+        if not self.settings["use_beta_site"]:
+            return "ok"
+        required = openmw_version.parse_installed(momw_api.required_version())
+        if required is None:
+            return "warn"
+        probe = self._openmw_probe
+        installed = probe.get("version") if probe else None
+        if installed is None:
+            return "warn"
+        return "block" if installed < required else "ok"
+
+    def _refresh_openmw_gate(self):
+        screen = self.screens.get("packs")
+        if screen is not None:
+            screen.refresh_openmw_bar()
+        self._sync_actions()
+
+    def _openmw_probe_async(self, force=False):
+        """Session-cached engine probe off the UI thread.
+
+        The catalog worker probes under beta itself; this covers Check again
+        and a warm site switch. A revoked generation drops its answer.
+        """
+        from momw_integrator import openmw_version
+
+        if not self.settings["use_beta_site"]:
+            return
+        if self._openmw_probe is not None and not force:
+            self._refresh_openmw_gate()
+            return
+        if self._openmw_busy or getattr(self, "_catalog_busy", False):
+            return
+        self._openmw_busy = True
+        self.busy(True, "openmw")
+        self._catalog_say("Checking OpenMW version...")
+        gen = self._openmw_gen
+
+        def work():
+            version, raw, error = openmw_version.probe()
+            GLib.idle_add(self._openmw_done, gen, version, raw, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _openmw_done(self, gen, version, raw, error):
+        # A revoked answer still ends the thread: clear busy, touch nothing else.
+        self._openmw_busy = False
+        self.busy(False, "openmw")
+        if gen != self._openmw_gen:
+            return False
+        self._catalog_say("")
+        self._openmw_probe = {"version": version, "raw": raw, "error": error}
+        self._refresh_openmw_gate()
+        return False
+
+    def dismiss_openmw_warning(self):
+        """Closing the yellow bar is remembered per requirement key."""
+        from momw_integrator import momw_api
+
+        self._openmw_dismissed = momw_api.required_version() or "unknown"
+
+    def check_openmw_again(self):
+        self._openmw_probe_async(force=True)
 
     def _auto_update_check(self):
         """One silent cache-first update check per session, after the first frame."""

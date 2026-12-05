@@ -295,6 +295,9 @@ class App:
         auto = getattr(self, "_catalog_auto", False)
         self._catalog_auto = False
         self._catalog_busy = False
+        if getattr(self, "_site_switch_pending", False):
+            self._site_switch_pending = False
+            GLib.idle_add(self.apply_site_switch)
         self._catalog_say("")
         self.busy(False, "catalog")
         screen = self.screens.get("packs")
@@ -410,6 +413,13 @@ class App:
 
         from gui.icons import ICON_PIXELS, decorate_menu_item
 
+        settings_item = Gtk.MenuItem(label="Settings")
+        settings_item.set_tooltip_text(
+            "Global preferences: the Use beta site switch for the catalog "
+            "and the tools"
+        )
+        settings_item.connect("activate", lambda *_: self.open_settings())
+        decorate_menu_item(settings_item)
         item = Gtk.MenuItem(label="Check for updates")
         item.set_tooltip_text(
             "Fetch list names, descriptions, mod counts and the shared list "
@@ -425,6 +435,7 @@ class App:
         custom_item.connect("activate", lambda *_: self.scan_custom_mods())
         decorate_menu_item(custom_item)
         menu = Gtk.Menu()
+        menu.append(settings_item)
         menu.append(item)
         menu.append(custom_item)
         menu.show_all()
@@ -446,6 +457,30 @@ class App:
 
         screen.check_item = item
         self._check_placed = True
+
+    def open_settings(self):
+        from gui.screens.settings import SettingsDialog
+
+        dlg = SettingsDialog(self)
+        dlg.run()
+        dlg.destroy()
+
+    def apply_site_switch(self):
+        """The beta switch flipped: step 2 reloads from the newly chosen site.
+
+        Old cards must not survive the switch, so the packs are dropped and
+        the screen re-enters its loading state; a failed fetch lands on the
+        Retry page, never on the previous site's content.
+        """
+        if getattr(self, "_catalog_busy", False):
+            self._site_switch_pending = True
+            return
+        self.packs = []
+        screen = self.screens.get("packs")
+        if screen is not None:
+            screen.begin_load("Fetching mod lists from Modding-OpenMW.com...")
+        self.say("")
+        self._refresh_catalog_async()
 
     def refresh_catalog_now(self):
         """Header menu action: fetch again regardless of cache freshness."""

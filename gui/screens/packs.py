@@ -760,15 +760,10 @@ class PacksScreen(Gtk.Box):
             and getattr(app, "_openmw_dismissed", None) == req
         )
         self._openmw_bar_no_anim()
-        if gate == "ok" or dismissed:
+        if gate in ("ok", "pending") or dismissed:
             self.openmw_bar.hide()
         else:
-            if gate == "pending":
-                self.openmw_bar.set_message_type(Gtk.MessageType.OTHER)
-                self.openmw_bar_label.set_text("Checking OpenMW version...")
-                self.openmw_bar.set_tooltip_text(None)
-                self.openmw_bar.set_show_close_button(False)
-            elif gate == "block":
+            if gate == "block":
                 inst = (probe or {}).get("version")
                 self.openmw_bar.set_message_type(Gtk.MessageType.ERROR)
                 self.openmw_bar_label.set_text(

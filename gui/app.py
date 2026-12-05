@@ -125,6 +125,9 @@ class App:
         for key, _title in STEPS:
             self.stack.add_named(self.screens[key], key)
         root.pack_start(self.stack, True, True, 0)
+        # The header menu belongs to the window, not to step 2: place it once
+        # the screens exist so it is visible on step 1 of a first run.
+        self._place_check_button()
 
         self.status = Gtk.Statusbar()
         self.ctx = self.status.get_context_id("main")
@@ -434,7 +437,6 @@ class App:
         self.tools = ToolSet(self.settings["tools_pack"])
         self.mods_dir = self.settings["mods_dir"] or ""
         self.packs = []
-        self._place_check_button()
         self._packs_loaded = True
         screen = self.screens["packs"]
         if momw_api.catalog():

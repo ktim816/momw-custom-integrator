@@ -57,7 +57,7 @@ def set_removes(path, remove_data, remove_content, list_name=None):
     else:
         text = write_array(text, "removeData", data)
         text = write_array(text, "removeContent", content)
-    p.write_text(text, "utf-8")
+    commit_toml(path, text)
     return text
 
 

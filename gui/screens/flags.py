@@ -73,6 +73,7 @@ class _SwitchDialog(Gtk.Dialog):
         for i, flag in enumerate(names):
             help_text = (live.get(flag) or {}).get("help") or ""
             col = vbox(spacing=0)
+            col.set_hexpand(True)
             col.pack_start(bold("--" + flag), False, False, 0)
             if help_text:
                 col.pack_start(dim(help_text, wrap=True), False, False, 0)
@@ -133,6 +134,7 @@ class UmoFlagsDialog(_SwitchDialog):
         for i, key in enumerate(UMO_DEFAULT_VALUES):
             help_text = (live.get(key) or {}).get("help") or ""
             col = vbox(spacing=0)
+            col.set_hexpand(True)
             col.pack_start(bold("--" + key), False, False, 0)
             if help_text:
                 col.pack_start(dim(help_text, wrap=True), False, False, 0)
@@ -208,6 +210,7 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
         if baseline:
             pin = Gtk.Grid(row_spacing=8, column_spacing=12)
             col = vbox(spacing=0)
+            col.set_hexpand(True)
             col.pack_start(bold("--no-customizations"), False, False, 0)
             col.pack_start(
                 dim(

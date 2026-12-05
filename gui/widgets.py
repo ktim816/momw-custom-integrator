@@ -189,7 +189,7 @@ def smart_match(query, *fields):
 
 
 class PathRow(Gtk.Box):
-    """Caption, Entry + Browse, and a status line under the field."""
+    """Caption, Entry with a Browse icon, and a status line under the field."""
 
     def __init__(self, title, placeholder, folder=False, on_change=None, tip=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -207,27 +207,25 @@ class PathRow(Gtk.Box):
         head.pack_start(spacer(), True, True, 0)
         self.pack_start(head, False, False, 0)
 
-        row = hbox(spacing=6)
         self.entry = Gtk.Entry()
         self.entry.set_placeholder_text(placeholder)
         self.entry.set_hexpand(True)
         if tip:
             self.entry.set_tooltip_text(tip)
         self.entry.connect("changed", self._changed)
-        row.pack_start(self.entry, True, True, 0)
-        row.pack_start(
-            button(
-                "Browse",
-                self._browse,
-                tip="Pick a folder in the file chooser"
-                if folder
-                else "Pick a file in the file chooser",
-            ),
-            False,
-            False,
-            0,
+        sec = Gtk.EntryIconPosition.SECONDARY
+        browse = (
+            _pick_icon("folder-open-symbolic", "folder-open")
+            if folder
+            else _pick_icon("document-open-symbolic", "document-open")
         )
-        self.pack_start(row, False, False, 0)
+        self.entry.set_icon_from_icon_name(sec, browse)
+        self.entry.set_icon_tooltip_text(sec, "Browse…")
+        self.entry.set_icon_activatable(sec, True)
+        self.entry.set_icon_activatable(Gtk.EntryIconPosition.PRIMARY, False)
+        self.entry.connect("icon-press", self._icon_press)
+        self.entry.connect("populate-popup", self._populate_popup)
+        self.pack_start(self.entry, False, False, 0)
 
         self.status = dim("")
         self.pack_start(self.status, False, False, 0)
@@ -244,7 +242,7 @@ class PathRow(Gtk.Box):
 
     def _refresh_icon(self):
         value = self.entry.get_text().strip()
-        pos = Gtk.EntryIconPosition.SECONDARY
+        pos = Gtk.EntryIconPosition.PRIMARY
         if not value:
             self._state = ""
             self.entry.set_icon_from_icon_name(pos, None)
@@ -269,6 +267,17 @@ class PathRow(Gtk.Box):
         self._refresh_icon()
         if self.on_change:
             self.on_change()
+
+    def _icon_press(self, entry, pos, _event):
+        if pos == Gtk.EntryIconPosition.SECONDARY and entry.get_sensitive():
+            self._browse()
+
+    def _populate_popup(self, _entry, menu):
+        # Keyboard path: the icon is not a tab stop, so Browse joins the menu.
+        item = Gtk.MenuItem(label="Browse…")
+        item.connect("activate", lambda *_: self._browse())
+        menu.append(item)
+        item.show_all()
 
     def _browse(self, *_):
         action = (

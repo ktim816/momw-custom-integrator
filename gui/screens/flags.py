@@ -13,23 +13,6 @@ from momw_integrator.settings import (
 )
 
 
-def _pin_row(flag, help_text, on):
-    """Visible but uneditable row for a flag owned outside the per-pack store."""
-    row = Gtk.Grid(row_spacing=8, column_spacing=12)
-    col = vbox(spacing=0)
-    col.pack_start(bold("--" + flag), False, False, 0)
-    col.pack_start(dim(help_text, wrap=True), False, False, 0)
-    row.attach(col, 0, 0, 1, 1)
-    sw = Gtk.Switch()
-    sw.set_active(bool(on))
-    sw.set_sensitive(False)
-    sw.set_halign(Gtk.Align.END)
-    sw.set_valign(Gtk.Align.CENTER)
-    sw.set_tooltip_text("Controlled by Settings")
-    row.attach(sw, 1, 0, 1, 1)
-    return row
-
-
 class _SwitchDialog(Gtk.Dialog):
     def __init__(self, app, pack, title, hint, run_label="Run"):
         super().__init__(title=title + " - " + pack, transient_for=app.win, modal=True)
@@ -65,51 +48,55 @@ class _SwitchDialog(Gtk.Dialog):
             0,
         )
 
-    def _switch_grid(self, entries, current, on_change, pinned=()):
-        """Switch rows, refreshed from the upstream flag catalog.
+    def _switch_grid(self, entries, current, on_change, locked=None):
+        """Switch rows in upstream catalog order, refreshed from the cache.
 
-        The static help dict remains the fallback and fixes the row order: live
-        descriptions overwrite it in place, and flags added upstream are appended
-        after the familiar ones. Only the cache is read, so opening the dialog is
-        instantaneous and offline-safe. Pinned flags are owned elsewhere and
-        never enter the editable grid.
+        Locked flags (owned by a global setting) stay at their catalog index:
+        the row is insensitive, keeps the "Controlled by Settings" tooltip and
+        takes its value from the global setting, never the per-pack store. Only
+        the cache is read, so opening the dialog is instantaneous and
+        offline-safe; offline the static dict fixes the row order.
         """
-        merged = {k: v for k, v in entries.items() if k not in pinned}
+        locked = locked or {}
         source = None
         if entries is FLAG_HELP:
             source = ("configurator", "config")
         elif entries is UMO_FLAG_HELP:
             source = ("umo", "install")
-        elif entries is UMO_VALUE_HELP:
-            source = None
-        elif "Umo" in type(self).__name__:
-            source = ("umo", "install")
-        elif "Configurator" in type(self).__name__:
-            source = ("configurator", "config")
+        live = {}
         if source is not None:
             from momw_integrator import tool_flags
 
             live = tool_flags.cached(source[0]).get(source[1]) or {}
-            # Injected by the command builders themselves, not a user choice.
-            hidden = {"no-customizations"} | set(pinned)
-            for flag, info in live.items():
-                if not info.get("switch") or flag in hidden:
-                    continue
-                merged[flag] = info.get("help") or merged.get(flag) or ""
+        # Injected by the command builders themselves, not a user choice.
+        hidden = {"no-customizations"}
+        if live:
+            names = [
+                f for f, info in live.items()
+                if info.get("switch") and f not in hidden
+            ]
+        else:
+            names = [f for f in entries if f not in hidden]
         grid = Gtk.Grid(row_spacing=8, column_spacing=12)
         switches = {}
-        for i, (flag, help_text) in enumerate(merged.items()):
+        for i, flag in enumerate(names):
+            help_text = (live.get(flag) or {}).get("help") or entries.get(flag) or ""
             col = vbox(spacing=0)
             col.pack_start(bold("--" + flag), False, False, 0)
             col.pack_start(dim(help_text, wrap=True), False, False, 0)
             grid.attach(col, 0, i, 1, 1)
             sw = Gtk.Switch()
-            sw.set_active(bool(current.get(flag)))
+            if flag in locked:
+                sw.set_active(bool(locked[flag]))
+                sw.set_sensitive(False)
+                sw.set_tooltip_text("Controlled by Settings")
+            else:
+                sw.set_active(bool(current.get(flag)))
+                sw.set_tooltip_text(help_text)
+                sw.connect("notify::active", on_change)
+                switches[flag] = sw
             sw.set_halign(Gtk.Align.END)
             sw.set_valign(Gtk.Align.CENTER)
-            sw.set_tooltip_text(help_text)
-            sw.connect("notify::active", on_change)
-            switches[flag] = sw
             grid.attach(sw, 1, i, 1, 1)
         return grid, switches
 
@@ -128,17 +115,13 @@ class UmoFlagsDialog(_SwitchDialog):
             run_label="Run",
         )
         beta_on = bool(app.settings["use_beta_site"])
-        self.body.pack_start(
-            _pin_row("beta", UMO_FLAG_HELP["beta"], beta_on), False, False, 0
-        )
+        # beta/sync are owned by the global site switch: locked at their catalog
+        # index, not moved to a separate section. beta ON forces sync ON.
+        locked = {"beta": beta_on}
         if beta_on:
-            # beta only applies to synced data, so sync is pinned on with it.
-            self.body.pack_start(
-                _pin_row("sync", UMO_FLAG_HELP["sync"], True), False, False, 0
-            )
-        pinned = {"beta", "sync"} if beta_on else {"beta"}
+            locked["sync"] = True
         grid, self.switches = self._switch_grid(
-            UMO_FLAG_HELP, app.settings.umo_flags(pack), self._changed, pinned=pinned
+            UMO_FLAG_HELP, app.settings.umo_flags(pack), self._changed, locked=locked
         )
         self.body.pack_start(grid, False, False, 0)
         self.body.pack_start(Gtk.Separator(), False, False, 4)
@@ -246,24 +229,16 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
             )
             pin.attach(fixed, 1, 0, 1, 1)
             self.body.pack_start(pin, False, False, 0)
-        self.body.pack_start(
-            _pin_row(
-                "beta",
-                "Follows Use beta site in Settings; the run reads pack data "
-                "from the chosen site.",
-                bool(app.settings["use_beta_site"]),
-            ),
-            False,
-            False,
-            0,
-        )
         current = (
             app.settings.refresh_flags(pack)
             if self._baseline
             else app.settings.flags(pack)
         )
         grid, self.switches = self._switch_grid(
-            FLAG_HELP, current, self._changed, pinned={"beta"}
+            FLAG_HELP,
+            current,
+            self._changed,
+            locked={"beta": bool(app.settings["use_beta_site"])},
         )
         self.body.pack_start(grid, False, False, 0)
         self.body.pack_start(Gtk.Separator(), False, False, 4)

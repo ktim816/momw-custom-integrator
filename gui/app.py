@@ -274,16 +274,16 @@ class App:
             result = None
             error = ""
             versions = {}
+            version_errors = []
             try:
                 versions = pack_versions(self.settings["tools_pack"])
                 with momw_api.forced() if force else contextlib.nullcontext():
                     result = momw_api.refresh_catalog(seeds, force=force, progress=note)
                     GLib.idle_add(self._catalog_progress, "Checking list versions...")
-                    if momw_api.site_mode() == "beta":
-                        for slug in targets:
-                            momw_api.list_version(slug)
-                    else:
-                        momw_api.site_version()
+                    for slug in targets:
+                        info = momw_api.list_version(slug)
+                        if info.get("error"):
+                            version_errors.append("%s: %s" % (slug, info["error"]))
             except Exception as exc:
                 error = "%s: %s" % (type(exc).__name__, exc)
             try:
@@ -293,11 +293,11 @@ class App:
                 tool_flags.refresh(force=force)
             except Exception:
                 pass
-            GLib.idle_add(self._catalog_done, result, error, versions)
+            GLib.idle_add(self._catalog_done, result, error, versions, version_errors)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _catalog_done(self, result, error="", versions=None):
+    def _catalog_done(self, result, error="", versions=None, version_errors=None):
         auto = getattr(self, "_catalog_auto", False)
         self._catalog_auto = False
         self._catalog_busy = False
@@ -322,6 +322,10 @@ class App:
             summary = "MOMW data refreshed: %d pack(s)." % len(self.packs)
             if auto and (versions or {}).get("pack"):
                 summary += " Tools pack %s." % versions["pack"]
+            if version_errors:
+                summary += " Version unknown - %s" % version_errors[0]
+                if len(version_errors) > 1:
+                    summary += " (+%d more)" % (len(version_errors) - 1)
         elif auto and self.packs:
             # Silent contract: keep the content, leave only a dim header note.
             self._catalog_say("Update check failed - offline?")
@@ -1364,11 +1368,11 @@ class App:
     def _pack_root(self, pack):
         return commands.pack_root(self.packs, self.settings["mods_dir"], pack)
 
-    def _after_umo(self, pack):
-        """Record what the update changed, then redraw from the freshly stamped version.
+    def _after_umo(self, pack, pair=None):
+        """Record what the update changed, then redraw from the freshly stamped pair.
 
         Order matters: _after_pack_job calls mark_installed(), which writes the
-        version into the cache. Reading it beforehand returns the pre-update
+        pair into the cache. Reading it beforehand returns the pre-update
         verdict, which is why the button used to flip only after leaving step 2
         and coming back. The disk delta is still taken first, before anything
         re-reads the tree.
@@ -1377,7 +1381,7 @@ class App:
 
         rule_paths.ensure_pack_rules(pack)
         freshness.tracker().poll(pack, self._pack_root(pack))
-        self._after_pack_job(pack)
+        self._after_pack_job(pack, pair)
         from momw_integrator import momw_api
 
         # The ModList objects still carry pre-job installed flags; re-check the
@@ -1401,27 +1405,32 @@ class App:
             self.say("Update cancelled.")
             return
         self.session.select(pack)
-        from momw_integrator import freshness
+        from momw_integrator import freshness, momw_api
 
+        # The stamp pair is captured BEFORE umo runs: a successful Update
+        # records the version it started from, not whatever the site shows
+        # when the job finishes (brief 27).
+        pair = momw_api.current_pair(pack)
         # Baseline taken before umo touches anything, so the delta afterwards is
         # exactly what this update brought in.
         freshness.tracker().mark(pack, self._pack_root(pack))
         self._run_terminal(
             "Update " + pack,
             self.umo_command("install", pack),
-            lambda: self._after_umo(pack),
+            lambda: self._after_umo(pack, pair),
             on_partial=lambda: freshness.tracker().poll(pack, self._pack_root(pack)),
             log_check=run_log.umo_current,
         )
 
     def _umo_install(self, pack):
-        from momw_integrator import freshness
+        from momw_integrator import freshness, momw_api
 
+        pair = momw_api.current_pair(pack)
         freshness.tracker().mark(pack, self._pack_root(pack))
         self._run_terminal(
             "Install " + pack,
             self.umo_command("install", pack),
-            lambda: self._after_umo(pack),
+            lambda: self._after_umo(pack, pair),
             on_partial=lambda: freshness.tracker().poll(pack, self._pack_root(pack)),
             log_check=run_log.umo_current,
             note="Without Nexus Premium, click Slow Download in every "
@@ -1616,7 +1625,7 @@ class App:
             on_bad=lambda: freshness.tracker().reopen(pack),
         )
 
-    def _after_pack_job(self, pack):
+    def _after_pack_job(self, pack, pair=None):
         """After Install/Update the layout changed: reload, then wait for the user.
 
         The configurator is deliberately not started here. The pack now carries a
@@ -1626,7 +1635,7 @@ class App:
         """
         from momw_integrator import momw_api
 
-        momw_api.mark_installed(pack)
+        momw_api.mark_installed(pack, pair)
         screen = self.screens.get("packs")
         if screen is not None and hasattr(screen, "_version_done"):
             screen._version_done()

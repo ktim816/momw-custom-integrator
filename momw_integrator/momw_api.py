@@ -1,19 +1,20 @@
-"""Cached catalog of Modding-OpenMW.com lists, plus version sources by site mode.
+"""Cached catalog of Modding-OpenMW.com lists, plus the per-list version pair.
 
 Verified sources:
   /api/lists/<slug>                     ModDesc[]; entries carry on_lists[], so the
                                         union over one payload yields every slug
-  /lists/                               HTML table: list name, description, mod count
+  /lists/                               HTML grid: list name, description, mod count
   /lists/<slug>/changelog               HTML release sections; the first one is the
                                         newest published version of THAT list
-  GitLab repository tags                the release site's shared version, full tag
-                                        name including any -N packaging revision
 
-The site's OpenAPI contract (/openapi.json) carries no version field in any schema
-and no changelog/release route, so the BETA version can only come from the changelog
-HTML, per list. The release changelog lags the tags (packaging revisions -N never
-appear there), so RELEASE reads GitLab tags instead. Stamps are keyed by site: a
-changelog version is never compared against a tag.
+ONE rule on BOTH sites: the pair (version, item count) of the first changelog
+section decides Update and the available badge. GitLab tags are never read.
+The site's OpenAPI contract (/api/openapi.json) was checked: no version field
+in any schema and no changelog/release route, so HTML is the only source and
+that search is closed.
+
+Stamps are keyed by site and hold the pair. A legacy bare version string stays
+readable; it never equals a pair, so it yields exactly one Update.
 
 /api/lists.json does not exist. The per-list payload has no name/description
 envelope, so those two fields come from the lists page.
@@ -35,7 +36,6 @@ import re
 import threading
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -49,8 +49,6 @@ BASE = "https://modding-openmw.com"
 BETA = "https://beta.modding-openmw.com"
 LIST_PATH = "/api/lists/{slug}"
 LISTS_PAGE = "/lists/"
-GITLAB_PROJECT = "modding-openmw/modding-openmw.com"
-GITLAB_TAGS = "https://gitlab.com/api/v4/projects/{project}/repository/tags"
 CHANGELOG_PATH = "/lists/{slug}/changelog"
 CHANGELOG_LIMIT = 256 * 1024
 CACHE_FILE = STATE_FILE.parent / "momw_api.json"
@@ -68,6 +66,15 @@ _LIST_CARD = re.compile(
 
 _RELEASE_HEAD = re.compile(
     r'<h3[^>]*>\s*Release:\s*<span[^>]*>\s*([0-9][0-9.]*)\s*</span>', re.I | re.S
+)
+_RELEASE_TOC = re.compile(
+    r'<ul\s+id="cltoc">\s*<li>\s*<a[^>]*>\s*([0-9][0-9.]*)\s*</a>', re.I | re.S
+)
+# &nbsp; is literal text in the source, so \s alone never matches it.
+_GAP = r"(?:\s|&nbsp;|&#160;)*"
+_RELEASE_ITEMS = re.compile(
+    r"<p[^>]*>" + _GAP + r"<span[^>]*>(.*?)</span>" + _GAP + r"Items?" + _GAP + r"</p>",
+    re.I | re.S,
 )
 _CL_DATE = re.compile(
     r'<div\s+class="cl-date[^"]*">\s*([0-9]{4}-[0-9]{2}-[0-9]{2})\s*</div>', re.I
@@ -94,7 +101,7 @@ def _base(base):
 
 
 def site_mode():
-    """Which version space is active: beta changelogs or release tags."""
+    """Which site is active. Informational: the pair rule is the same on both."""
     return "beta" if current_base() == BETA else "release"
 
 
@@ -188,27 +195,69 @@ def list_url(slug, base=None):
     return "%s/lists/%s/" % (_base(base).rstrip("/"), slug)
 
 
-# ---------- per-list release version ----------
-def _version_key(text):
-    parts = re.findall(r"\d+", str(text or ""))
-    return tuple(int(p) for p in parts) if parts else (0,)
-
-
+# ---------- per-list release pair ----------
 def changelog_url(slug, base=None):
     return _base(base).rstrip("/") + CHANGELOG_PATH.format(slug=slug)
 
 
 def _parse_first_release(text):
-    """(version, date) of the FIRST release section; ("", "") when none.
+    """(version, items, date, error) of the FIRST release section.
 
     The site orders releases newest-first, so the first <h3>Release: ...</h3> is
     the latest published version. Never the last, never a string maximum.
+    Cross-check: the first entry of the Releases index must equal that heading.
+    Any disagreement, missing heading or missing item count is a loud failure;
+    no value is guessed and no fallback source exists.
     """
-    m = _RELEASE_HEAD.search(text or "")
+    text = text or ""
+    m = _RELEASE_HEAD.search(text)
     if not m:
-        return "", ""
-    d = _CL_DATE.search(text, m.end())
-    return m.group(1).strip(), (d.group(1) if d else "")
+        return "", None, "", "no release heading found in changelog"
+    version = m.group(1).strip()
+    tail = text[m.end():]
+    nxt = _RELEASE_HEAD.search(tail)
+    section = tail[: nxt.start()] if nxt else tail
+    items = None
+    im = _RELEASE_ITEMS.search(section)
+    if im:
+        num = html.unescape(im.group(1)).strip()
+        if re.fullmatch(r"\d+", num):
+            items = int(num)
+    d = _CL_DATE.search(section)
+    date = d.group(1) if d else ""
+    toc = _RELEASE_TOC.search(text)
+    if not toc:
+        return "", None, "", "releases index missing from changelog"
+    if toc.group(1).strip() != version:
+        return (
+            "",
+            None,
+            "",
+            "releases index (%s) disagrees with first release heading (%s)"
+            % (toc.group(1).strip(), version),
+        )
+    if items is None:
+        return "", None, "", "no item count in the first release section"
+    return version, items, date, ""
+
+
+def _release_settled(text):
+    """True once streaming can stop: the pair is complete or definitively broken.
+
+    Both values sit above the changelog table, so a found item count ends the
+    read. A missing count only becomes definitive when the NEXT heading shows
+    the first section is over; the index precedes every section, so once a
+    heading is here its absence or disagreement is final too.
+    """
+    text = text or ""
+    m = _RELEASE_HEAD.search(text)
+    if not m:
+        return False
+    toc = _RELEASE_TOC.search(text)
+    if not toc or toc.group(1).strip() != m.group(1).strip():
+        return True
+    tail = text[m.end():]
+    return bool(_RELEASE_ITEMS.search(tail) or _RELEASE_HEAD.search(tail))
 
 
 def _read_changelog(url, limit=CHANGELOG_LIMIT):
@@ -235,18 +284,18 @@ def _read_changelog(url, limit=CHANGELOG_LIMIT):
                 break
             read += len(chunk)
             text += decoder.decode(chunk)
-            if _parse_first_release(text)[0]:
+            if _release_settled(text):
                 break
     text += decoder.decode(b"", final=True)
     return text
 
 
 def list_version(slug, force=False, cached_only=False, base=None):
-    """Newest published version of ONE list: {version, date, error}.
+    """Newest release pair of ONE list: {version, items, date, error}.
 
-    version "" means UNKNOWN; error carries the reason for a tooltip.
-    No fallback to GitLab tags: a missing or unparseable page is unknown, not a
-    lagging number from a different source.
+    version "" / items None mean UNKNOWN; error carries the reason for a
+    tooltip. No fallback of any kind: a missing or unparseable page is unknown,
+    never a guess and never a number from a different source.
     """
     url = changelog_url(slug, base)
     raw = _read_cache()
@@ -259,62 +308,34 @@ def list_version(slug, force=False, cached_only=False, base=None):
         try:
             body = _read_changelog(url)
         except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
-            return {"version": "", "date": "", "error": "%s: %s" % (url, exc)}
+            return {"version": "", "items": None, "date": "", "error": "%s: %s" % (url, exc)}
         raw[url] = {"at": time.time(), "body": body}
         _write_cache(raw)
         error = ""
-    version, date = _parse_first_release(body)
-    if not version and not error:
-        error = "no release entry found in changelog"
-    return {"version": version, "date": date, "error": error}
+    version, items, date, parse_error = _parse_first_release(body)
+    return {
+        "version": version,
+        "items": items,
+        "date": date,
+        "error": error or parse_error,
+    }
 
 
-# ---------- shared release tag ----------
-def _tags_url():
-    return (
-        GITLAB_TAGS.format(project=urllib.parse.quote(GITLAB_PROJECT, safe=""))
-        + "?order_by=updated&sort=desc&per_page=20"
-    )
-
-
-def site_version(force=False, cached_only=False):
-    """Newest release tag: {version, tag, date}, full name with any -N revision.
-
-    Release only: the beta site never reads tags. Empty version on failure.
-    """
-    url = _tags_url()
-    raw = _read_cache()
-    entry = raw.get(url) or {}
-    fresh = entry.get("at", 0) + VERSION_TTL > time.time()
-    if cached_only or (
-        not force and not _force_active() and fresh and "body" in entry
-    ):
-        tags = entry.get("body") or []
-    else:
-        try:
-            tags = _get_json(url)
-        except (urllib.error.URLError, urllib.error.HTTPError, ValueError, OSError):
-            tags = entry.get("body") or []
-        else:
-            raw[url] = {"at": time.time(), "body": tags}
-            _write_cache(raw)
-    best = None
-    for tag in tags if isinstance(tags, list) else []:
-        name = tag.get("name") or ""
-        if not re.fullmatch(r"\d+(\.\d+)*(-\d+)?", name):
-            continue
-        date = (tag.get("commit") or {}).get("created_at") or ""
-        rank = (_version_key(name), date)
-        if best is None or rank > best[0]:
-            best = (rank, {"version": name, "tag": name, "date": date})
-    return best[1] if best else {"version": "", "tag": "", "date": ""}
+def current_pair(slug):
+    """The complete remote pair for one list, or None when unknown."""
+    info = list_version(slug)
+    if info.get("error") or not info.get("version") or info.get("items") is None:
+        return None
+    return {"version": info["version"], "items": info["items"]}
 
 
 def _stamp_book(raw):
     """installed_versions keyed by site; a legacy flat map is release's.
 
-    Beta changelog versions and release tags are different namespaces, so each
-    site keeps its own per-pack stamps and a site switch never compares across.
+    Each site keeps its own per-pack stamps, so a site switch compares against
+    that site's recorded pair and never across. Entries are pairs
+    {"version": ..., "items": ...}; a legacy bare version string stays readable
+    and is handled explicitly by the comparison.
     """
     versions = raw.get("installed_versions") or {}
     if versions and all(isinstance(v, str) for v in versions.values()):
@@ -323,25 +344,32 @@ def _stamp_book(raw):
 
 
 def installed_version(pack):
-    """Version stamped onto ONE pack for the ACTIVE site; empty when unrecorded.
+    """Stamp recorded for ONE pack on the ACTIVE site; None when unrecorded.
 
     The stamp is per pack (brief 21): updating one list must not move another
-    list's recorded version, so each pack carries its own entry.
+    list's recorded version. The value is a pair dict, or a legacy bare string
+    from before the pair rule; callers must handle both forms.
     """
     book = _stamp_book(_read_cache())
-    return str((book.get(site_mode()) or {}).get(pack) or "")
+    return (book.get(site_mode()) or {}).get(pack)
 
 
-def mark_installed(pack, version=None):
-    """Record the active site's version for one pack, leaving others alone."""
+def mark_installed(pack, pair=None):
+    """Record the active site's (version, items) pair for one pack.
+
+    Only a complete pair is written. An unknown remote leaves the old stamp
+    alone: a failed parse never records a guess. The caller passes the pair
+    captured at the START of the update run (brief 27).
+    """
+    if pair is None:
+        pair = current_pair(pack)
+    if not pair or not pair.get("version") or pair.get("items") is None:
+        return installed_version(pack)
     raw = _read_cache()
     book = _stamp_book(raw)
     site = site_mode()
     stamps = book.get(site) or {}
-    if version is None:
-        remote = list_version(pack) if site == "beta" else site_version()
-        version = remote.get("version")
-    stamps[pack] = str(version or "")
+    stamps[pack] = {"version": str(pair["version"]), "items": int(pair["items"])}
     book[site] = stamps
     raw["installed_versions"] = book
     _write_cache(raw)
@@ -349,32 +377,36 @@ def mark_installed(pack, version=None):
 
 
 def update_status(pack=None, force=False, cached_only=False):
-    """Per-pack verdict in the ACTIVE site's version space, with its mode.
+    """Per-pack verdict under the ONE pair rule, identical on both sites.
 
-    Release: the remote is the shared GitLab tag, full name including -N; the
-    stamp equals it only after an Update at that exact tag. Beta: the remote is
-    THAT list's changelog version; available keeps its honest comparison but
-    the UI draws the beta badge unconditionally, so it never decides the label
-    there. With no pack, beta has no single version and reports unknown.
+    available = the remote pair is complete AND differs from the recorded
+    stamp; growth and shrinkage of the item count both trigger. No stamp means
+    unknown, so Update is offered. A parse or fetch failure is never available
+    and never Up to date: error carries the reason for the warn state. mode is
+    informational only and decides nothing.
     """
-    mode = site_mode()
-    if mode == "beta":
-        remote = (
-            list_version(pack, force=force, cached_only=cached_only)
-            if pack
-            else {"version": "", "date": "", "error": ""}
-        )
+    remote = (
+        list_version(pack, force=force, cached_only=cached_only)
+        if pack
+        else {"version": "", "items": None, "date": "", "error": ""}
+    )
+    stamp = installed_version(pack) if pack else None
+    if isinstance(stamp, dict):
+        local = str(stamp.get("version") or "")
     else:
-        remote = site_version(force=force, cached_only=cached_only)
-    local = installed_version(pack) if pack else ""
+        local = str(stamp or "")
     got = remote.get("version") or ""
+    items = remote.get("items")
+    error = remote.get("error") or ""
+    known = bool(got) and items is not None and not error
     return {
-        "available": bool(got) and _version_key(got) > _version_key(local),
+        "available": known and stamp != {"version": got, "items": items},
         "local": local,
         "remote": got,
+        "items": items,
         "date": remote.get("date") or "",
-        "error": remote.get("error") or "",
-        "mode": mode,
+        "error": error,
+        "mode": site_mode(),
     }
 
 
@@ -473,12 +505,18 @@ def fetch_text(path, base=None, force=False, ttl=TTL):
     return body
 
 
+_LIST_TITLE = re.compile(
+    r'<div\s+class="listtitle">\s*<a[^>]*href="/lists/([^"/]+)/?"', re.I
+)
+
+
 def page_meta(base=None, force=False):
     """slug -> {name, description, mod_count} from the lists index.
 
-    One 11 KB document carries every field the pack cards show. It is read as
-    text, and a failure is raised rather than swallowed: an empty dict here used
-    to surface as a blank screen with no explanation.
+    One 11 KB document carries every field the pack cards show. Zero parsed
+    rows is a FAILURE, never an empty catalog, and so is a row count that
+    disagrees with the title rows the page declares: both raise ApiError so
+    the loading state keeps the reason and Retry.
     """
     body = fetch_text("/lists/", base=_base(base), force=force, ttl=CATALOG_TTL)
     out = {}
@@ -494,6 +532,13 @@ def page_meta(base=None, force=False):
             "description": _text(desc),
             "mod_count": number,
         }
+    declared = len([s for s in _LIST_TITLE.findall(body or "") if s != "add"])
+    if not out:
+        raise ApiError("/lists/: no list rows parsed")
+    if len(out) != declared:
+        raise ApiError(
+            "/lists/: %d row(s) declared but %d parsed" % (declared, len(out))
+        )
     return out
 
 
@@ -516,8 +561,6 @@ def refresh_catalog(seeds, base=None, force=False, progress=None):
     if progress:
         progress(0, 1, "list index")
     meta = page_meta(base=base, force=force)
-    if not meta:
-        return previous
 
     entries = {}
     for slug, page in meta.items():
@@ -622,9 +665,15 @@ def main():
         return
     status = update_status(args.slug, force=args.force)
     print(
-        "list version: %s (%s)"
-        % (status["remote"] or "?", status["date"][:10] or "unknown")
+        "list version: %s, %s item(s) (%s)"
+        % (
+            status["remote"] or "?",
+            status["items"] if status["items"] is not None else "?",
+            status["date"][:10] or "unknown",
+        )
     )
+    if status["error"]:
+        print("version unknown:", status["error"])
     print(
         "local version: %s -> update available: %s"
         % (status["local"] or "unknown", status["available"])

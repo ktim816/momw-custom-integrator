@@ -1066,8 +1066,11 @@ class App:
             )
 
         def work():
-            ok, results = rules_updater.pull(group, dest, report)
-            GLib.idle_add(self._pull_done, group, ok, results)
+            ok, results = False, [(group, False, "pull did not complete")]
+            try:
+                ok, results = rules_updater.pull(group, dest, report)
+            finally:
+                GLib.idle_add(self._pull_done, group, ok, results)
 
         threading.Thread(target=work, daemon=True).start()
 

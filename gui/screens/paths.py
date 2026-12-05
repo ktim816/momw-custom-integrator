@@ -91,16 +91,12 @@ class PathsScreen(Gtk.Box):
             tip="Search the usual locations for the config, tools pack and mods folder",
         )
         nav.pack_start(self.detect_btn, False, False, 0)
-        nav.pack_start(
-            button(
-                "Reload saved",
-                lambda *_: self.load(),
-                tip="Discard edits and restore the last saved paths",
-            ),
-            False,
-            False,
-            0,
+        self.reload_btn = button(
+            "Reload saved",
+            lambda *_: self.load(),
+            tip="Discard edits and restore the last saved paths",
         )
+        nav.pack_start(self.reload_btn, False, False, 0)
         nav.pack_start(spacer(), True, True, 0)
         self.next_btn = button(
             "Next", self._next, tip=step_tip(1), style="suggested-action"
@@ -138,11 +134,15 @@ class PathsScreen(Gtk.Box):
         return bar
 
     def set_nav_enabled(self, enabled):
+        # Every step-1 action is enumerated here; the busy allowlist is empty.
         self._nav_enabled = enabled
         self.detect_btn.set_sensitive(enabled)
+        self.reload_btn.set_sensitive(enabled)
         self.pull_mlox_btn.set_sensitive(enabled)
         self.pull_seeds_btn.set_sensitive(enabled)
         self.order_btn.set_sensitive(enabled)
+        for row in self.rows.values():
+            row.entry.set_sensitive(enabled)
         self._validate()
 
     def _ensure_dir(self, value):

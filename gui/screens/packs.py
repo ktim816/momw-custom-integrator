@@ -110,6 +110,10 @@ class PacksScreen(Gtk.Box):
         self.openmw_check.set_tooltip_text(
             "Run openmw --version again after updating the engine"
         )
+        # Flat: the message-type box is the ONE background painter; a gradient
+        # button would add a second painted region inside the bar.
+        self.openmw_check.get_style_context().add_class("flat")
+        self._openmw_bar_no_anim()
         self.openmw_bar.connect("response", self._openmw_bar_response)
         body.pack_start(self.openmw_bar, False, False, 0)
 
@@ -726,14 +730,25 @@ class PacksScreen(Gtk.Box):
         """Public re-check, for the app to call after a disk change lands."""
         self._sync_next_mode()
 
-    def refresh_openmw_bar(self):
-        """Four-state engine bar (brief 24, owner amendment): pending is neutral.
+    def _openmw_bar_no_anim(self):
+        """Kill the Revealer slide: show/hide churn left transient double frames.
 
-        pending = a check is in flight or not requested yet: neutral OTHER, no
-        close, no yellow - never a false alarm at startup. failed = a settled
-        check produced no number: closable yellow WARNING with the reason.
-        block = confident installed < required: red ERROR with Check again.
-        ok = no bar. The veto re-gates navigation HERE, above the debt swap.
+        The bar appears and disappears instantly; only the message-type box
+        paints, never an intermediate transition frame.
+        """
+        for child in self.openmw_bar.get_children():
+            if isinstance(child, Gtk.Revealer):
+                child.set_transition_type(Gtk.RevealerTransitionType.NONE)
+                child.set_transition_duration(0)
+
+    def refresh_openmw_bar(self):
+        """Four-state engine gate (brief 24): pending lives in the header note.
+
+        pending = a check is in flight or not requested yet: NO bar at all, the
+        note carries "Checking OpenMW version...". failed = a settled check
+        produced no number: closable yellow WARNING with the reason. block =
+        confident installed < required: red ERROR with Check again. ok = no
+        bar. The veto re-gates navigation HERE, above the debt swap.
         """
         app = self.app
         gate = app.openmw_gate()
@@ -744,6 +759,7 @@ class PacksScreen(Gtk.Box):
             and bool(req)
             and getattr(app, "_openmw_dismissed", None) == req
         )
+        self._openmw_bar_no_anim()
         if gate == "ok" or dismissed:
             self.openmw_bar.hide()
         else:

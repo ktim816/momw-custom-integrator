@@ -223,7 +223,7 @@ class PacksScreen(Gtk.Box):
 
     # ---------- per-list version indicator ----------
     def _update_badge(self, pack):
-        """Warning chip beside Update when a newer version of THIS list exists."""
+        """Version chip beside Update for THIS list; beta draws it always."""
         label = Gtk.Label(xalign=0.0)
         label.set_no_show_all(True)
         label.hide()
@@ -414,6 +414,9 @@ class PacksScreen(Gtk.Box):
             color: alpha(@theme_fg_color, 0.62);
             opacity: 1;
         }
+        .pack-list row .pack-card label.pack-badge-info {
+            color: @theme_selected_bg_color;
+        }
         .pack-list row .pack-card button.suggested-action label,
         .pack-list row .pack-card button.destructive-action label {
             color: @theme_selected_fg_color;
@@ -431,24 +434,35 @@ class PacksScreen(Gtk.Box):
         self._card_theme_done = True
 
     def _apply_badge(self, label):
-        """Version chip beside Update when a newer version of THIS list exists.
+        """Version chip beside Update, drawn per site mode (brief 26).
 
-        No colour of its own: the chip inherits the card's text colour from the
-        stylesheet, so it stays neutral and readable on every theme and on a
-        selected card alike. Bold alone carries the emphasis.
+        Release: neutral bold chip only when a newer tag exists; it inherits
+        the card's text colour, readable on every theme and selection alike.
+        Beta: always shown in the info colour, even right after an Update -
+        the changelog leads the installed build and Update stays open. An
+        UNKNOWN version keeps the chip with the reason in a tooltip; there is
+        no fallback to tags.
         """
         info = momw_api.update_status(label._badge_pack, cached_only=True)
-        if not info.get("available"):
-            label.hide()
-            return
+        ctx = label.get_style_context()
+        if info.get("mode") == "beta":
+            ctx.add_class("pack-badge-info")
+        else:
+            ctx.remove_class("pack-badge-info")
+            if not info.get("available"):
+                label.hide()
+                return
         version = info.get("remote") or ""
-        label.get_style_context().remove_class("pack-badge")
-        label.set_markup("<b>%s available</b>" % GLib.markup_escape_text(version))
-        date = (info.get("date") or "")[:10]
-        label.set_tooltip_text(
-            "This list was updated to %s%s. Run Update to bring this pack "
-            "up to date." % (version, " on " + date if date else "")
-        )
+        if version:
+            label.set_markup("<b>%s available</b>" % GLib.markup_escape_text(version))
+            date = (info.get("date") or "")[:10]
+            label.set_tooltip_text(
+                "This list was updated to %s%s. Run Update to bring this pack "
+                "up to date." % (version, " on " + date if date else "")
+            )
+        else:
+            label.set_markup("<b>beta: version unknown</b>")
+            label.set_tooltip_text(info.get("error") or "changelog not cached")
         label.show()
 
     def populate(self, packs):
@@ -512,10 +526,12 @@ class PacksScreen(Gtk.Box):
         if ml.installed:
             # Per-pack verdict (brief 21): updating one pack must not mark another
             # Up to date. Unknown remote means no check has run yet: offer Update
-            # rather than claim the pack is current.
+            # rather than claim the pack is current. Beta never claims Up to date:
+            # its changelog leads the installed build, so Update stays open.
             info = momw_api.update_status(ml.name, cached_only=True)
             known = bool(info.get("remote"))
-            if known and not info.get("available"):
+            beta = info.get("mode") == "beta"
+            if not beta and known and not info.get("available"):
                 done = dim("Up to date")
                 done.set_tooltip_text(
                     "Installed list version %s matches the site. Check for updates "

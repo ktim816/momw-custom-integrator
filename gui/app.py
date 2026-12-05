@@ -279,8 +279,11 @@ class App:
                 with momw_api.forced() if force else contextlib.nullcontext():
                     result = momw_api.refresh_catalog(seeds, force=force, progress=note)
                     GLib.idle_add(self._catalog_progress, "Checking list versions...")
-                    for slug in targets:
-                        momw_api.list_version(slug)
+                    if momw_api.site_mode() == "beta":
+                        for slug in targets:
+                            momw_api.list_version(slug)
+                    else:
+                        momw_api.site_version()
             except Exception as exc:
                 error = "%s: %s" % (type(exc).__name__, exc)
             try:

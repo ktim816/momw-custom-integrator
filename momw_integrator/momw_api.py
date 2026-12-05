@@ -1,4 +1,4 @@
-"""Cached catalog of Modding-OpenMW.com lists, plus the per-list release version.
+"""Cached catalog of Modding-OpenMW.com lists, plus version sources by site mode.
 
 Verified sources:
   /api/lists/<slug>                     ModDesc[]; entries carry on_lists[], so the
@@ -6,10 +6,14 @@ Verified sources:
   /lists/                               HTML table: list name, description, mod count
   /lists/<slug>/changelog               HTML release sections; the first one is the
                                         newest published version of THAT list
+  GitLab repository tags                the release site's shared version, full tag
+                                        name including any -N packaging revision
 
 The site's OpenAPI contract (/openapi.json) carries no version field in any schema
-and no changelog/release route, so the version can only come from the changelog
-HTML. It is per-list, not a shared site tag: each list has its own release history.
+and no changelog/release route, so the BETA version can only come from the changelog
+HTML, per list. The release changelog lags the tags (packaging revisions -N never
+appear there), so RELEASE reads GitLab tags instead. Stamps are keyed by site: a
+changelog version is never compared against a tag.
 
 /api/lists.json does not exist. The per-list payload has no name/description
 envelope, so those two fields come from the lists page.
@@ -31,6 +35,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -44,6 +49,8 @@ BASE = "https://modding-openmw.com"
 BETA = "https://beta.modding-openmw.com"
 LIST_PATH = "/api/lists/{slug}"
 LISTS_PAGE = "/lists/"
+GITLAB_PROJECT = "modding-openmw/modding-openmw.com"
+GITLAB_TAGS = "https://gitlab.com/api/v4/projects/{project}/repository/tags"
 CHANGELOG_PATH = "/lists/{slug}/changelog"
 CHANGELOG_LIMIT = 256 * 1024
 CACHE_FILE = STATE_FILE.parent / "momw_api.json"
@@ -84,6 +91,11 @@ def current_base():
 
 def _base(base):
     return current_base() if base is None else base
+
+
+def site_mode():
+    """Which version space is active: beta changelogs or release tags."""
+    return "beta" if current_base() == BETA else "release"
 
 
 def _read_cache():
@@ -232,7 +244,7 @@ def _read_changelog(url, limit=CHANGELOG_LIMIT):
 def list_version(slug, force=False, cached_only=False, base=None):
     """Newest published version of ONE list: {version, date, error}.
 
-    version "" means UNKNOWN (no badge); error carries the reason for a tooltip.
+    version "" means UNKNOWN; error carries the reason for a tooltip.
     No fallback to GitLab tags: a missing or unparseable page is unknown, not a
     lagging number from a different source.
     """
@@ -257,37 +269,103 @@ def list_version(slug, force=False, cached_only=False, base=None):
     return {"version": version, "date": date, "error": error}
 
 
+# ---------- shared release tag ----------
+def _tags_url():
+    return (
+        GITLAB_TAGS.format(project=urllib.parse.quote(GITLAB_PROJECT, safe=""))
+        + "?order_by=updated&sort=desc&per_page=20"
+    )
+
+
+def site_version(force=False, cached_only=False):
+    """Newest release tag: {version, tag, date}, full name with any -N revision.
+
+    Release only: the beta site never reads tags. Empty version on failure.
+    """
+    url = _tags_url()
+    raw = _read_cache()
+    entry = raw.get(url) or {}
+    fresh = entry.get("at", 0) + VERSION_TTL > time.time()
+    if cached_only or (
+        not force and not _force_active() and fresh and "body" in entry
+    ):
+        tags = entry.get("body") or []
+    else:
+        try:
+            tags = _get_json(url)
+        except (urllib.error.URLError, urllib.error.HTTPError, ValueError, OSError):
+            tags = entry.get("body") or []
+        else:
+            raw[url] = {"at": time.time(), "body": tags}
+            _write_cache(raw)
+    best = None
+    for tag in tags if isinstance(tags, list) else []:
+        name = tag.get("name") or ""
+        if not re.fullmatch(r"\d+(\.\d+)*(-\d+)?", name):
+            continue
+        date = (tag.get("commit") or {}).get("created_at") or ""
+        rank = (_version_key(name), date)
+        if best is None or rank > best[0]:
+            best = (rank, {"version": name, "tag": name, "date": date})
+    return best[1] if best else {"version": "", "tag": "", "date": ""}
+
+
+def _stamp_book(raw):
+    """installed_versions keyed by site; a legacy flat map is release's.
+
+    Beta changelog versions and release tags are different namespaces, so each
+    site keeps its own per-pack stamps and a site switch never compares across.
+    """
+    versions = raw.get("installed_versions") or {}
+    if versions and all(isinstance(v, str) for v in versions.values()):
+        return {"release": dict(versions)}
+    return versions
+
+
 def installed_version(pack):
-    """Version stamped onto ONE pack; empty when it was never recorded.
+    """Version stamped onto ONE pack for the ACTIVE site; empty when unrecorded.
 
     The stamp is per pack (brief 21): updating one list must not move another
     list's recorded version, so each pack carries its own entry.
     """
-    versions = _read_cache().get("installed_versions") or {}
-    return str(versions.get(pack) or "")
+    book = _stamp_book(_read_cache())
+    return str((book.get(site_mode()) or {}).get(pack) or "")
 
 
 def mark_installed(pack, version=None):
-    """Record the list version for one pack, leaving every other pack alone."""
+    """Record the active site's version for one pack, leaving others alone."""
     raw = _read_cache()
-    versions = raw.get("installed_versions") or {}
-    versions[pack] = str(version or list_version(pack).get("version") or "")
-    raw["installed_versions"] = versions
+    book = _stamp_book(raw)
+    site = site_mode()
+    stamps = book.get(site) or {}
+    if version is None:
+        remote = list_version(pack) if site == "beta" else site_version()
+        version = remote.get("version")
+    stamps[pack] = str(version or "")
+    book[site] = stamps
+    raw["installed_versions"] = book
     _write_cache(raw)
-    return versions[pack]
+    return stamps[pack]
 
 
 def update_status(pack=None, force=False, cached_only=False):
-    """Per-pack verdict: the remote version is THAT list's published release.
+    """Per-pack verdict in the ACTIVE site's version space, with its mode.
 
-    With no pack there is no single site version any more, so the remote is
-    unknown; the Update/Up-to-date decision on a card always names its pack.
+    Release: the remote is the shared GitLab tag, full name including -N; the
+    stamp equals it only after an Update at that exact tag. Beta: the remote is
+    THAT list's changelog version; available keeps its honest comparison but
+    the UI draws the beta badge unconditionally, so it never decides the label
+    there. With no pack, beta has no single version and reports unknown.
     """
-    remote = (
-        list_version(pack, force=force, cached_only=cached_only)
-        if pack
-        else {"version": "", "date": "", "error": ""}
-    )
+    mode = site_mode()
+    if mode == "beta":
+        remote = (
+            list_version(pack, force=force, cached_only=cached_only)
+            if pack
+            else {"version": "", "date": "", "error": ""}
+        )
+    else:
+        remote = site_version(force=force, cached_only=cached_only)
     local = installed_version(pack) if pack else ""
     got = remote.get("version") or ""
     return {
@@ -296,6 +374,7 @@ def update_status(pack=None, force=False, cached_only=False):
         "remote": got,
         "date": remote.get("date") or "",
         "error": remote.get("error") or "",
+        "mode": mode,
     }
 
 

@@ -433,15 +433,32 @@ class PacksScreen(Gtk.Box):
         )
         self._card_theme_done = True
 
+    def _version_failure(self, pack, info):
+        """The real fetch/parse failure reason, or "" when nothing failed yet.
+
+        "changelog not cached" is absence, not a verdict (brief 29): it only
+        becomes a failure once a fetch attempt recorded an error for the pack.
+        A cached body that does not parse is a failure on its own.
+        """
+        err = info.get("error") or ""
+        if err and err != "changelog not cached":
+            return err
+        state = getattr(self.app, "_version_state", {}).get(pack) or {}
+        if state.get("status") == "error":
+            return state.get("error") or err or "version fetch failed"
+        return ""
+
     def _apply_badge(self, label):
         """Version chip beside Update, ONE rule for both sites (brief 27).
 
         A complete remote pair different from the stamp draws the neutral bold
-        chip, inheriting the card's text colour. A parse or fetch failure draws
-        the warn chip with the reason in a tooltip - never Up to date, never a
-        fallback. An equal pair hides the chip. No mode branching.
+        chip, inheriting the card's text colour; an equal pair hides the chip.
+        Three states for an unknown remote (brief 29): not requested yet and
+        fetching are neutral slots, warn is reserved for a real fetch or parse
+        failure with the reason in a tooltip. No mode branching.
         """
-        info = momw_api.update_status(label._badge_pack, cached_only=True)
+        pack = label._badge_pack
+        info = momw_api.update_status(pack, cached_only=True)
         ctx = label.get_style_context()
         ctx.remove_class("pack-badge-warn")
         known = (
@@ -450,9 +467,24 @@ class PacksScreen(Gtk.Box):
             and not info.get("error")
         )
         if not known:
-            ctx.add_class("pack-badge-warn")
-            label.set_markup("<b>version unknown</b>")
-            label.set_tooltip_text(info.get("error") or "changelog not cached")
+            reason = self._version_failure(pack, info)
+            if reason:
+                ctx.add_class("pack-badge-warn")
+                label.set_markup("<b>version unknown</b>")
+                label.set_tooltip_text(reason)
+            elif (getattr(self.app, "_version_state", {}).get(pack) or {}).get(
+                "status"
+            ) == "fetching":
+                label.set_text("checking version...")
+                label.set_tooltip_text(
+                    "Fetching the changelog from Modding-OpenMW.com."
+                )
+            else:
+                label.set_text("version not checked")
+                label.set_tooltip_text(
+                    "The changelog has not been requested yet. Check for "
+                    "updates fetches versions for every installed pack."
+                )
             label.show()
             return
         if not info.get("available"):
@@ -529,7 +561,8 @@ class PacksScreen(Gtk.Box):
             # Per-pack verdict (brief 21): updating one pack must not mark another
             # Up to date. One pair rule on both sites (brief 27): Up to date only
             # when the remote pair is complete and equals the stamp; an unknown
-            # remote offers Update with a warn chip, never a claim of currency.
+            # remote offers Update, never a claim of currency. The badge tells
+            # not-requested and fetching apart from a real failure (brief 29).
             info = momw_api.update_status(ml.name, cached_only=True)
             known = (
                 bool(info.get("remote"))
@@ -546,8 +579,10 @@ class PacksScreen(Gtk.Box):
                 acts.pack_start(done, False, False, 0)
             else:
                 tip = "Review umo flags, then Run"
-                if not known and info.get("error"):
-                    tip = "Site version unknown (%s). %s" % (info["error"], tip)
+                if not known:
+                    reason = self._version_failure(ml.name, info)
+                    if reason:
+                        tip = "Site version unknown (%s). %s" % (reason, tip)
                 acts.pack_start(
                     button(
                         "Update",

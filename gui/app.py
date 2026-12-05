@@ -86,6 +86,9 @@ class App:
         self._scanning = False
         self._pulling = False
         self._auto_checked = False
+        self._version_state = {}
+        self._catalog_gen = 0
+        self._catalog_bar = False
         self._custom_auto_scanned = False
         self._sorting = False
         self._tasking = False
@@ -239,11 +242,13 @@ class App:
         if label is not None:
             label.set_text(text or "")
 
-    def _refresh_catalog_async(self, force=False, auto=False):
+    def _refresh_catalog_async(self, force=False, auto=False, bar=False):
         """One job for everything upstream: catalog, shared version, tool flags.
 
         Flag reading is fenced off separately: a broken source file must not
-        cancel a perfectly good catalog refresh.
+        cancel a perfectly good catalog refresh. The generation token and the
+        pinned base travel with the job: a site switch mid-flight revokes its
+        UI rights, and its fetches never drift to the newly chosen site.
         """
         from momw_integrator import momw_api
 
@@ -253,9 +258,11 @@ class App:
             return
         self._catalog_busy = True
         self._catalog_auto = auto
+        self._catalog_bar = bar
+        self._catalog_gen += 1
+        gen = self._catalog_gen
+        base = momw_api.current_base()
         seeds = [m.name for m in getattr(self, "packs", []) or [] if m.installed]
-        active = self.current_list()
-        targets = sorted(set(seeds) | ({active} if active else set()))
         screen = self.screens.get("packs")
         if screen is not None:
             screen.begin_fetch("Checking Modding-OpenMW.com...")
@@ -266,9 +273,13 @@ class App:
         def note(done, total, label):
             if total:
                 text = "Fetching list data %d/%d: %s" % (done, total, label)
+                fraction = 0.05 + 0.35 * done / total
             else:
                 text = "Fetching list data: %s" % label
+                fraction = 0.05
             GLib.idle_add(self._catalog_progress, text)
+            if bar:
+                GLib.idle_add(self._set_progress, fraction, text)
 
         def work():
             result = None
@@ -278,12 +289,34 @@ class App:
             try:
                 versions = pack_versions(self.settings["tools_pack"])
                 with momw_api.forced() if force else contextlib.nullcontext():
-                    result = momw_api.refresh_catalog(seeds, force=force, progress=note)
-                    GLib.idle_add(self._catalog_progress, "Checking list versions...")
-                    for slug in targets:
-                        info = momw_api.list_version(slug)
-                        if info.get("error"):
-                            version_errors.append("%s: %s" % (slug, info["error"]))
+                    result = momw_api.refresh_catalog(
+                        seeds, base=base, force=force, progress=note
+                    )
+                    # Installed-ness comes from disk under the fetched catalog:
+                    # self.packs is empty on a cold load or a site switch, and
+                    # an uninstalled pack never gets a changelog request.
+                    custom = [
+                        (p.get("name") if isinstance(p, dict) else str(p))
+                        for p in self.settings.custom_packs()
+                    ]
+                    names = sorted(set(result or {}) | {n for n in custom if n})
+                    found = discovery.discover_lists(
+                        (), self.settings["mods_dir"] or "", names
+                    )
+                    targets = sorted(m.name for m in found if m.installed)
+                    total = len(targets)
+                    for i, slug in enumerate(targets, 1):
+                        GLib.idle_add(
+                            self._version_stage, gen, slug, "fetching", i, total, ""
+                        )
+                        info = momw_api.list_version(slug, base=base)
+                        err = info.get("error") or ""
+                        if err:
+                            version_errors.append("%s: %s" % (slug, err))
+                        GLib.idle_add(
+                            self._version_stage, gen, slug,
+                            "error" if err else "done", i, total, err,
+                        )
             except Exception as exc:
                 error = "%s: %s" % (type(exc).__name__, exc)
             try:
@@ -293,14 +326,47 @@ class App:
                 tool_flags.refresh(force=force)
             except Exception:
                 pass
-            GLib.idle_add(self._catalog_done, result, error, versions, version_errors)
+            GLib.idle_add(
+                self._catalog_done, result, error, versions, version_errors, gen
+            )
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _catalog_done(self, result, error="", versions=None, version_errors=None):
+    def _version_stage(self, gen, slug, status, done, total, error):
+        """One version request's state: badge text, header note, progress bar."""
+        if gen != self._catalog_gen:
+            return False
+        self._version_state[slug] = {"status": status, "error": error}
+        text = "Fetching versions %d/%d: %s" % (done, total, slug)
+        self._catalog_progress(text)
+        if self._catalog_bar:
+            self._set_progress(0.4 + 0.6 * done / total, text)
+        screen = self.screens.get("packs")
+        if screen is not None and hasattr(screen, "_version_done"):
+            screen._version_done()
+        return False
+
+    def _missing_version_slugs(self, base=None):
+        """Installed packs whose changelog was never cached on this site."""
+        from momw_integrator import momw_api
+
+        missing = []
+        for m in getattr(self, "packs", []) or []:
+            if not m.installed:
+                continue
+            info = momw_api.list_version(m.name, cached_only=True, base=base)
+            if info.get("error") == "changelog not cached":
+                missing.append(m.name)
+        return missing
+
+    def _catalog_done(self, result, error="", versions=None, version_errors=None, gen=None):
         auto = getattr(self, "_catalog_auto", False)
         self._catalog_auto = False
         self._catalog_busy = False
+        stale = gen is not None and gen != self._catalog_gen
+        if self._catalog_bar:
+            self._catalog_bar = False
+            self._finish_progress()
         if getattr(self, "_site_switch_pending", False):
             self._site_switch_pending = False
             GLib.idle_add(self.apply_site_switch)
@@ -309,6 +375,11 @@ class App:
         screen = self.screens.get("packs")
         if screen is not None:
             screen.end_fetch()
+        if stale:
+            # The site switched mid-flight: this job's cache writes are keyed
+            # by the site it fetched and stay valid there, but the cards now
+            # belong to the new generation.
+            return False
         if result:
             self._packs_from_catalog()
             for m in self.packs:
@@ -371,6 +442,8 @@ class App:
             screen.populate(self.packs)
             screen.set_index_status(self.custom_summary())
             self._say_pack_state()
+            if self._missing_version_slugs():
+                self._refresh_catalog_async(auto=True)
         else:
             screen.begin_load("Fetching mod lists from Modding-OpenMW.com...")
             self.say("")
@@ -476,19 +549,40 @@ class App:
     def apply_site_switch(self):
         """The beta switch flipped: step 2 reloads from the newly chosen site.
 
-        Old cards must not survive the switch, so the packs are dropped and
-        the screen re-enters its loading state; a failed fetch lands on the
-        Retry page, never on the previous site's content.
+        A cached catalog for the new site rebuilds the cards in place: no
+        loading page, and no spinner at all when every version is cached too.
+        A cold catalog drops the old cards and enters the loading state; a
+        failed fetch lands on the Retry page, never on the previous site's
+        content. The generation token revokes an in-flight job's UI rights so
+        its answer cannot overwrite the new site's cards.
         """
+        from momw_integrator import momw_api
+
+        self._catalog_gen += 1
+        self._version_state = {}
+        screen = self.screens.get("packs")
+        base = momw_api.current_base()
+        if momw_api.catalog(base):
+            self._packs_from_catalog()
+            if screen is not None:
+                screen.end_load()
+                screen.populate(self.packs)
+                screen.set_index_status(self.custom_summary())
+            self._say_pack_state()
+            if getattr(self, "_catalog_busy", False):
+                self._site_switch_pending = True
+                return
+            if self._missing_version_slugs(base):
+                self._refresh_catalog_async(bar=True)
+            return
         if getattr(self, "_catalog_busy", False):
             self._site_switch_pending = True
             return
         self.packs = []
-        screen = self.screens.get("packs")
         if screen is not None:
             screen.begin_load("Fetching mod lists from Modding-OpenMW.com...")
         self.say("")
-        self._refresh_catalog_async()
+        self._refresh_catalog_async(bar=True)
 
     def refresh_catalog_now(self):
         """Header menu action: fetch again regardless of cache freshness."""

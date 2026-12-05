@@ -22,21 +22,6 @@ DEFAULT_FLAGS = {
     "skip-enlightened-flames": False,
     "only-tools": False,
 }
-FLAG_HELP = {
-    "verbose": "Detailed configurator output",
-    "run-validator": "Run openmw-validator after writing the config",
-    "run-navmeshtool": "Build the navmesh cache (slow, but faster loading)",
-    "dev": "Target an OpenMW 0.52 dev build instead of 0.51 release",
-    "no-gocoverify": "Skip the groundcover verification pass",
-    "no-settings-cfg": "Leave settings.cfg untouched",
-    "no-shaders-yaml": "Leave shaders.yaml untouched",
-    "no-delta-plugin": "Do not build delta-merged.omwaddon",
-    "no-lightfixes": "Skip light fixes",
-    "enlightened-flames": "Force Enlightened Flames textures on",
-    "skip-enlightened-flames": "Force Enlightened Flames textures off",
-    "only-tools": "Only set up the tools, skip the mod list",
-}
-
 # Refresh layer over DEFAULT_FLAGS: the baseline capture skips the navmesh build.
 REFRESH_DEFAULT_FLAGS = {
     "verbose": True,
@@ -58,20 +43,6 @@ UMO_DEFAULT_FLAGS = {
     "no-gui": False,
     "download-only": False,
 }
-UMO_FLAG_HELP = {
-    "sync": "Do a sync prior to the install",
-    "verbose": "Print more stuff",
-    "no-notifications": "Don't use desktop notifications",
-    "beta": "Use beta.modding-openmw.com (needs sync)",
-    "no-presynced": "Don't use presynced data (needs sync)",
-    "use-dev-mods": "Use dev versions of mods (needs sync)",
-    "skip-momw": "Don't update momw data (needs sync)",
-    "keep-nexus-cache": "Don't clean the nexus cache before syncing",
-    "nexus-premium": "Force nexus-premium handling",
-    "no-nexus-premium": "Force non nexus-premium handling",
-    "no-gui": "Don't call anything that breaks in a non-GUI env",
-    "download-only": "Only download archives, don't extract",
-}
 UMO_DEFAULT_VALUES = {
     "threads": "",
     "limit-speed": "",
@@ -79,14 +50,6 @@ UMO_DEFAULT_VALUES = {
     "skip": "",
     "skip-tags": "",
     "momw-url": "",
-}
-UMO_VALUE_HELP = {
-    "threads": "Max threads for download and extraction (umo default: 10)",
-    "limit-speed": "Limit download speed in MiB/s",
-    "subset": "Only install this subset of mods (comma separated)",
-    "skip": "Skip this subset of mods (comma separated)",
-    "skip-tags": "Skip mods with these tags",
-    "momw-url": "URL to another running MOMW app (needs sync)",
 }
 UMO_EXCLUSIVE = ("nexus-premium", "no-nexus-premium")
 

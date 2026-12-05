@@ -5,11 +5,8 @@ from gi.repository import Gtk
 from gui.widgets import bold, button, dim, vbox
 from momw_integrator.settings import (
     DEFAULT_FLAGS,
-    FLAG_HELP,
     UMO_DEFAULT_FLAGS,
     UMO_DEFAULT_VALUES,
-    UMO_FLAG_HELP,
-    UMO_VALUE_HELP,
 )
 
 
@@ -48,26 +45,20 @@ class _SwitchDialog(Gtk.Dialog):
             0,
         )
 
-    def _switch_grid(self, entries, current, on_change, locked=None):
-        """Switch rows in upstream catalog order, refreshed from the cache.
+    def _switch_grid(self, tool, command, defaults, current, on_change, locked=None):
+        """Switch rows in upstream catalog order; descriptions ONLY from the
+        catalog. A flag with no catalog help shows no description line at all.
 
         Locked flags (owned by a global setting) stay at their catalog index:
-        the row is insensitive, keeps the "Controlled by Settings" tooltip and
-        takes its value from the global setting, never the per-pack store. Only
-        the cache is read, so opening the dialog is instantaneous and
-        offline-safe; offline the static dict fixes the row order.
+        insensitive, "Controlled by Settings" tooltip, value from the global
+        setting, never the per-pack store. Only the cache is read, so opening
+        the dialog is instantaneous and offline-safe; offline the defaults dict
+        fixes the row set and order, with no description lines.
         """
         locked = locked or {}
-        source = None
-        if entries is FLAG_HELP:
-            source = ("configurator", "config")
-        elif entries is UMO_FLAG_HELP:
-            source = ("umo", "install")
-        live = {}
-        if source is not None:
-            from momw_integrator import tool_flags
+        from momw_integrator import tool_flags
 
-            live = tool_flags.cached(source[0]).get(source[1]) or {}
+        live = tool_flags.cached(tool).get(command) or {}
         # Injected by the command builders themselves, not a user choice.
         hidden = {"no-customizations"}
         if live:
@@ -76,14 +67,15 @@ class _SwitchDialog(Gtk.Dialog):
                 if info.get("switch") and f not in hidden
             ]
         else:
-            names = [f for f in entries if f not in hidden]
+            names = [f for f in defaults if f not in hidden]
         grid = Gtk.Grid(row_spacing=8, column_spacing=12)
         switches = {}
         for i, flag in enumerate(names):
-            help_text = (live.get(flag) or {}).get("help") or entries.get(flag) or ""
+            help_text = (live.get(flag) or {}).get("help") or ""
             col = vbox(spacing=0)
             col.pack_start(bold("--" + flag), False, False, 0)
-            col.pack_start(dim(help_text, wrap=True), False, False, 0)
+            if help_text:
+                col.pack_start(dim(help_text, wrap=True), False, False, 0)
             grid.attach(col, 0, i, 1, 1)
             sw = Gtk.Switch()
             if flag in locked:
@@ -121,19 +113,29 @@ class UmoFlagsDialog(_SwitchDialog):
         if beta_on:
             locked["sync"] = True
         grid, self.switches = self._switch_grid(
-            UMO_FLAG_HELP, app.settings.umo_flags(pack), self._changed, locked=locked
+            "umo",
+            "install",
+            UMO_DEFAULT_FLAGS,
+            app.settings.umo_flags(pack),
+            self._changed,
+            locked=locked,
         )
         self.body.pack_start(grid, False, False, 0)
         self.body.pack_start(Gtk.Separator(), False, False, 4)
         self.body.pack_start(bold("Value options"), False, False, 0)
 
+        from momw_integrator import tool_flags
+
+        live = tool_flags.cached("umo").get("install") or {}
         self.entries = {}
         vgrid = Gtk.Grid(row_spacing=8, column_spacing=12)
         current = app.settings.umo_values(pack)
-        for i, (key, help_text) in enumerate(UMO_VALUE_HELP.items()):
+        for i, key in enumerate(UMO_DEFAULT_VALUES):
+            help_text = (live.get(key) or {}).get("help") or ""
             col = vbox(spacing=0)
             col.pack_start(bold("--" + key), False, False, 0)
-            col.pack_start(dim(help_text, wrap=True), False, False, 0)
+            if help_text:
+                col.pack_start(dim(help_text, wrap=True), False, False, 0)
             vgrid.attach(col, 0, i, 1, 1)
             entry = Gtk.Entry()
             entry.set_text(current.get(key, ""))
@@ -235,7 +237,9 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
             else app.settings.flags(pack)
         )
         grid, self.switches = self._switch_grid(
-            FLAG_HELP,
+            "configurator",
+            "config",
+            DEFAULT_FLAGS,
             current,
             self._changed,
             locked={"beta": bool(app.settings["use_beta_site"])},

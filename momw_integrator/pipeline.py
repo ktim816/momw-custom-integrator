@@ -335,9 +335,11 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
 
     toml_path = getattr(config, "TOML_PATH", "") or ""
     _pack_name, _mods_dir, pack_root = active_pack(_cfg_data)
-    removed = (
-        read_removed(toml_path, target_list() or _pack_name) if toml_path else None
-    )
+    # Same override as collect_lists: the absence filters must relativize
+    # against the SELECTED pack root, not the cfg pack's, when they disagree.
+    _pack_name = target_list() or _pack_name
+    pack_root = os.path.join(_mods_dir, _pack_name) if _mods_dir else pack_root
+    removed = read_removed(toml_path, _pack_name) if toml_path else None
     data_absent, plugin_absent = absent_predicates(
         data_hard, plugin_hard_lower, removed, pack_root
     )

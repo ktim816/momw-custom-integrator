@@ -1,5 +1,7 @@
 """One small confirmation before Customizations rules and data paths are adapted."""
 
+import os
+
 import cairo
 from gi.repository import Gdk, GLib, Gtk, Pango
 
@@ -56,7 +58,26 @@ MARKER_HEIGHT = 16
 STRIKE_REMOVED = True
 VALUE_KEYS = ("value", "rule", "path", "name", "entry", "old")
 TARGET_KEYS = ("proposal", "new", "target", "to", "replacement")
-ROOT_MARKERS = ("expanded-vanilla", "custom", "umo")
+STRUCTURAL_MARKERS = ("custom", "umo")
+
+
+def root_markers():
+    """Pack slugs worth shortening paths at: catalog cache + installed folders.
+
+    Display only; custom and umo stay structural markers.
+    """
+    from momw_integrator import momw_api
+    from momw_integrator.settings import Settings
+
+    markers = set(STRUCTURAL_MARKERS)
+    markers.update(momw_api.catalog() or {})
+    mods_dir = Settings()["mods_dir"]
+    if mods_dir and os.path.isdir(mods_dir):
+        markers.update(
+            name for name in os.listdir(mods_dir)
+            if os.path.isdir(os.path.join(mods_dir, name))
+        )
+    return markers
 FIELD_ORDER = (
     ("removeData", DATA_PROBLEMS),
     ("removeContent", CONTENT_PROBLEMS),
@@ -135,11 +156,13 @@ def _set_button_icon(button, names):
             return
 
 
-def _short(value, limit=46):
+def _short(value, limit=46, markers=None):
+    if markers is None:
+        markers = root_markers()
     text = str(value).replace("\\", "/")
     parts = [p for p in text.split("/") if p]
     for i, part in enumerate(parts):
-        if part in ROOT_MARKERS and i + 1 < len(parts):
+        if part in markers and i + 1 < len(parts):
             parts = parts[i + 1 :]
             break
     else:
@@ -165,14 +188,14 @@ def _is_removal(record):
     return ACTIONS.get((record.get("field"), record.get("status")), ("", False))[1]
 
 
-def _outcome(record):
+def _outcome(record, markers=None):
     verb, destructive = ACTIONS.get(
         (record.get("field"), record.get("status")), ("rewrite", False)
     )
     old = _pick(record, VALUE_KEYS)
     new = _pick(record, TARGET_KEYS)
     if new and new != old:
-        return GLib.markup_escape_text(_short(new, BECOMES_LIMIT))
+        return GLib.markup_escape_text(_short(new, BECOMES_LIMIT, markers))
     return "<i>%s</i>" % GLib.markup_escape_text(verb)
 
 
@@ -220,6 +243,7 @@ class RuleAdaptDialog(Gtk.Dialog):
         _set_button_icon(ok, APPLY_ICONS)
         ok.set_sensitive(bool(records))
 
+        self.markers = root_markers()
         self.groups = {}
         for record in records:
             self.groups.setdefault(record.get("field"), []).append(record)
@@ -340,8 +364,8 @@ class RuleAdaptDialog(Gtk.Dialog):
             for record in ordered:
                 self.store.append(
                     [
-                        _short(_pick(record, VALUE_KEYS), ENTRY_LIMIT),
-                        _outcome(record),
+                        _short(_pick(record, VALUE_KEYS), ENTRY_LIMIT, self.markers),
+                        _outcome(record, self.markers),
                         _tooltip(record),
                     ]
                 )

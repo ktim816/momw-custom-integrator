@@ -107,6 +107,7 @@ class Settings:
             "last_built": {},
             "umo_ready": False,
             "umo_remove_delete_from_disk": False,
+            "use_beta_site": False,
             "custom_packs": [],
             "list_flags": {},
             "refresh_flags": {},

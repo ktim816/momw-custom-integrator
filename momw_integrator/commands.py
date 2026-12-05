@@ -23,7 +23,14 @@ def umo_command(tools, settings, action, pack="", mod=""):
         )
     parts = ["./%s" % name, "install"]
     if pack:
-        for flag, on in settings.umo_flags(pack).items():
+        flags = settings.umo_flags(pack)
+        # The global site switch owns --beta; a stored per-pack value is ignored.
+        # beta only applies to synced data, so sync is forced on with it.
+        beta = bool(settings["use_beta_site"])
+        flags["beta"] = beta
+        if beta:
+            flags["sync"] = True
+        for flag, on in flags.items():
             if on:
                 parts.append("--" + flag)
         for key, value in settings.umo_values(pack).items():
@@ -62,6 +69,8 @@ def configurator_command(tools, settings, mods_dir, pack, baseline_refresh=False
     # reapply the stored list_flags. Extra arguments stay shared.
     profile = settings.refresh_flags(pack) if baseline_refresh else settings.flags(pack)
     parts += ["--" + f for f, on in profile.items() if on]
+    if settings["use_beta_site"]:
+        parts.append("--beta")
     extra = settings.extra(pack).strip()
     if extra:
         parts += shlex.split(extra)

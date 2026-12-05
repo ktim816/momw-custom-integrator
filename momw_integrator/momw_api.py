@@ -59,6 +59,21 @@ class ApiError(RuntimeError):
     pass
 
 
+def current_base():
+    """The one site switch: Settings > Use beta site drives every default base.
+
+    Read fresh from settings.json so a toggle applies without a restart; the
+    GUI saves the key before anything re-reads the catalog.
+    """
+    from .settings import Settings
+
+    return BETA if Settings()["use_beta_site"] else BASE
+
+
+def _base(base):
+    return current_base() if base is None else base
+
+
 def _read_cache():
     try:
         return json.loads(CACHE_FILE.read_text("utf-8"))
@@ -112,13 +127,13 @@ def forced():
         _FORCE.on = previous
 
 
-def fetch(path, base=BASE, force=False, ttl=TTL):
+def fetch(path, base=None, force=False, ttl=TTL):
     """Read through the cache; entries no longer expire on a timer.
 
     CACHE_FOREVER makes the age test pass for any realistic uptime, so the only
     ways to reach the network are force=True or an active forced() block.
     """
-    url = base.rstrip("/") + path
+    url = _base(base).rstrip("/") + path
     raw = _read_cache()
     entry = raw.get(url) or {}
     if (
@@ -139,14 +154,14 @@ def fetch(path, base=BASE, force=False, ttl=TTL):
     return body
 
 
-def list_url(slug, base=BASE):
+def list_url(slug, base=None):
     """Human-facing page for a list.
 
     Neither the per-list payload nor the lists table exposes a URL field, so the
     canonical path is built from the slug the API itself reported. The trailing
     slash matches the site's own hrefs and avoids a redirect hop.
     """
-    return "%s/lists/%s/" % (base.rstrip("/"), slug)
+    return "%s/lists/%s/" % (_base(base).rstrip("/"), slug)
 
 
 # ---------- shared list version ----------
@@ -236,10 +251,10 @@ def update_status(pack=None, force=False, cached_only=False):
 
 
 # ---------- descriptors and slug discovery ----------
-def descriptors(slug, base=BASE, force=False):
+def descriptors(slug, base=None, force=False):
     """ModDesc[] for one list. Returns [] when the list is unknown."""
     try:
-        body = fetch(LIST_PATH.format(slug=slug), base=base, force=force)
+        body = fetch(LIST_PATH.format(slug=slug), base=_base(base), force=force)
     except ApiError:
         return []
     if isinstance(body, dict):
@@ -251,7 +266,7 @@ def _ident(mod):
     return mod.get("slug") or mod.get("dir") or mod.get("name") or ""
 
 
-def discover(seeds, base=BASE, force=False, progress=None):
+def discover(seeds, base=None, force=False, progress=None):
     """Every list slug reachable through on_lists[] of the seed payloads."""
     seen = {str(s) for s in seeds if s}
     frontier = list(seen)
@@ -291,14 +306,14 @@ def _text(fragment):
     return html.unescape(re.sub(r"<[^>]+>", "", fragment or "")).strip()
 
 
-def fetch_text(path, base=BASE, force=False, ttl=TTL):
+def fetch_text(path, base=None, force=False, ttl=TTL):
     """Read a document as text, skipping the JSON parse that fetch() applies.
 
     /lists/ is HTML: _get_json raises ValueError on it, and with an empty cache
     fetch() turns that into ApiError. Caching, TTL and the forced() block behave
     exactly as in fetch(), so Check for updates still re-reads it.
     """
-    url = base.rstrip("/") + path
+    url = _base(base).rstrip("/") + path
     raw = _read_cache()
     entry = raw.get(url) or {}
     if (
@@ -330,14 +345,14 @@ def fetch_text(path, base=BASE, force=False, ttl=TTL):
     return body
 
 
-def page_meta(base=BASE, force=False):
+def page_meta(base=None, force=False):
     """slug -> {name, description, mod_count} from the lists index.
 
     One 11 KB document carries every field the pack cards show. It is read as
     text, and a failure is raised rather than swallowed: an empty dict here used
     to surface as a blank screen with no explanation.
     """
-    body = fetch_text("/lists/", base=base, force=force, ttl=CATALOG_TTL)
+    body = fetch_text("/lists/", base=_base(base), force=force, ttl=CATALOG_TTL)
     out = {}
     for slug, name, desc, count in _LIST_CARD.findall(body or ""):
         if slug == "add":
@@ -354,7 +369,7 @@ def page_meta(base=BASE, force=False):
     return out
 
 
-def refresh_catalog(seeds, base=BASE, force=False, progress=None):
+def refresh_catalog(seeds, base=None, force=False, progress=None):
     """Build the catalog from the index alone; heavy payloads only as a fallback.
 
     discover() used to walk on_lists[] and download every reachable list in full,
@@ -362,6 +377,7 @@ def refresh_catalog(seeds, base=BASE, force=False, progress=None):
     lists, so descriptors are fetched only for a seed that is missing from it -
     in practice an installed pack the site no longer advertises.
     """
+    base = _base(base)
     raw = _read_cache()
     key = catalog_key(base)
     entry = raw.get(key) or {}
@@ -428,22 +444,22 @@ def refresh_catalog(seeds, base=BASE, force=False, progress=None):
 
 
 # ---------- the cached catalog ----------
-def catalog_key(base=BASE):
-    return "catalog:" + base.rstrip("/")
+def catalog_key(base=None):
+    return "catalog:" + _base(base).rstrip("/")
 
 
-def catalog(base=BASE):
+def catalog(base=None):
     """Cached catalog only, never touches the network."""
     entry = _read_cache().get(catalog_key(base)) or {}
     return entry.get("entries") or {}
 
 
-def catalog_age(base=BASE):
+def catalog_age(base=None):
     entry = _read_cache().get(catalog_key(base)) or {}
     return time.time() - entry.get("at", 0) if entry.get("at") else None
 
 
-def info_for(slug, base=BASE):
+def info_for(slug, base=None):
     """One cached entry, or {} when the slug was never seen."""
     return catalog(base).get(slug) or {}
 
@@ -470,7 +486,7 @@ def main():
     ap.add_argument("--mark", action="store_true")
     ap.add_argument("--refresh", action="store_true", help="rebuild the catalog cache")
     args = ap.parse_args()
-    base = BETA if args.beta else BASE
+    base = BETA if args.beta else current_base()
     if args.mark:
         if not args.slug:
             ap.error("--mark needs --slug <pack>")

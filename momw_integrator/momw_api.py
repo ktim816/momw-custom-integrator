@@ -686,7 +686,7 @@ def main():
         return
     if args.refresh:
         before = catalog(base)
-        seeds = args.seed or list(before) or ["expanded-vanilla"]
+        seeds = args.seed or list(before)
         after = refresh_catalog(seeds, base=base, force=True)
         diff = changed(before, after)
         for kind in ("added", "updated", "removed"):
@@ -694,7 +694,7 @@ def main():
                 print("%s: %s" % (kind, ", ".join(diff[kind])))
     entries = catalog(base)
     if not entries:
-        print("catalog empty - run with --refresh --seed expanded-vanilla")
+        print("catalog empty - run with --refresh")
         return
     print(
         "%-32s %5s %-16s %-10s %s" % ("SLUG", "MODS", "FINGERPRINT", "LATEST", "NAME")

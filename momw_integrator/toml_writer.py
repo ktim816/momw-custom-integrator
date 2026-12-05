@@ -37,34 +37,12 @@ def _blocks(text):
     return out
 
 
-def _pick_span(blocks, list_name):
-    if list_name:
-        hit = next((b for b in blocks if b[0] == list_name), None)
-        if hit is not None:
-            return hit
-    return blocks[0] if blocks else None
-
-
 def _strip_chunk(chunk):
     chunk = re.sub(r"\[\[Customizations\.insert\]\][\s\S]*?(?=\[\[|$)", "", chunk)
     chunk = re.sub(r"# --- AUTO-GENERATED INSERTS ---[\s\S]*?$", "", chunk)
     chunk = re.sub(
         r"# --- UNRESOLVED INSERTS \(MANUAL REVIEW REQUIRED\) ---[\s\S]*?$", "", chunk)
     return chunk.rstrip() + "\n"
-
-
-def strip_inserts(text, list_name=None):
-    """Remove generated insert blocks from one pack's span only.
-
-    The whole-file version deleted every pack's inserts and re-appended only the
-    active one's at the tail, where they bound to whichever list came last.
-    """
-    blocks = _blocks(text)
-    span = _pick_span(blocks, list_name)
-    if span is None:
-        return _strip_chunk(text).strip()
-    _name, start, end = span
-    return (text[:start] + _strip_chunk(text[start:end]) + text[end:]).strip()
 
 
 def _merge_chunk(chunk, key, values):
@@ -89,19 +67,6 @@ def _merge_chunk(chunk, key, values):
         return chunk
     block = "\n" + key + " = [\n" + "".join('  "%s",\n' % v for v in values) + "]\n"
     return chunk[:name.end()] + block + chunk[name.end():]
-
-
-def _merge_removals(text, key, values, list_name=None):
-    """Merge generated removals into one pack's array, leaving other packs alone.
-
-    Searching the whole text always found the first array, so rules staged for a
-    second pack were written into the first one.
-    """
-    span = _pick_span(_blocks(text), list_name)
-    if span is None:
-        return _merge_chunk(text, key, values)
-    _name, start, end = span
-    return text[:start] + _merge_chunk(text[start:end], key, values) + text[end:]
 
 
 def build_toml(

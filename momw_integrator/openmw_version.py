@@ -11,8 +11,7 @@ import subprocess
 from . import sandbox
 
 _BARE = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
-# The number must end its line: "0.52.0 (revision abc)" and "0.52.0-RC1"
-# stay unknown, while log noise on OTHER lines is ignored.
+# The number must end its line so RC/revision suffixes stay unknown.
 _LINE = re.compile(
     r"OpenMW\s+(?:version\s+)?(\d+)\.(\d+)(?:\.(\d+))?\s*$", re.I | re.M
 )

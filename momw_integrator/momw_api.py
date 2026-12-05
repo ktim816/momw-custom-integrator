@@ -508,8 +508,7 @@ def fetch_text(path, base=None, force=False, ttl=TTL):
 _LIST_TITLE = re.compile(
     r'<div\s+class="listtitle">\s*<a[^>]*href="/lists/([^"/]+)/?"', re.I
 )
-# Narrow on purpose: pack descriptions mention other OpenMW versions, only
-# the requirement banner ("Our lists now require OpenMW X.Y") may match.
+# Only the requirement banner may match, never the pack descriptions.
 _REQUIRED_OPENMW = re.compile(r"now\s+require\s+OpenMW\s+(\d+)\.(\d+)", re.I)
 
 

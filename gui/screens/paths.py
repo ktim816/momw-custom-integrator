@@ -253,11 +253,15 @@ class PathsScreen(Gtk.Box):
         st = rule_paths.status(mlox or None, order or None,
                                pack=self.app.current_list())
         if mlox:
-            installed = [
-                m.name for m in getattr(self.app, "packs", []) or []
-                if getattr(m, "installed", False)
-            ]
-            plugin_total, data_total = rule_paths.totals(mlox, installed)
+            # app.packs is empty until step 2 scans the catalog; the census
+            # comes from disk so first-run pack seeds are counted too.
+            root = Path(mlox)
+            packs = (
+                sorted(p.name for p in root.iterdir() if p.is_dir())
+                if root.is_dir()
+                else []
+            )
+            plugin_total, data_total = rule_paths.totals(mlox, packs)
             self.r_mlox.set_note(
                 "%d plugin rule(s), %d data rule(s)" % (plugin_total, data_total)
             )

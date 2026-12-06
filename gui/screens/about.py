@@ -65,7 +65,7 @@ class AboutDialog(Gtk.Dialog):
         self.get_action_area().pack_start(open_btn, False, True, 0)
         decorate_dialog(self)
         # Owner tuning: keep the button row clear of the wrapped description.
-        self.get_action_area().set_margin_top(12)
+        self.get_action_area().set_margin_top(20)
 
         area = self.get_content_area()
         area.set_spacing(8)

@@ -23,6 +23,8 @@ ICON_BY_LABEL = {
     # step 2 - packs
     "Add pack": "list-add-symbolic",
     "Update custom mods": "view-refresh-symbolic",
+    "List Source: Beta": "network-server-symbolic",
+    "List Source: Release": "network-server-symbolic",
     "Check for updates": "view-refresh-symbolic",
     "Update": "software-update-available-symbolic",
     "Download & Install": "folder-download-symbolic",

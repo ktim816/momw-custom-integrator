@@ -140,6 +140,13 @@ class PacksScreen(Gtk.Box):
             "custom/umo is walked again and newly appeared mods are grouped as New.",
         )
         nav.pack_start(self.scan_btn, False, False, 0)
+        self.source_btn = button(
+            self._source_label(),
+            lambda *_: app.open_settings(),
+            tip="Choose the site the catalog, umo and momw-configurator use. "
+            "A flipped switch applies immediately and reloads the cards.",
+        )
+        nav.pack_start(self.source_btn, False, False, 0)
         # Created here, but the app header owns it; see pack_check_fallback.
         self.check_btn = button(
             "Check for updates",
@@ -160,6 +167,14 @@ class PacksScreen(Gtk.Box):
         nav.pack_start(nav_pair(self.prev_btn, self.next_btn), False, False, 0)
         body.pack_start(nav, False, False, 0)
         self.pack_start(frame("Mod Packs", body), True, True, 0)
+
+    def _source_label(self):
+        return "List Source: %s" % (
+            "Beta" if self.app.settings["use_beta_site"] else "Release"
+        )
+
+    def refresh_source_btn(self):
+        self.source_btn.set_label(self._source_label())
 
     def pack_check_fallback(self):
         """Only used when the window has no HeaderBar to host the button."""

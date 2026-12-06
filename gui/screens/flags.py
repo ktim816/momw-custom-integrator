@@ -223,7 +223,7 @@ class _SwitchDialog(Gtk.Dialog):
         Descriptions ONLY from the catalog; no help -> no description line.
 
         Locked flags (owned by a global setting) are ordinary rows of this
-        grid at the front: insensitive, "Controlled by Settings" tooltip,
+        grid at the front: insensitive, "Controlled by List Source" tooltip,
         value from the global setting, never the per-pack store. Only a
         resolved cache is read, so the grid never touches the network.
         """
@@ -252,7 +252,7 @@ class _SwitchDialog(Gtk.Dialog):
             if flag in locked:
                 sw.set_active(bool(locked[flag]))
                 sw.set_sensitive(False)
-                sw.set_tooltip_text("Controlled by Settings")
+                sw.set_tooltip_text("Controlled by List Source")
             else:
                 sw.set_active(bool(current.get(flag)))
                 sw.set_tooltip_text(help_text)

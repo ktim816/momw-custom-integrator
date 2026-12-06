@@ -523,13 +523,6 @@ class App:
 
         from gui.icons import ICON_PIXELS, decorate_menu_item
 
-        settings_item = Gtk.MenuItem(label="Settings")
-        settings_item.set_tooltip_text(
-            "Global preferences: the Use beta site switch for the catalog "
-            "and the tools"
-        )
-        settings_item.connect("activate", lambda *_: self.open_settings())
-        decorate_menu_item(settings_item)
         item = Gtk.MenuItem(label="Check for updates")
         item.set_tooltip_text(
             "Fetch list names, descriptions, mod counts and the shared list "
@@ -545,7 +538,6 @@ class App:
         custom_item.connect("activate", lambda *_: self.scan_custom_mods())
         decorate_menu_item(custom_item)
         menu = Gtk.Menu()
-        menu.append(settings_item)
         menu.append(item)
         menu.append(custom_item)
         menu.show_all()
@@ -594,6 +586,9 @@ class App:
         # Beta OFF unblocks at once, before any fetch.
         self._refresh_openmw_gate()
         screen = self.screens.get("packs")
+        hook = getattr(screen, "refresh_source_btn", None)
+        if callable(hook):
+            hook()
         base = momw_api.current_base()
         if momw_api.catalog(base):
             self._packs_from_catalog()

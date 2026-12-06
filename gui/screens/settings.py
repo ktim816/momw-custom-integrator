@@ -11,7 +11,7 @@ class SettingsDialog(Gtk.Dialog):
 
     def __init__(self, app):
         super().__init__(
-            title="Settings", transient_for=app.win, modal=True,
+            title="List Source", transient_for=app.win, modal=True,
             destroy_with_parent=True,
         )
         self.app = app
@@ -21,7 +21,7 @@ class SettingsDialog(Gtk.Dialog):
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         close = button(
             "Close",
-            tip="Close Settings; a flipped switch is already applied",
+            tip="Close List Source; a flipped switch is already applied",
             icon="window-close-symbolic",
         )
         close.set_always_show_image(True)

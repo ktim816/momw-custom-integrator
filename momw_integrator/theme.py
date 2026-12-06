@@ -74,6 +74,7 @@ C = dict(DARK)
 _CSS_ACCENTS = """
 .dim-label {{ opacity: 0.62; }}
 .monospace {{ font-family: monospace; }}
+.header-menu separator {{ background-color: alpha(@theme_fg_color, 0.28); min-height: 1px; }}
 """
 
 

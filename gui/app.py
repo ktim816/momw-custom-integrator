@@ -554,6 +554,7 @@ class App:
         about_item.connect("activate", lambda *_: self.open_about())
         decorate_menu_item(about_item)
         menu = Gtk.Menu()
+        menu.get_style_context().add_class("header-menu")
         menu.append(item)
         menu.append(custom_item)
         menu.append(Gtk.SeparatorMenuItem())

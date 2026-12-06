@@ -651,9 +651,24 @@ class PacksScreen(Gtk.Box):
                     reason = self._version_failure(ml.name, info)
                     if reason:
                         tip = "Site version unknown (%s). %s" % (reason, tip)
+                label = "Update"
+                local = momw_api.recorded_version(ml.name)
+                if (
+                    known
+                    and local
+                    and momw_api.version_key(info["remote"])
+                    < momw_api.version_key(local)
+                ):
+                    label = "Downgrade"
+                    tip = (
+                        "The active site's version is older than the recorded "
+                        "one. umo install does not remove mods that left the "
+                        "list: their folders stay on disk. umo vacuum, run in a "
+                        "terminal, removes extracted mods no list uses. " + tip
+                    )
                 acts.pack_start(
                     button(
-                        "Update",
+                        label,
                         lambda *_: self.app.update_pack(ml.name),
                         tip=tip,
                     ),

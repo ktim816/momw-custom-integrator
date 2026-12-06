@@ -589,6 +589,7 @@ class App:
         hook = getattr(screen, "refresh_source_btn", None)
         if callable(hook):
             hook()
+        self._owe_foreign_stamps()
         base = momw_api.current_base()
         if momw_api.catalog(base):
             self._packs_from_catalog()
@@ -612,6 +613,25 @@ class App:
             screen.begin_load("Fetching mod lists from Modding-OpenMW.com...")
         self.say("")
         self._refresh_catalog_async(bar=True)
+
+    def _owe_foreign_stamps(self):
+        """A site switch owes a fresh baseline for installed packs whose stamp
+        belongs to the other site: the recorded pair describes that site's list.
+        Rides the existing debt swap; no stamp or no disk folder owes nothing.
+        """
+        from momw_integrator import freshness, momw_api
+
+        owed = False
+        for pack in momw_api.foreign_stamped_packs():
+            root = os.path.join(self.mods_dir, pack) if self.mods_dir else ""
+            if root and os.path.isdir(root):
+                freshness.tracker().reopen(pack)
+                owed = True
+        if owed:
+            screen = self.screens.get("packs")
+            hook = getattr(screen, "refresh_rebuild_state", None)
+            if callable(hook):
+                hook()
 
     def refresh_catalog_now(self):
         """Header menu action: fetch again regardless of cache freshness."""

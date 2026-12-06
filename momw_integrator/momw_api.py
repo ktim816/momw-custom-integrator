@@ -399,6 +399,41 @@ def mark_installed(pack, pair=None):
     return stamps[pack]
 
 
+def foreign_stamped_packs():
+    """Packs stamped on the OTHER site with no stamp on the active one.
+
+    A site switch owes these a fresh baseline; a pack with no stamp at all
+    is unknown, not foreign, and owes nothing here.
+    """
+    book = _stamp_book(_read_cache())
+    site = site_mode()
+    other = "release" if site == "beta" else "beta"
+    active = book.get(site) or {}
+    return sorted(p for p in (book.get(other) or {}) if p not in active)
+
+
+def recorded_version(pack):
+    """The version the direction LABEL compares the active site against.
+
+    The active site's stamp wins; a pack stamped only on the other site
+    compares against that stamp, so a switch reads Downgrade/Update rather
+    than an unqualified Update. Availability stays the pair rule's business.
+    """
+    stamp = installed_version(pack)
+    if stamp is None:
+        book = _stamp_book(_read_cache())
+        other = "release" if site_mode() == "beta" else "beta"
+        stamp = (book.get(other) or {}).get(pack)
+    if isinstance(stamp, dict):
+        return str(stamp.get("version") or "")
+    return str(stamp or "")
+
+
+def version_key(text):
+    """Numeric order of a dotted version, for the direction label only."""
+    return tuple(int(x) for x in re.findall(r"\d+", str(text or "")))
+
+
 def update_status(pack=None, force=False, cached_only=False):
     """Per-pack verdict under the ONE pair rule, identical on both sites.
 

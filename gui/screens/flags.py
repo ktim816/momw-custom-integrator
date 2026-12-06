@@ -14,6 +14,37 @@ from momw_integrator.settings import (
 _FETCH_DEADLINE_S = 45
 _TOOL_LABELS = {"umo": "umo", "configurator": "momw-configurator"}
 
+# Presentation only (brief 33, owner-approved usefulness order): membership
+# comes from the upstream catalog, these lists just rank the known keys.
+# Unknown upstream keys follow the known ones in upstream order.
+CONFIGURATOR_FLAG_ORDER = (
+    "verbose", "run-validator", "run-navmeshtool", "no-delta-plugin",
+    "no-lightfixes", "no-gocoverify", "no-settings-cfg", "no-shaders-yaml",
+    "enlightened-flames", "skip-enlightened-flames", "only-tools", "dev",
+    "no-umo", "beta",
+)
+UMO_FLAG_ORDER = (
+    "verbose", "sync", "no-notifications", "nexus-premium", "no-nexus-premium",
+    "download-only", "skip-momw", "no-presynced", "use-dev-mods",
+    "keep-nexus-cache", "no-gui", "beta", "enable-cleanup",
+    "enable-postprocessing",
+)
+UMO_VALUE_ORDER = (
+    "threads", "limit-speed", "subset", "skip", "skip-tags", "momw-url",
+)
+
+
+def _order_flags(names, order, locked):
+    """Three-key sort: locked first (ordinary rows, no separate section),
+    the usefulness list within each group, unknown keys last in upstream
+    order. Never drops a key."""
+    rank = {k: i for i, k in enumerate(order)}
+    upstream = {k: i for i, k in enumerate(names)}
+    return sorted(
+        names,
+        key=lambda k: (k not in locked, rank.get(k, len(rank)), upstream[k]),
+    )
+
 
 class _SwitchDialog(Gtk.Dialog):
     def __init__(self, app, pack, title, hint, run_label="Run"):
@@ -186,14 +217,15 @@ class _SwitchDialog(Gtk.Dialog):
 
     # ---------- rows ----------
 
-    def _switch_grid(self, tool, command, current, on_change, locked=None):
-        """Switch rows in upstream catalog order; descriptions ONLY from the
-        catalog. A flag with no catalog help shows no description line at all.
+    def _switch_grid(self, tool, command, current, on_change, order, locked=None):
+        """Switch rows: membership from the upstream catalog, order from the
+        UI usefulness list (locked first, unknown upstream keys last).
+        Descriptions ONLY from the catalog; no help -> no description line.
 
         Locked flags (owned by a global setting) are ordinary rows of this
-        grid: insensitive, "Controlled by Settings" tooltip, value from the
-        global setting, never the per-pack store. Only a resolved cache is
-        read, so the grid never touches the network.
+        grid at the front: insensitive, "Controlled by Settings" tooltip,
+        value from the global setting, never the per-pack store. Only a
+        resolved cache is read, so the grid never touches the network.
         """
         locked = locked or {}
         from momw_integrator import tool_flags
@@ -205,6 +237,7 @@ class _SwitchDialog(Gtk.Dialog):
             f for f, info in live.items()
             if info.get("switch") and f not in hidden
         ]
+        names = _order_flags(names, order, locked)
         grid = Gtk.Grid(row_spacing=8, column_spacing=12)
         switches = {}
         for i, flag in enumerate(names):
@@ -263,6 +296,7 @@ class UmoFlagsDialog(_SwitchDialog):
             "install",
             self.app.settings.umo_flags(self.pack),
             self._changed,
+            UMO_FLAG_ORDER,
             locked=self._locked,
         )
         self.body.pack_start(grid, False, False, 0)
@@ -275,7 +309,12 @@ class UmoFlagsDialog(_SwitchDialog):
         self.entries = {}
         vgrid = Gtk.Grid(row_spacing=8, column_spacing=12)
         current = self.app.settings.umo_values(self.pack)
-        for i, key in enumerate(UMO_DEFAULT_VALUES):
+        value_names = _order_flags(
+            [k for k, info in live.items() if not info.get("switch")],
+            UMO_VALUE_ORDER,
+            {},
+        )
+        for i, key in enumerate(value_names):
             help_text = (live.get(key) or {}).get("help") or ""
             col = vbox(spacing=0)
             col.set_hexpand(True)
@@ -324,7 +363,7 @@ class UmoFlagsDialog(_SwitchDialog):
         for flag, sw in self.switches.items():
             sw.set_active(UMO_DEFAULT_FLAGS.get(flag, False))
         for key, entry in self.entries.items():
-            entry.set_text(UMO_DEFAULT_VALUES[key])
+            entry.set_text(UMO_DEFAULT_VALUES.get(key, ""))
         self._updating = False
         self._changed()
 
@@ -393,6 +432,7 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
             "config",
             current,
             self._changed,
+            CONFIGURATOR_FLAG_ORDER,
             locked=self._locked,
         )
         self.body.pack_start(grid, False, False, 0)

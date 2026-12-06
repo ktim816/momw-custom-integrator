@@ -54,15 +54,20 @@ def _is_switch(name):
 
 
 def _raw(tool, force=False, ref="master"):
-    """Fetch one source file, cached alongside the API catalog."""
+    """Fetch one source file, parse it, cache the parsed flags - not the source.
+
+    The cache holds the parse result, so a modal open never re-parses a body
+    and a stale (body-bearing) entry is refetched once and rewritten small.
+    """
     from momw_integrator import momw_api
 
     spec = SOURCES[tool]
     url = API % (spec["project"], urllib.parse.quote(spec["path"], safe=""), ref)
     raw = momw_api._read_cache()
     entry = raw.get(url) or {}
-    if not force and "body" in entry:
-        return entry["body"]
+    valid = entry.get("schema") == momw_api.SCHEMA and "flags" in entry
+    if not force and valid:
+        return entry["flags"]
     request = urllib.request.Request(
         url,
         headers={
@@ -77,12 +82,13 @@ def _raw(tool, force=False, ref="master"):
                 payload = gzip.decompress(payload)
             body = payload.decode("utf-8", "replace")
     except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
-        if "body" in entry:
-            return entry["body"]
+        if valid:
+            return entry["flags"]
         raise RuntimeError("%s: %s" % (url, exc)) from exc
-    raw[url] = {"body": body}
+    flags = parse_fish(body) if tool == "configurator" else parse_typer(body)
+    raw[url] = {"schema": momw_api.SCHEMA, "flags": flags}
     momw_api._write_cache(raw)
-    return body
+    return flags
 
 
 def _fish_options(line):
@@ -208,8 +214,7 @@ def parse_typer(text):
 
 def read(tool, force=False):
     """Flags of one tool, grouped by subcommand."""
-    text = _raw(tool, force=force)
-    return parse_fish(text) if tool == "configurator" else parse_typer(text)
+    return _raw(tool, force=force)
 
 
 def refresh(force=True, progress=None):
@@ -239,20 +244,17 @@ def switches(tool, command, force=False):
 def cached(tool):
     """Flags from the cache only; empty until Check for updates has run.
 
-    Opening a modal must never touch the network, so this reads what is already
-    stored and returns nothing when the catalog has not been fetched yet.
+    Opening a modal must never touch the network, so this reads the parsed
+    flags already stored and returns nothing when they are absent or stale.
     """
     from momw_integrator import momw_api
 
     spec = SOURCES[tool]
     url = API % (spec["project"], urllib.parse.quote(spec["path"], safe=""), "master")
-    body = (momw_api._read_cache().get(url) or {}).get("body")
-    if not body:
+    entry = momw_api._read_cache().get(url) or {}
+    if entry.get("schema") != momw_api.SCHEMA or "flags" not in entry:
         return {}
-    try:
-        return parse_fish(body) if tool == "configurator" else parse_typer(body)
-    except (SyntaxError, ValueError):
-        return {}
+    return entry["flags"]
 
 
 if __name__ == "__main__":

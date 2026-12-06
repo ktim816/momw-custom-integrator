@@ -57,6 +57,11 @@ VERSION_TTL = CACHE_FOREVER
 CATALOG_TTL = CACHE_FOREVER
 USER_AGENT = "momw-custom-integrator/1.0 (+https://gitlab.com/modding-openmw)"
 
+# Bump when the cached parse shape changes: entries without this key (or with
+# an older one) are stale, refetched once and rewritten small. The cache holds
+# the parse result, never a page body.
+SCHEMA = 2
+
 _LIST_CARD = re.compile(
     r'<div\s+class="listtitle">\s*<a[^>]*href="/lists/([^"/]+)/?"[^>]*>(.*?)</a>\s*</div>'
     r'\s*<div\s+class="listdesc">(.*?)</div>'
@@ -167,22 +172,23 @@ def fetch(path, base=None, force=False, ttl=TTL):
     url = _base(base).rstrip("/") + path
     raw = _read_cache()
     entry = raw.get(url) or {}
+    valid = entry.get("schema") == SCHEMA and "data" in entry
     if (
         not force
         and not _force_active()
-        and "body" in entry
+        and valid
         and entry.get("at", 0) + ttl > time.time()
     ):
-        return entry["body"]
+        return entry["data"]
     try:
-        body = _get_json(url)
+        data = _get_json(url)
     except (urllib.error.URLError, urllib.error.HTTPError, ValueError, OSError) as exc:
-        if "body" in entry:
-            return entry["body"]
+        if valid:
+            return entry["data"]
         raise ApiError("%s: %s" % (url, exc)) from exc
-    raw[url] = {"at": time.time(), "body": body}
+    raw[url] = {"schema": SCHEMA, "at": time.time(), "data": data}
     _write_cache(raw)
-    return body
+    return data
 
 
 def list_url(slug, base=None):
@@ -300,25 +306,42 @@ def list_version(slug, force=False, cached_only=False, base=None):
     url = changelog_url(slug, base)
     raw = _read_cache()
     entry = raw.get(url) or {}
+    valid = entry.get("schema") == SCHEMA and "version" in entry and "items" in entry
     fresh = entry.get("at", 0) + VERSION_TTL > time.time()
-    if cached_only or (not force and not _force_active() and "body" in entry and fresh):
-        body = entry.get("body") or ""
-        error = "" if "body" in entry else "changelog not cached"
-    else:
-        try:
-            body = _read_changelog(url)
-        except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
-            return {"version": "", "items": None, "date": "", "error": "%s: %s" % (url, exc)}
-        raw[url] = {"at": time.time(), "body": body}
-        _write_cache(raw)
-        error = ""
+    if cached_only:
+        if valid:
+            return {
+                "version": entry["version"],
+                "items": entry["items"],
+                "date": entry.get("date", ""),
+                "error": "",
+            }
+        return {"version": "", "items": None, "date": "", "error": "changelog not cached"}
+    if not force and not _force_active() and valid and fresh:
+        return {
+            "version": entry["version"],
+            "items": entry["items"],
+            "date": entry.get("date", ""),
+            "error": "",
+        }
+    try:
+        body = _read_changelog(url)
+    except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
+        return {"version": "", "items": None, "date": "", "error": "%s: %s" % (url, exc)}
     version, items, date, parse_error = _parse_first_release(body)
-    return {
+    if parse_error:
+        # No body is kept, so an unparseable page is never cached: the next
+        # read refetches rather than re-parsing a stale body forever.
+        return {"version": "", "items": None, "date": "", "error": parse_error}
+    raw[url] = {
+        "schema": SCHEMA,
+        "at": time.time(),
         "version": version,
         "items": items,
         "date": date,
-        "error": error or parse_error,
     }
+    _write_cache(raw)
+    return {"version": version, "items": items, "date": date, "error": ""}
 
 
 def current_pair(slug):
@@ -466,23 +489,25 @@ def _text(fragment):
     return html.unescape(re.sub(r"<[^>]+>", "", fragment or "")).strip()
 
 
-def fetch_text(path, base=None, force=False, ttl=TTL):
-    """Read a document as text, skipping the JSON parse that fetch() applies.
+def _lists_page(base=None, force=False, ttl=CATALOG_TTL):
+    """Parsed fields of the /lists/ index: (meta, required_openmw).
 
-    /lists/ is HTML: _get_json raises ValueError on it, and with an empty cache
-    fetch() turns that into ApiError. Caching, TTL and the forced() block behave
-    exactly as in fetch(), so Check for updates still re-reads it.
+    The cache holds the parse result, never the HTML body. A schema-valid
+    entry is returned as-is; anything older is refetched once and rewritten
+    small. On a network error a schema-valid cached parse is still returned
+    (parsed data, not a body); with no usable cache the error propagates.
     """
-    url = _base(base).rstrip("/") + path
+    url = _base(base).rstrip("/") + LISTS_PAGE
     raw = _read_cache()
     entry = raw.get(url) or {}
+    valid = entry.get("schema") == SCHEMA and "meta" in entry
     if (
         not force
         and not _force_active()
-        and "body" in entry
+        and valid
         and entry.get("at", 0) + ttl > time.time()
     ):
-        return entry["body"]
+        return entry["meta"], entry.get("required_openmw") or ""
     request = urllib.request.Request(
         url,
         headers={
@@ -497,12 +522,19 @@ def fetch_text(path, base=None, force=False, ttl=TTL):
                 payload = gzip.decompress(payload)
             body = payload.decode("utf-8", "replace")
     except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
-        if "body" in entry:
-            return entry["body"]
+        if valid:
+            return entry["meta"], entry.get("required_openmw") or ""
         raise ApiError("%s: %s" % (url, exc)) from exc
-    raw[url] = {"at": time.time(), "body": body}
+    meta = _meta_from_body(body)
+    required = parse_required(body) or ""
+    raw[url] = {
+        "schema": SCHEMA,
+        "at": time.time(),
+        "meta": meta,
+        "required_openmw": required,
+    }
     _write_cache(raw)
-    return body
+    return meta, required
 
 
 _LIST_TITLE = re.compile(
@@ -550,9 +582,7 @@ def page_meta(base=None, force=False):
     disagrees with the title rows the page declares: both raise ApiError so
     the loading state keeps the reason and Retry.
     """
-    return _meta_from_body(
-        fetch_text("/lists/", base=_base(base), force=force, ttl=CATALOG_TTL)
-    )
+    return _lists_page(base=_base(base), force=force)[0]
 
 
 def refresh_catalog(seeds, base=None, force=False, progress=None):
@@ -568,15 +598,13 @@ def refresh_catalog(seeds, base=None, force=False, progress=None):
     key = catalog_key(base)
     entry = raw.get(key) or {}
     previous = entry.get("entries") or {}
-    if not force and previous:
+    if not force and previous and entry.get("schema") == SCHEMA:
         return previous
 
     if progress:
         progress(0, 1, "list index")
     # One document read feeds both the catalog and the engine requirement.
-    body = fetch_text(LISTS_PAGE, base=base, force=force, ttl=CATALOG_TTL)
-    meta = _meta_from_body(body)
-    required = parse_required(body)
+    meta, required = _lists_page(base=base, force=force, ttl=CATALOG_TTL)
 
     entries = {}
     for slug, page in meta.items():
@@ -626,6 +654,7 @@ def refresh_catalog(seeds, base=None, force=False, progress=None):
             entries[slug] = kept
 
     raw[key] = {
+        "schema": SCHEMA,
         "at": time.time(),
         "entries": entries,
         "required_openmw": required or "",
@@ -653,15 +682,13 @@ def catalog_age(base=None):
 def required_version(base=None):
     """The site's OpenMW requirement cached with the catalog; None = unknown.
 
-    A catalog written before the field existed falls back to the already
-    cached index body - still no network. Absence is never a verdict.
+    Reads the parsed site record only. There is no body to fall back on: a
+    catalog written before the field existed carries a stale schema and is
+    refetched once by refresh_catalog. Absence is never a verdict.
     """
     base = _base(base)
     raw = _read_cache()
     text = (raw.get(catalog_key(base)) or {}).get("required_openmw")
-    if text is None:
-        body = (raw.get(base.rstrip("/") + LISTS_PAGE) or {}).get("body")
-        text = parse_required(body)
     return text or None
 
 

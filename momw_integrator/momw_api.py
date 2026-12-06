@@ -479,6 +479,15 @@ def version_verdict(pack):
     """
     if not pack:
         return "clean"
+    # The gate applies only to INSTALLED packs, judged from disk exactly like
+    # the cards (mods_dir/<pack>): an uninstalled pack has no stamp and would
+    # otherwise read debt and block Next with "update" while its card offers
+    # Install. Configurator runs for a missing folder fail on their own.
+    from .settings import Settings
+
+    mods_dir = Settings()["mods_dir"] or ""
+    if not mods_dir or not (Path(mods_dir) / pack).is_dir():
+        return "clean"
     info = update_status(pack, cached_only=True)
     known = (
         bool(info.get("remote"))

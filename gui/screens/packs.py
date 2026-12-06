@@ -414,6 +414,12 @@ class PacksScreen(Gtk.Box):
         self.prev_btn.set_sensitive(enabled)
         self.scan_btn.set_sensitive(enabled)
         self.set_check_sensitive(enabled)
+        # Busy allowlist (brief 36): Open Config Folder and About only read,
+        # never mutate, so they stay usable while a job runs.
+        for name in ("config_item", "about_item"):
+            item = getattr(self, name, None)
+            if item is not None:
+                item.set_sensitive(True)
         self._update_nav()
 
     def begin_fetch(self, text):

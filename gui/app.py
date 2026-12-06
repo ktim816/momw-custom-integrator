@@ -541,9 +541,25 @@ class App:
         )
         custom_item.connect("activate", lambda *_: self.scan_custom_mods())
         decorate_menu_item(custom_item)
+        config_item = Gtk.MenuItem(label="Open Config Folder")
+        config_item.set_tooltip_text(
+            "Open the app's settings folder in the file manager"
+        )
+        config_item.connect("activate", lambda *_: self.open_config_folder())
+        decorate_menu_item(config_item)
+        about_item = Gtk.MenuItem(label="About")
+        about_item.set_tooltip_text(
+            "Application name, version and the GitHub repository link"
+        )
+        about_item.connect("activate", lambda *_: self.open_about())
+        decorate_menu_item(about_item)
         menu = Gtk.Menu()
         menu.append(item)
         menu.append(custom_item)
+        menu.append(Gtk.SeparatorMenuItem())
+        menu.append(config_item)
+        menu.append(Gtk.SeparatorMenuItem())
+        menu.append(about_item)
         menu.show_all()
 
         burger = Gtk.MenuButton()
@@ -562,7 +578,29 @@ class App:
         burger.show_all()
 
         screen.check_item = item
+        screen.config_item = config_item
+        screen.about_item = about_item
         self._check_placed = True
+
+    def open_config_folder(self):
+        from gui.screens.about import open_external
+        from momw_integrator import config
+
+        folder = config.APP_STATE_DIR
+        if not folder.is_dir():
+            self.say("Config folder does not exist yet: %s" % folder)
+            return
+        if open_external(folder):
+            self.say("Opened: %s" % folder)
+        else:
+            self.say("Could not open folder: %s" % folder)
+
+    def open_about(self):
+        from gui.screens.about import AboutDialog
+
+        dlg = AboutDialog(self)
+        dlg.run()
+        dlg.destroy()
 
     def open_settings(self):
         from gui.screens.settings import SettingsDialog

@@ -242,10 +242,11 @@ def switches(tool, command, force=False):
 
 
 def cached(tool):
-    """Flags from the cache only; empty until Check for updates has run.
+    """Flags from the cache only; None until a fetch has stored them.
 
     Opening a modal must never touch the network, so this reads the parsed
-    flags already stored and returns nothing when they are absent or stale.
+    flags already stored. None means absent or stale (the dialog shows its
+    loader and fetches); a valid entry returns its flags dict, possibly empty.
     """
     from momw_integrator import momw_api
 
@@ -253,7 +254,7 @@ def cached(tool):
     url = API % (spec["project"], urllib.parse.quote(spec["path"], safe=""), "master")
     entry = momw_api._read_cache().get(url) or {}
     if entry.get("schema") != momw_api.SCHEMA or "flags" not in entry:
-        return {}
+        return None
     return entry["flags"]
 
 

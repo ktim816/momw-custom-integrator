@@ -1,6 +1,8 @@
 """Flag dialogs shown right before running umo or momw-configurator."""
 
-from gi.repository import Gtk
+import threading
+
+from gi.repository import GLib, Gtk
 
 from gui.widgets import bold, button, dim, vbox
 from momw_integrator.settings import (
@@ -8,6 +10,9 @@ from momw_integrator.settings import (
     UMO_DEFAULT_FLAGS,
     UMO_DEFAULT_VALUES,
 )
+
+_FETCH_DEADLINE_S = 45
+_TOOL_LABELS = {"umo": "umo", "configurator": "momw-configurator"}
 
 
 class _SwitchDialog(Gtk.Dialog):
@@ -17,10 +22,13 @@ class _SwitchDialog(Gtk.Dialog):
         self.set_default_size(470, 540)
         close = self.add_button("Close", Gtk.ResponseType.CLOSE)
         close.set_tooltip_text("Keep the flag changes but run nothing")
-        run = self.add_button(run_label, Gtk.ResponseType.OK)
-        run.get_style_context().add_class("suggested-action")
-        run.set_tooltip_text("Run the command below in your own terminal")
+        self._run_btn = self.add_button(run_label, Gtk.ResponseType.OK)
+        self._run_btn.get_style_context().add_class("suggested-action")
+        self._run_btn.set_tooltip_text("Run the command below in your own terminal")
         self._updating = False
+        self._filled = False
+        self._pending = False
+        self._deadline_id = 0
         self.body = vbox(spacing=10)
 
         area = self.get_content_area()
@@ -33,27 +41,159 @@ class _SwitchDialog(Gtk.Dialog):
         sw.set_shadow_type(Gtk.ShadowType.NONE)
         sw.set_vexpand(True)
         sw.add(self.body)
-        area.pack_start(sw, True, True, 0)
-        area.pack_start(
-            button(
-                "Reset to defaults",
-                self._reset,
-                tip="Restore the upstream defaults for this pack",
-            ),
-            False,
-            False,
-            0,
+        self._stack = Gtk.Stack()
+        self._stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self._stack.add_named(sw, "content")
+        loading = vbox(spacing=12)
+        loading.set_halign(Gtk.Align.CENTER)
+        loading.set_valign(Gtk.Align.CENTER)
+        self._spin = Gtk.Spinner()
+        self._spin.set_size_request(36, 36)
+        self._spin.set_halign(Gtk.Align.CENTER)
+        loading.pack_start(self._spin, False, False, 0)
+        self._note = dim("", wrap=True)
+        self._note.set_halign(Gtk.Align.CENTER)
+        loading.pack_start(self._note, False, False, 0)
+        self._retry = button(
+            "Retry", self._on_retry, tip="Fetch the flag catalog again"
+        )
+        self._retry.set_halign(Gtk.Align.CENTER)
+        self._retry.set_no_show_all(True)
+        self._retry.hide()
+        loading.pack_start(self._retry, False, False, 0)
+        self._stack.add_named(loading, "loading")
+        # GtkStack ignores a visible-child name while the child is unshown;
+        # show the pages first (the dialog itself is not on screen yet).
+        self._stack.show_all()
+        self._stack.set_visible_child_name("content")
+        area.pack_start(self._stack, True, True, 0)
+        self._reset_btn = button(
+            "Reset to defaults",
+            self._reset,
+            tip="Restore the upstream defaults for this pack",
+        )
+        area.pack_start(self._reset_btn, False, False, 0)
+        self.connect("destroy", self._on_destroy)
+
+    # ---------- catalog resolution: loader, fetch, deadline ----------
+
+    def _resolve(self, tool, command):
+        """A resolved cache fills before show_all (no loader flash); a cold
+        one shows the centered loader and fetches with the existing reader."""
+        from momw_integrator import tool_flags
+
+        self._tool, self._command = tool, command
+        if tool_flags.cached(tool) is None:
+            self._start_fetch()
+        else:
+            self._fill()
+
+    def _start_fetch(self):
+        from momw_integrator import tool_flags
+
+        self.app._flags_gen += 1
+        gen = self.app._flags_gen
+        self._pending = True
+        self._note.set_text(
+            "Reading the %s flag catalog..." % _TOOL_LABELS[self._tool]
+        )
+        self._retry.hide()
+        self._spin.show()
+        self._spin.start()
+        self._stack.set_visible_child_name("loading")
+        self._reset_btn.set_sensitive(False)
+        self._run_btn.set_sensitive(False)
+        self._deadline_id = GLib.timeout_add_seconds(
+            _FETCH_DEADLINE_S, self._on_deadline, gen
         )
 
-    def _switch_grid(self, tool, command, defaults, current, on_change, locked=None):
+        def work():
+            error = ""
+            try:
+                tool_flags.read(self._tool)
+            except Exception as exc:
+                error = str(exc)
+            finally:
+                GLib.idle_add(self._fetch_done, gen, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _fetch_done(self, gen, error):
+        if gen != self.app._flags_gen:
+            return False
+        self._clear_deadline()
+        if error:
+            self._fail(error)
+        else:
+            self._fill()
+            self._end_pending()
+        return False
+
+    def _on_deadline(self, gen):
+        self._deadline_id = 0
+        if gen != self.app._flags_gen or not self._pending:
+            return False
+        # A late answer after the timeout must not fill the dialog either.
+        self.app._flags_gen += 1
+        self._fail(
+            "Timed out reading the %s flag catalog." % _TOOL_LABELS[self._tool]
+        )
+        return False
+
+    def _on_retry(self, *_):
+        from momw_integrator import tool_flags
+
+        if tool_flags.cached(self._tool) is not None:
+            self._fill()
+            self._end_pending()
+        else:
+            self._start_fetch()
+
+    def _end_pending(self):
+        self._pending = False
+        self._spin.stop()
+        self._stack.set_visible_child_name("content")
+        self._reset_btn.set_sensitive(True)
+        self._run_btn.set_sensitive(True)
+
+    def _fail(self, reason):
+        """Stay on the loading page with a reason and Retry, never an empty
+        grid; Reset and Run stay blocked while the catalog is unresolved."""
+        self._pending = False
+        self._spin.stop()
+        self._spin.hide()
+        self._note.set_text(reason)
+        self._retry.show()
+        self._stack.set_visible_child_name("loading")
+
+    def _clear_deadline(self):
+        if self._deadline_id:
+            GLib.source_remove(self._deadline_id)
+            self._deadline_id = 0
+
+    def _on_destroy(self, *_):
+        self.app._flags_gen += 1
+        self._clear_deadline()
+
+    def _fill(self):
+        if self._filled:
+            return
+        self._filled = True
+        self._build_body()
+
+    def _build_body(self):
+        raise NotImplementedError
+
+    # ---------- rows ----------
+
+    def _switch_grid(self, tool, command, current, on_change, locked=None):
         """Switch rows in upstream catalog order; descriptions ONLY from the
         catalog. A flag with no catalog help shows no description line at all.
 
-        Locked flags (owned by a global setting) stay at their catalog index:
-        insensitive, "Controlled by Settings" tooltip, value from the global
-        setting, never the per-pack store. Only the cache is read, so opening
-        the dialog is instantaneous and offline-safe; offline the defaults dict
-        fixes the row set and order, with no description lines.
+        Locked flags (owned by a global setting) are ordinary rows of this
+        grid: insensitive, "Controlled by Settings" tooltip, value from the
+        global setting, never the per-pack store. Only a resolved cache is
+        read, so the grid never touches the network.
         """
         locked = locked or {}
         from momw_integrator import tool_flags
@@ -61,13 +201,10 @@ class _SwitchDialog(Gtk.Dialog):
         live = tool_flags.cached(tool).get(command) or {}
         # Injected by the command builders themselves, not a user choice.
         hidden = {"no-customizations"}
-        if live:
-            names = [
-                f for f, info in live.items()
-                if info.get("switch") and f not in hidden
-            ]
-        else:
-            names = [f for f in defaults if f not in hidden]
+        names = [
+            f for f, info in live.items()
+            if info.get("switch") and f not in hidden
+        ]
         grid = Gtk.Grid(row_spacing=8, column_spacing=12)
         switches = {}
         for i, flag in enumerate(names):
@@ -107,19 +244,26 @@ class UmoFlagsDialog(_SwitchDialog):
             "Empty value fields are omitted. Press Run to execute.",
             run_label="Run",
         )
+        self.switches = {}
+        self.entries = {}
         beta_on = bool(app.settings["use_beta_site"])
-        # beta/sync are owned by the global site switch: locked at their catalog
-        # index, not moved to a separate section. beta ON forces sync ON.
-        locked = {"beta": beta_on}
+        # beta/sync are owned by the global site switch. beta ON forces sync ON.
+        self._locked = {"beta": beta_on}
         if beta_on:
-            locked["sync"] = True
+            self._locked["sync"] = True
+        self._resolve("umo", "install")
+        from gui.icons import decorate_dialog
+
+        decorate_dialog(self)
+        self.show_all()
+
+    def _build_body(self):
         grid, self.switches = self._switch_grid(
             "umo",
             "install",
-            UMO_DEFAULT_FLAGS,
-            app.settings.umo_flags(pack),
+            self.app.settings.umo_flags(self.pack),
             self._changed,
-            locked=locked,
+            locked=self._locked,
         )
         self.body.pack_start(grid, False, False, 0)
         self.body.pack_start(Gtk.Separator(), False, False, 4)
@@ -130,7 +274,7 @@ class UmoFlagsDialog(_SwitchDialog):
         live = tool_flags.cached("umo").get("install") or {}
         self.entries = {}
         vgrid = Gtk.Grid(row_spacing=8, column_spacing=12)
-        current = app.settings.umo_values(pack)
+        current = self.app.settings.umo_values(self.pack)
         for i, key in enumerate(UMO_DEFAULT_VALUES):
             help_text = (live.get(key) or {}).get("help") or ""
             col = vbox(spacing=0)
@@ -154,10 +298,6 @@ class UmoFlagsDialog(_SwitchDialog):
         self.preview = dim("", wrap=True)
         self.body.pack_start(self.preview, False, False, 0)
         self._preview()
-        from gui.icons import decorate_dialog
-
-        decorate_dialog(self)
-        self.show_all()
 
     def _changed(self, *_):
         if self._updating:
@@ -207,7 +347,16 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
                 "Press Run to execute."
             )
         super().__init__(app, pack, title, hint, run_label="Run")
-        if baseline:
+        self.switches = {}
+        self._locked = {"beta": bool(app.settings["use_beta_site"])}
+        self._resolve("configurator", "config")
+        from gui.icons import decorate_dialog
+
+        decorate_dialog(self)
+        self.show_all()
+
+    def _build_body(self):
+        if self._baseline:
             pin = Gtk.Grid(row_spacing=8, column_spacing=12)
             col = vbox(spacing=0)
             col.set_hexpand(True)
@@ -235,17 +384,16 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
             pin.attach(fixed, 1, 0, 1, 1)
             self.body.pack_start(pin, False, False, 0)
         current = (
-            app.settings.refresh_flags(pack)
+            self.app.settings.refresh_flags(self.pack)
             if self._baseline
-            else app.settings.flags(pack)
+            else self.app.settings.flags(self.pack)
         )
         grid, self.switches = self._switch_grid(
             "configurator",
             "config",
-            DEFAULT_FLAGS,
             current,
             self._changed,
-            locked={"beta": bool(app.settings["use_beta_site"])},
+            locked=self._locked,
         )
         self.body.pack_start(grid, False, False, 0)
         self.body.pack_start(Gtk.Separator(), False, False, 4)
@@ -253,10 +401,6 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
         self.preview = dim("", wrap=True)
         self.body.pack_start(self.preview, False, False, 0)
         self._preview()
-        from gui.icons import decorate_dialog
-
-        decorate_dialog(self)
-        self.show_all()
 
     def _changed(self, *_):
         store = (

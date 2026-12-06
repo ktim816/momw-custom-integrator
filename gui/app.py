@@ -88,6 +88,7 @@ class App:
         self._auto_checked = False
         self._version_state = {}
         self._catalog_gen = 0
+        self._flags_gen = 0
         self._catalog_bar = False
         self._openmw_gen = 0
         self._openmw_probe = None

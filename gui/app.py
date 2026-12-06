@@ -343,10 +343,14 @@ class App:
                     GLib.idle_add(self._set_progress, 0.99, "Checking OpenMW version...")
                 GLib.idle_add(self._openmw_begin, ogen)
                 try:
-                    version, raw, omw_error = openmw_version.probe()
+                    version, raw, omw_error, omw_path = openmw_version.probe()
                 except Exception as exc:
-                    version, raw, omw_error = None, "", "version check failed: %s" % exc
-                GLib.idle_add(self._openmw_done, ogen, version, raw, omw_error)
+                    version, raw, omw_error, omw_path = (
+                        None, "", "version check failed: %s" % exc, ""
+                    )
+                GLib.idle_add(
+                    self._openmw_done, ogen, version, raw, omw_error, omw_path
+                )
             GLib.idle_add(
                 self._catalog_done, result, error, versions, version_errors, gen
             )
@@ -695,6 +699,7 @@ class App:
             "version": None,
             "raw": "",
             "error": "OpenMW version check timed out",
+            "path": "",
         }
         self._refresh_openmw_gate()
         return False
@@ -719,14 +724,16 @@ class App:
 
         def work():
             try:
-                version, raw, error = openmw_version.probe()
+                version, raw, error, path = openmw_version.probe()
             except Exception as exc:
-                version, raw, error = None, "", "version check failed: %s" % exc
-            GLib.idle_add(self._openmw_done, gen, version, raw, error)
+                version, raw, error, path = (
+                    None, "", "version check failed: %s" % exc, ""
+                )
+            GLib.idle_add(self._openmw_done, gen, version, raw, error, path)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _openmw_done(self, gen, version, raw, error):
+    def _openmw_done(self, gen, version, raw, error, path=""):
         # A revoked answer still ends the thread: clear busy, touch nothing else.
         self._openmw_busy = False
         self.busy(False, "openmw")
@@ -736,7 +743,9 @@ class App:
             GLib.source_remove(self._openmw_deadline_src)
             self._openmw_deadline_src = None
         self._catalog_say("")
-        self._openmw_probe = {"version": version, "raw": raw, "error": error}
+        self._openmw_probe = {
+            "version": version, "raw": raw, "error": error, "path": path,
+        }
         self._refresh_openmw_gate()
         return False
 

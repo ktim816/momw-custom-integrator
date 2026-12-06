@@ -31,12 +31,32 @@ def parse_installed(text):
     return None
 
 
+def _binary_path():
+    """Full host path of the openmw the probe measures; "" when unresolvable.
+
+    Same shim as the measurement, so the label names the binary actually run.
+    Labeling only: a missing path never changes the verdict.
+    """
+    try:
+        run = subprocess.run(
+            sandbox.host_command(["sh", "-c", "command -v openmw"]),
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return (run.stdout or "").strip() if run.returncode == 0 else ""
+
+
 def probe():
-    """Blocking openmw --version through the host shim; (version, raw, error).
+    """Blocking openmw --version through the host shim; (version, raw, error, path).
 
     Worker threads only. PATH resolves the binary on the host and through
-    flatpak-spawn --host inside Flatpak; no path is hardcoded.
+    flatpak-spawn --host inside Flatpak; no path is hardcoded. raw carries both
+    streams so an UNKNOWN reason can show what the engine actually printed.
     """
+    path = _binary_path()
     try:
         run = subprocess.run(
             sandbox.host_command(["openmw", "--version"]),
@@ -45,13 +65,13 @@ def probe():
             timeout=15,
         )
     except FileNotFoundError:
-        return None, "", "openmw not found on PATH"
+        return None, "", "openmw not found on PATH", path
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return None, "", str(exc)
+        return None, "", str(exc), path
     raw = ((run.stdout or "") + "\n" + (run.stderr or "")).strip()
     if run.returncode != 0:
-        return None, raw, "openmw --version exited with code %d" % run.returncode
+        return None, raw, "openmw --version exited with code %d" % run.returncode, path
     version = parse_installed(raw)
     if version is None:
-        return None, raw, "unrecognized version output"
-    return version, raw, ""
+        return None, raw, "unrecognized version output", path
+    return version, raw, "", path

@@ -770,7 +770,10 @@ class PacksScreen(Gtk.Box):
                     "MOMW now requires OpenMW %s, found %d.%d. Update OpenMW, "
                     "then check again." % (req, inst[0], inst[1])
                 )
-                self.openmw_bar.set_tooltip_text(None)
+                path = (probe or {}).get("path") or ""
+                self.openmw_bar.set_tooltip_text(
+                    "Measured binary: %s" % path if path else None
+                )
                 self.openmw_bar.set_show_close_button(False)
             else:
                 self.openmw_bar.set_message_type(Gtk.MessageType.WARNING)
@@ -785,7 +788,17 @@ class PacksScreen(Gtk.Box):
                         "beta site."
                     )
                 self.openmw_bar_label.set_text(text)
-                self.openmw_bar.set_tooltip_text((probe or {}).get("error") or None)
+                parts = []
+                err = (probe or {}).get("error")
+                if err:
+                    parts.append(err)
+                raw = (probe or {}).get("raw")
+                if raw:
+                    parts.append("Raw output:\n%s" % raw)
+                path = (probe or {}).get("path")
+                if path:
+                    parts.append("Measured binary: %s" % path)
+                self.openmw_bar.set_tooltip_text("\n".join(parts) or None)
                 self.openmw_bar.set_show_close_button(True)
             # no_show_all: show_all() would skip the bar, show it explicitly.
             self.openmw_bar.show()

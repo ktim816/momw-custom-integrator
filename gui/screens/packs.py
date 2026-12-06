@@ -36,8 +36,23 @@ VERSION_UNKNOWN_TIP = (
     "The active site's version pair is unknown - nothing valid is cached. "
     "Run Check for updates, then Update/Downgrade on the pack card."
 )
+CHECKING_VERSION_TIP = "Checking version..."
 OPENMW_BLOCK_TIP = "The beta site requires a newer OpenMW - see the bar above."
 OPENMW_PENDING_TIP = "Checking the OpenMW version required by the beta site..."
+
+
+def unknown_reason(app, pack):
+    """GUI wording for an unknown verdict (the API stays a pure cache fn).
+
+    A version/catalog job in flight reads "Checking version..." - the brief-29
+    badge vocabulary, so card and nav agree; with no job and no cache it is a
+    true unknown with the reason and the Check-for-updates retry. The block
+    itself is unchanged: unknown holds the gate either way.
+    """
+    state = getattr(app, "_version_state", {}).get(pack) or {}
+    if getattr(app, "_catalog_busy", False) or state.get("status") == "fetching":
+        return CHECKING_VERSION_TIP
+    return VERSION_UNKNOWN_TIP
 
 
 class RemoveDialog(Gtk.Dialog):
@@ -954,7 +969,7 @@ class PacksScreen(Gtk.Box):
         elif ok and verdict == "debt":
             tip = VERSION_DEBT_TIP
         elif ok and verdict == "unknown":
-            tip = VERSION_UNKNOWN_TIP
+            tip = unknown_reason(self.app, self.app.current_list())
         self.next_btn.set_tooltip_text(tip)
 
     def set_index_status(self, text):

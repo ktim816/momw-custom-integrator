@@ -56,7 +56,7 @@ from gui.screens.packs import (
     OPENMW_BLOCK_TIP,
     OPENMW_PENDING_TIP,
     VERSION_DEBT_TIP,
-    VERSION_UNKNOWN_TIP,
+    unknown_reason,
 )
 from gui.screens.rule_migration import MARKER_WIDTH
 from gui.widgets import (
@@ -242,7 +242,7 @@ class ModsScreen(ModsView, Gtk.Box):
         elif verdict == "debt":
             reason = VERSION_DEBT_TIP
         elif verdict == "unknown":
-            reason = VERSION_UNKNOWN_TIP
+            reason = unknown_reason(self.app, name)
         else:
             reason = ""
         self.baseline_btn.set_tooltip_text(reason or BASELINE_TIP)

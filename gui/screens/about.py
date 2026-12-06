@@ -36,16 +36,16 @@ class AboutDialog(Gtk.Dialog):
 
     def __init__(self, app):
         super().__init__(
-            title="About", transient_for=app.win, modal=True,
+            title="About",
+            transient_for=app.win,
+            modal=True,
             destroy_with_parent=True,
         )
         self.app = app
         self.set_resizable(False)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
-        # Width follows the step-3 notice, read from the live widget, 50 px
-        # narrower (owner tuning).
         notice = app.screens["mods"].state.get_child_by_name("notice")
-        width = notice.get_size_request()[0] - 50
+        width = notice.get_size_request()[0] - 150
         self.set_size_request(width, -1)
 
         close = button("Close", icon="window-close-symbolic")
@@ -54,7 +54,9 @@ class AboutDialog(Gtk.Dialog):
         self.add_action_widget(close, Gtk.ResponseType.CLOSE)
         self.set_default_response(Gtk.ResponseType.CLOSE)
         open_btn = button(
-            "Open Repository", self._on_open, style="suggested-action",
+            "Open Repository",
+            self._on_open,
+            style="suggested-action",
             icon="web-browser-symbolic",
         )
         open_btn.set_always_show_image(True)
@@ -62,6 +64,8 @@ class AboutDialog(Gtk.Dialog):
         # button is packed by hand and owns a plain clicked handler.
         self.get_action_area().pack_start(open_btn, False, True, 0)
         decorate_dialog(self)
+        # Owner tuning: keep the button row clear of the wrapped description.
+        self.get_action_area().set_margin_top(12)
 
         area = self.get_content_area()
         area.set_spacing(8)

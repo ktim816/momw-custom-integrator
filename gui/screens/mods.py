@@ -177,14 +177,14 @@ class ModsScreen(ModsView, Gtk.Box):
 
         nav = hbox(spacing=6)
         self.baseline_btn = button(
-            "Refresh Config",
+            "Refresh Baseline",
             lambda *_: app.refresh_baseline(app.current_list()),
             tip="Capture the clean pack order with --no-customizations. openmw.cfg is left without customizations; Rebuild Config reapplies momw-customizations.toml",
         )
         self.rebuild_btn = button(
             "Rebuild Config",
             lambda *_: app.run_configurator(app.current_list()),
-            tip="Apply momw-customizations.toml on top of the baseline captured by Refresh Config",
+            tip="Apply momw-customizations.toml on top of the baseline captured by Refresh Baseline",
         )
         nav.pack_start(self.rebuild_btn, False, False, 0)
         nav.pack_start(spacer(), True, True, 0)

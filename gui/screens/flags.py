@@ -417,7 +417,7 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
             fixed.set_halign(Gtk.Align.END)
             fixed.set_valign(Gtk.Align.CENTER)
             fixed.set_tooltip_text(
-                "Always on for Refresh Config; clearing it would turn the "
+                "Always on for Refresh Baseline; clearing it would turn the "
                 "baseline into a full run"
             )
             pin.attach(fixed, 1, 0, 1, 1)

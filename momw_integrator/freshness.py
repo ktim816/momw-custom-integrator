@@ -135,7 +135,7 @@ class Freshness:
 
         Only success opens Next (brief 05): the attempt flag flips here, on a clean
         ok, never at launch. A failed or interrupted run leaves the debt unattempted
-        via reopen(), so the Refresh Config action stays in place of Next until a
+        via reopen(), so the Refresh Baseline action stays in place of Next until a
         run actually succeeds. The delta is preserved either way.
         """
         record = self._pending.get(name)
@@ -163,7 +163,7 @@ class Freshness:
     def owe(self, name):
         """Record a rebuild obligation without a tree delta.
 
-        Refresh Config leaves openmw.cfg without customizations, so a rebuild is
+        Refresh Baseline leaves openmw.cfg without customizations, so a rebuild is
         owed even when the pack tree did not move. Attempted stays True: the
         configurator just ran, only the full pass is outstanding. An existing
         delta record is left alone - it already owes the same rebuild.

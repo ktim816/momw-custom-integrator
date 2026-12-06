@@ -715,7 +715,7 @@ class PacksScreen(Gtk.Box):
         if not isinstance(parent, Gtk.Box):
             return None
         btn = button(
-            "Refresh Config",
+            "Refresh Baseline",
             lambda *_: self.app.refresh_baseline(self.app.current_list()),
             tip=REBUILD_TIP,
             style="suggested-action",
@@ -815,12 +815,12 @@ class PacksScreen(Gtk.Box):
             self.app.check_openmw_again()
 
     def _sync_next_mode(self):
-        """Swap Next for Refresh Config while a rebuild is owed and unsucceeded.
+        """Swap Next for Refresh Baseline while a rebuild is owed and unsucceeded.
 
         Only one of the two occupies the navigation slot. Brief 05: only a clean
         success marks the debt attempted (app._after_baseline) and returns Next;
         a failed, cancelled or interrupted run reopens the debt unattempted
-        (freshness.reopen via on_bad), so Refresh Config stays in place of Next
+        (freshness.reopen via on_bad), so Refresh Baseline stays in place of Next
         until a run actually succeeds. The button persists across restarts, so
         the obligation cannot be forgotten.
         """

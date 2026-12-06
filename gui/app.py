@@ -965,7 +965,7 @@ class App:
             return True
         self.say(
             "%s blocked: %s is out of sync with openmw.cfg (%s) - "
-            "run Refresh Config on step 2."
+            "run Refresh Baseline on step 2."
             % (operation, status.selected or "selection", status.cfg_pack)
         )
         screen = self.screens.get("packs")
@@ -980,7 +980,7 @@ class App:
         else:
             self.say(
                 "Active pack: %s - out of sync with openmw.cfg (%s); "
-                "Refresh Config required before applying changes."
+                "Refresh Baseline required before applying changes."
                 % (status.selected or "(none)", status.cfg_pack)
             )
         screen = self.screens.get("packs")
@@ -1722,7 +1722,7 @@ class App:
         refuses to start when a name repeats, naming the plugin and both sources.
 
         A missing baseline FILE is unknown, not a clean pass (brief 23): Rebuild
-        cannot verify duplicates without it and owes a Refresh Config first. The
+        cannot verify duplicates without it and owes a Refresh Baseline first. The
         Refresh path passes allow_missing=True because it captures the base and
         applies no TOML. An existing-but-empty content list is a real answer.
         """
@@ -1736,11 +1736,11 @@ class App:
                 text="No baseline captured - cannot check duplicates")
             dlg.format_secondary_text(
                 "%s has no baseline snapshot, so the duplicate-content check "
-                "cannot run. Run Refresh Config first to capture the clean pack "
+                "cannot run. Run Refresh Baseline first to capture the clean pack "
                 "order, then Rebuild Config." % pack)
             dlg.run()
             dlg.destroy()
-            self.say("Rebuild blocked: no baseline for %s; run Refresh Config first."
+            self.say("Rebuild blocked: no baseline for %s; run Refresh Baseline first."
                      % pack)
             return False
         base_content = list(snap.get("content") or [])
@@ -1805,7 +1805,7 @@ class App:
         from momw_integrator import freshness
 
         self._run_terminal(
-            "Refresh Config " + pack,
+            "Refresh Baseline " + pack,
             self.configurator_command(pack, baseline_refresh=True),
             lambda: self._after_baseline(pack),
             note="Runs with --no-customizations to capture the clean pack order. "
@@ -1846,7 +1846,7 @@ class App:
         from momw_integrator import freshness
 
         # Brief 05: only a successful run opens Next. Flip the attempt flag here
-        # (never at launch) so a failed/interrupted run keeps Refresh Config in
+        # (never at launch) so a failed/interrupted run keeps Refresh Baseline in
         # place of Next; owe then records the outstanding full rebuild.
         freshness.tracker().mark_attempted(pack)
         freshness.tracker().owe(pack)
@@ -1861,7 +1861,7 @@ class App:
         # End of the Rebuild Config run, so the pack tree and openmw.cfg agree
         # again. This is the only place the rebuild debt is settled: an
         # interrupted run leaves it standing across restarts, which is what
-        # keeps the chip and the Refresh Config button in place.
+        # keeps the chip and the Refresh Baseline button in place.
         freshness.tracker().acknowledge(pack, self._pack_root(pack))
         self.session.select(pack)
         self._packs_loaded = False
@@ -1911,7 +1911,7 @@ class App:
         """After Install/Update the layout changed: reload, then wait for the user.
 
         The configurator is deliberately not started here. The pack now carries a
-        rebuild debt, which turns Next into Refresh Config on step 2; running it
+        rebuild debt, which turns Next into Refresh Baseline on step 2; running it
         is the user's decision. Its own completion already moves on to step 3 via
         _after_rebuild, so no extra navigation is needed.
         """
@@ -2358,7 +2358,7 @@ class App:
         hook = getattr(screen, "refresh_rebuild_state", None)
         if callable(hook):
             hook()
-        self.say("Mod pack changed on disk - run Refresh Config, then Rebuild Config.")
+        self.say("Mod pack changed on disk - run Refresh Baseline, then Rebuild Config.")
         return False
 
     def _pack_fingerprint(self):

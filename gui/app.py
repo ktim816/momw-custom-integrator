@@ -81,6 +81,7 @@ class App:
         self._loading = False
         self._packs_loaded = False
         self._mods_loaded = False
+        self._mods_gen = 0
         self._scan_q = queue.Queue()
         self._scan_poll = None
         self._scanning = False
@@ -584,6 +585,7 @@ class App:
 
         self._catalog_gen += 1
         self._openmw_gen += 1
+        self._mods_gen += 1
         self._version_state = {}
         self._openmw_settled = False
         # Beta OFF unblocks at once, before any fetch.
@@ -592,7 +594,9 @@ class App:
         hook = getattr(screen, "refresh_source_btn", None)
         if callable(hook):
             hook()
-        self._owe_foreign_stamps()
+        # A site switch invalidates nothing (brief 35): the disk and cfg did not
+        # move. populate() re-runs _sync_next_mode, which SELECTS the new site's
+        # own baseline and debt; absence of that site's baseline owes the capture.
         base = momw_api.current_base()
         if momw_api.catalog(base):
             self._packs_from_catalog()
@@ -616,25 +620,6 @@ class App:
             screen.begin_load("Fetching mod lists from Modding-OpenMW.com...")
         self.say("")
         self._refresh_catalog_async(bar=True)
-
-    def _owe_foreign_stamps(self):
-        """A site switch owes a fresh baseline for installed packs whose stamp
-        belongs to the other site: the recorded pair describes that site's list.
-        Rides the existing debt swap; no stamp or no disk folder owes nothing.
-        """
-        from momw_integrator import freshness, momw_api
-
-        owed = False
-        for pack in momw_api.foreign_stamped_packs():
-            root = os.path.join(self.mods_dir, pack) if self.mods_dir else ""
-            if root and os.path.isdir(root):
-                freshness.tracker().reopen(pack)
-                owed = True
-        if owed:
-            screen = self.screens.get("packs")
-            hook = getattr(screen, "refresh_rebuild_state", None)
-            if callable(hook):
-                hook()
 
     def refresh_catalog_now(self):
         """Header menu action: fetch again regardless of cache freshness."""
@@ -834,6 +819,10 @@ class App:
         if not self.settings.ready():
             self.say("Set the config paths on step 1 first.")
             return
+        # The loader rides the SAME event as the read (brief 35), never map/expose.
+        self._mods_gen += 1
+        gen = self._mods_gen
+        self.screens["mods"].show_loading()
         self._loading = True
         self._gate_nav(False)
         self.busy(True)
@@ -846,6 +835,7 @@ class App:
                 known_custom.setdefault(low, []).extend(dirs)
 
         def runner():
+            data, error = None, ""
             try:
                 cfg_data, cfg_content = read_cfg(cfg_path)
                 GLib.idle_add(self._set_progress, 0.45, "Reading customizations")
@@ -866,12 +856,7 @@ class App:
                     known=known_custom,
                     pack=pack,
                 )
-            except (OSError, ValueError) as exc:
-                GLib.idle_add(self._mods_failed, str(exc))
-                return
-            GLib.idle_add(
-                self._mods_ready,
-                {
+                data = {
                     "cfg_data": cfg_data,
                     "cfg_content": cfg_content,
                     "remove_data": rd,
@@ -880,12 +865,35 @@ class App:
                     "replace_pairs": pairs,
                     "toml_error": err,
                     "scan_pack": pack,
-                },
-            )
+                }
+            except Exception as exc:
+                error = str(exc)
+            finally:
+                # Any outcome clears the loader, including a parse crash.
+                if error:
+                    GLib.idle_add(self._mods_failed, gen, error)
+                else:
+                    GLib.idle_add(self._mods_ready, gen, data)
 
         threading.Thread(target=runner, daemon=True).start()
 
-    def _mods_ready(self, data):
+    def _release_stale_mods(self):
+        """A revoked read finished: release its busy hold, never fill step 3.
+
+        The user left the step or changed pack/site mid-read. If they are back on
+        step 3, start a fresh read for the current context instead of stranding
+        the loader (brief 35).
+        """
+        self._loading = False
+        self._gate_nav(True)
+        self.busy(False)
+        if self.stack.get_visible_child_name() == "mods" and not self._mods_loaded:
+            self.ensure_mods()
+
+    def _mods_ready(self, gen, data):
+        if gen != self._mods_gen:
+            self._release_stale_mods()
+            return False
         self.cfg_data = data["cfg_data"]
         self._cfg_content = data["cfg_content"]
         self._remove_data = data["remove_data"]
@@ -905,6 +913,7 @@ class App:
         self.index_scope = (
             "full" if data.get("scan_pack") == self.current_list() else "custom"
         )
+        self.screens["mods"].show_ready()
         self._build_model()
         status = self.session.sync_status()
         if self.model and not self.model.get("base_paths") and not status.in_sync:
@@ -924,10 +933,14 @@ class App:
         GLib.idle_add(self._settle_migration)
         return False
 
-    def _mods_failed(self, message):
+    def _mods_failed(self, gen, message):
+        if gen != self._mods_gen:
+            self._release_stale_mods()
+            return False
         self._loading = False
         self._gate_nav(True)
         self.busy(False)
+        self.screens["mods"].show_failed(message)
         self._finish_progress("Could not read configuration: " + message)
         after = getattr(self, "_after_migration", None)
         self._after_migration = None
@@ -938,13 +951,19 @@ class App:
     def invalidate_mods(self):
         """Force step 3 to re-read files on the next visit."""
         self._mods_loaded = False
+        self._mods_gen += 1
         self.invalidate_caches()
 
     def goto(self, key):
         """Switch step. Disk reads happen lazily, per step."""
         if self._loading:
-            self.say("Still loading - please wait.")
-            return
+            # Previous stays alive during a step-3 read (brief 35): leaving mods
+            # revokes the in-flight answer so it cannot fill a step the user left.
+            if self.stack.get_visible_child_name() == "mods" and key != "mods":
+                self._mods_gen += 1
+            else:
+                self.say("Still loading - please wait.")
+                return
         if key == "mods" and not self.current_list():
             self.say("Select an installed mod pack first.")
             return
@@ -1200,6 +1219,9 @@ class App:
         return False
 
     def select_pack(self, name):
+        if name != self.current_list():
+            # A pack change revokes any in-flight step-3 read (brief 35).
+            self._mods_gen += 1
         status = self.session.select(name)
         self.custom_lists.set_active_pack(name)
         if self.model and self.model.get("name") != name:
@@ -1402,7 +1424,9 @@ class App:
         if pack:
             from momw_integrator import freshness
 
-            freshness.tracker().owe(pack)
+            # Removing custom mods changed the disk: owe every site (brief 35).
+            freshness.tracker().invalidate(pack)
+            baseline_store.invalidate(pack)
             screen = self.screens.get("packs")
             hook = getattr(screen, "refresh_rebuild_state", None)
             if callable(hook):
@@ -1701,6 +1725,10 @@ class App:
 
         rule_paths.ensure_pack_rules(pack)
         freshness.tracker().poll(pack, self._pack_root(pack))
+        # Update/Downgrade changed the disk: invalidate this pack's baseline and
+        # rebuild debt for EVERY site, not just the active one (brief 35).
+        freshness.tracker().invalidate(pack)
+        baseline_store.invalidate(pack)
         self._after_pack_job(pack, pair)
         from momw_integrator import momw_api
 
@@ -1992,6 +2020,11 @@ class App:
             self.model = None
 
         def done():
+            # The pack folder is gone: drop its baseline and debt on every site.
+            from momw_integrator import freshness
+
+            freshness.tracker().invalidate(pack)
+            baseline_store.invalidate(pack)
             self.refresh_all(then="packs")
 
         self._run_terminal(

@@ -118,6 +118,10 @@ class ModsScreen(ModsView, Gtk.Box):
         self._pack_args = None
         self._rules_ok = False
         self._rules_missing = []
+        # Step-3 read state (brief 35): loading until the cfg/TOML read resolves,
+        # then ready (main/notice) or failed (reason + Retry). set_pack never
+        # overrides loading/failed, so an unresolved read is never a verdict.
+        self._mods_state = "loading"
 
         self.state = Gtk.Stack()
         self.state.set_transition_type(Gtk.StackTransitionType.NONE)
@@ -136,6 +140,13 @@ class ModsScreen(ModsView, Gtk.Box):
         note.set_halign(Gtk.Align.CENTER)
         note.set_xalign(0.5)
         loading.pack_start(note, False, False, 0)
+        # Previous stays alive while the read is in flight (brief 35); the run
+        # buttons live in main/notice and are not visible at all in loading.
+        self.loading_prev = button(
+            "Previous", lambda *_: app.goto("packs"), tip=step_tip(1)
+        )
+        self.loading_prev.set_halign(Gtk.Align.CENTER)
+        loading.pack_start(self.loading_prev, False, False, 0)
         self.state.add_named(loading, "loading")
 
         notice = vbox(spacing=12)
@@ -174,6 +185,32 @@ class ModsScreen(ModsView, Gtk.Box):
         notice_nav.pack_start(nav_pair(self.configure_btn), False, False, 0)
         notice.pack_start(notice_nav, False, False, 0)
         self.state.add_named(notice, "notice")
+
+        failed = vbox(spacing=12)
+        failed.set_halign(Gtk.Align.CENTER)
+        failed.set_valign(Gtk.Align.CENTER)
+        failed.set_hexpand(False)
+        failed.set_size_request(560, -1)
+        head = Gtk.Label(xalign=0.5)
+        head.set_markup('<span size="x-large" weight="bold">Could not read configuration</span>')
+        failed.pack_start(head, False, False, 0)
+        self.failed_reason = dim("", wrap=True)
+        self.failed_reason.set_max_width_chars(56)
+        self.failed_reason.set_halign(Gtk.Align.CENTER)
+        self.failed_reason.set_xalign(0.5)
+        failed.pack_start(self.failed_reason, False, False, 0)
+        failed_nav = hbox()
+        self.failed_prev = button(
+            "Previous", lambda *_: app.goto("packs"), tip=step_tip(1)
+        )
+        failed_nav.pack_start(self.failed_prev, False, False, 0)
+        failed_nav.pack_start(spacer(), True, True, 0)
+        self.retry_btn = button(
+            "Retry", lambda *_: app.ensure_mods(), tip="Read openmw.cfg and the TOML again"
+        )
+        failed_nav.pack_start(nav_pair(self.retry_btn), False, False, 0)
+        failed.pack_start(failed_nav, False, False, 0)
+        self.state.add_named(failed, "failed")
 
         main = vbox(spacing=8)
         self.nb = Gtk.Notebook()
@@ -216,6 +253,8 @@ class ModsScreen(ModsView, Gtk.Box):
         self.state.add_named(main, "main")
 
         self.pack_start(frame("Mods", self.state), True, True, 0)
+        # GTK contract: show the pages FIRST, then name the visible child.
+        self.state.show_all()
         self.state.set_visible_child_name("loading")
 
     # ---------- state ----------
@@ -257,12 +296,29 @@ class ModsScreen(ModsView, Gtk.Box):
         self._apply_sort_gate()
 
     def show_loading(self):
-        self.loading_spinner.start()
-        self.state.set_visible_child_name("loading")
+        self._mods_state = "loading"
+        self._apply_state_visibility()
+
+    def show_ready(self):
+        """The read resolved: set_pack (from _build_model) draws main/notice in
+        the same idle callback, so no intermediate frame shows a stale verdict."""
+        self._mods_state = "ready"
+
+    def show_failed(self, reason):
+        self._mods_state = "failed"
+        self.failed_reason.set_text(reason)
+        self._apply_state_visibility()
 
     def _apply_state_visibility(self):
-        self.loading_spinner.stop()
-        self.state.set_visible_child_name("main" if self.configured else "notice")
+        if self._mods_state == "ready":
+            self.loading_spinner.stop()
+            self.state.set_visible_child_name("main" if self.configured else "notice")
+        elif self._mods_state == "failed":
+            self.loading_spinner.stop()
+            self.state.set_visible_child_name("failed")
+        else:
+            self.loading_spinner.start()
+            self.state.set_visible_child_name("loading")
 
     def set_nav_enabled(self, enabled):
         self._nav_enabled = enabled

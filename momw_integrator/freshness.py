@@ -81,8 +81,23 @@ def folders(root):
     return out
 
 
+SITES = ("release", "beta")
+
+
+def _site():
+    from .momw_api import site_mode
+
+    return site_mode()
+
+
 class Freshness:
-    """Baselines in memory, rebuild debt on disk."""
+    """Baselines in memory, rebuild debt on disk keyed by (pack, site).
+
+    Disk fingerprints (_marks/_folders) stay per pack: the tree is the same on
+    both sites. The rebuild OBLIGATION (_pending) is per (pack, site), so a site
+    switch selects that site's debt and a failed run on one site never owes the
+    other (brief 35). A content change invalidates every site at once.
+    """
 
     def __init__(self):
         self._marks = {}
@@ -90,21 +105,43 @@ class Freshness:
         self._watched = {}
         self._pending = self._load()
 
+    @staticmethod
+    def _record(delta):
+        return {
+            "added": [str(x) for x in (delta.get("added") or [])],
+            "removed": [str(x) for x in (delta.get("removed") or [])],
+            "attempted": bool(delta.get("attempted")),
+        }
+
     def _load(self):
         try:
             raw = json.loads(_debt_file().read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
         out = {}
-        if isinstance(raw, dict):
-            for name, delta in raw.items():
-                if isinstance(delta, dict):
-                    out[str(name)] = {
-                        "added": [str(x) for x in (delta.get("added") or [])],
-                        "removed": [str(x) for x in (delta.get("removed") or [])],
-                        "attempted": bool(delta.get("attempted")),
-                    }
+        if not isinstance(raw, dict):
+            return out
+        for name, entry in raw.items():
+            if not isinstance(entry, dict):
+                continue
+            name = str(name)
+            if "attempted" in entry or "added" in entry or "removed" in entry:
+                # Legacy flat per-pack debt: attribute it to release, like the
+                # stamp book. The site-scoped baseline still owes a re-capture,
+                # so this never falsely opens Next on the other site.
+                out[name] = {"release": self._record(entry)}
+            else:
+                sites = {
+                    str(s): self._record(rec)
+                    for s, rec in entry.items()
+                    if isinstance(rec, dict)
+                }
+                if sites:
+                    out[name] = sites
         return out
+
+    def _active(self, name):
+        return (self._pending.get(name) or {}).get(_site())
 
     def poll(self, name, root):
         """True when the tree moved since the last baseline.
@@ -122,11 +159,15 @@ class Freshness:
             return False
         now = folders(root)
         before = self._folders.get(name, set())
-        self._pending[name] = {
+        record = {
             "added": sorted(now - before),
             "removed": sorted(before - now),
             "attempted": False,
         }
+        # The tree moved: a content change invalidates EVERY site's rebuild.
+        sites = self._pending.setdefault(name, {})
+        for site in SITES:
+            sites[site] = dict(record)
         self._save()
         return True
 
@@ -138,7 +179,7 @@ class Freshness:
         via reopen(), so the Refresh Baseline action stays in place of Next until a
         run actually succeeds. The delta is preserved either way.
         """
-        record = self._pending.get(name)
+        record = self._active(name)
         if record and not record.get("attempted"):
             record["attempted"] = True
             self._save()
@@ -153,9 +194,10 @@ class Freshness:
         """
         if not name:
             return
-        record = self._pending.get(name)
+        sites = self._pending.setdefault(name, {})
+        record = sites.get(_site())
         if record is None:
-            self._pending[name] = {"added": [], "removed": [], "attempted": False}
+            sites[_site()] = {"added": [], "removed": [], "attempted": False}
         else:
             record["attempted"] = False
         self._save()
@@ -168,13 +210,33 @@ class Freshness:
         configurator just ran, only the full pass is outstanding. An existing
         delta record is left alone - it already owes the same rebuild.
         """
-        if name and name not in self._pending:
-            self._pending[name] = {"added": [], "removed": [], "attempted": True}
+        if not name:
+            return
+        sites = self._pending.setdefault(name, {})
+        if _site() not in sites:
+            sites[_site()] = {"added": [], "removed": [], "attempted": True}
             self._save()
+
+    def invalidate(self, name):
+        """Content changed: owe an unattempted rebuild on EVERY site (brief 35).
+
+        Update/Downgrade/Remove call this; a site switch never does. An existing
+        record keeps its delta and only resets the attempt flag.
+        """
+        if not name:
+            return
+        sites = self._pending.setdefault(name, {})
+        for site in SITES:
+            record = sites.get(site)
+            if record is None:
+                sites[site] = {"added": [], "removed": [], "attempted": False}
+            else:
+                record["attempted"] = False
+        self._save()
 
     def is_pending(self, name):
         """True while a rebuild is owed and no run has succeeded yet (brief 05)."""
-        record = self._pending.get(name)
+        record = self._active(name)
         return bool(record) and not record.get("attempted")
 
     def _save(self):
@@ -197,16 +259,23 @@ class Freshness:
         self._folders[name] = folders(root)
 
     def acknowledge(self, name, root):
-        """The configurator ran: tree and openmw.cfg agree again, debt settled."""
+        """The configurator ran: tree and openmw.cfg agree again, debt settled.
+
+        Only the ACTIVE site's obligation is settled; the other site keeps its
+        own debt until a run succeeds there too.
+        """
         self.mark(name, root)
-        if self._pending.pop(name, None) is not None:
+        sites = self._pending.get(name)
+        if sites and sites.pop(_site(), None) is not None:
+            if not sites:
+                self._pending.pop(name, None)
             self._save()
 
     def pending(self):
         return dict(self._pending)
 
     def delta(self, name):
-        return self._pending.get(name) or {"added": [], "removed": []}
+        return self._active(name) or {"added": [], "removed": []}
 
     def watch(self, name, root):
         if name and root:

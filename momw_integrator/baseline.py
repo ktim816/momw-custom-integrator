@@ -21,9 +21,23 @@ from .text import normalize_path_part
 VERSION = 1
 
 
-def _file(pack):
-    """Per-pack snapshot path."""
-    return APP_STATE_DIR / "baseline" / ("%s.json" % pack)
+SITES = ("release", "beta")
+
+
+def _site():
+    from .momw_api import site_mode
+
+    return site_mode()
+
+
+def _file(pack, site=None):
+    """Per-(pack, site) snapshot path; the active site when none is given.
+
+    The two sites' snapshots coexist, so a site switch SELECTS this site's base
+    and leaving/returning never owes a re-capture (brief 35). A legacy unscoped
+    baseline/<pack>.json is never read: it proves no site, so it owes a capture.
+    """
+    return APP_STATE_DIR / "baseline" / (site or _site()) / ("%s.json" % pack)
 
 
 def _read(path):
@@ -57,14 +71,15 @@ def capture(pack, mods_dir, cfg_path=None):
     payload = {
         "version": VERSION,
         "pack": pack,
+        "site": _site(),
         "root": root,
         "captured": int(time.time()),
         "source": str(source),
         "data": data,
         "content": content,
     }
-    # One file per pack: capturing a second list used to overwrite the first
-    # list's baseline, which is what drift detection is measured against.
+    # One file per (pack, site): a second site's capture must not overwrite the
+    # first's baseline, which is what drift detection is measured against.
     target = _file(pack)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(str(target) + ".tmp")
@@ -74,8 +89,25 @@ def capture(pack, mods_dir, cfg_path=None):
 
 
 def load(pack):
-    """Return the pack's snapshot, or None when it is missing."""
+    """Return the ACTIVE site's snapshot for the pack, or None when missing.
+
+    Never falls back to another site or to a legacy unscoped file: absence owes
+    a re-capture on this site, so a legacy baseline cannot falsely clear debt.
+    """
     return _read(_file(pack))
+
+
+def invalidate(pack):
+    """Content changed (Update/Downgrade/Remove): drop EVERY site's baseline.
+
+    The disk moved, so no site's captured base order can be trusted. A site
+    switch never calls this; only a content change does (brief 35).
+    """
+    for site in SITES:
+        try:
+            _file(pack, site).unlink()
+        except OSError:
+            pass
 
 
 def base_lists(baseline, mods_dir):

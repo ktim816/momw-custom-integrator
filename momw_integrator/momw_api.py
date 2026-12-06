@@ -468,6 +468,28 @@ def update_status(pack=None, force=False, cached_only=False):
     }
 
 
+def version_verdict(pack):
+    """Up-to-date precondition for navigation and every configurator run.
+
+    clean = the known remote pair equals the stamp; debt = the pair inequality
+    fires (numeric version order never decides here); unknown = no valid cached
+    pair at all. The cached-only read decides by the cache even when a fresh
+    fetch failed: a network failure never erases a valid pair, and UNKNOWN
+    means absence, not a failed attempt over good data.
+    """
+    if not pack:
+        return "clean"
+    info = update_status(pack, cached_only=True)
+    known = (
+        bool(info.get("remote"))
+        and info.get("items") is not None
+        and not info.get("error")
+    )
+    if not known:
+        return "unknown"
+    return "debt" if info.get("available") else "clean"
+
+
 # ---------- descriptors and slug discovery ----------
 def descriptors(slug, base=None, force=False):
     """ModDesc[] for one list. Returns [] when the list is unknown."""

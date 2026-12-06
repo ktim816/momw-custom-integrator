@@ -52,6 +52,12 @@ from gui.screens.mods_state import (
     TABS,
 )
 from gui.screens.mods_view import ModsView
+from gui.screens.packs import (
+    OPENMW_BLOCK_TIP,
+    OPENMW_PENDING_TIP,
+    VERSION_DEBT_TIP,
+    VERSION_UNKNOWN_TIP,
+)
 from gui.screens.rule_migration import MARKER_WIDTH
 from gui.widgets import (
     button,
@@ -68,6 +74,17 @@ from momw_integrator.blacklist import prepare
 from momw_integrator.display_tree import label_chain
 from momw_integrator.text import norm_key, normalize_path_part
 from momw_integrator.toml_edit import commit_toml
+
+BASELINE_TIP = (
+    "Capture the clean pack order with --no-customizations. openmw.cfg is "
+    "left without customizations; Rebuild Config reapplies "
+    "momw-customizations.toml"
+)
+REBUILD_TIP = (
+    "Apply momw-customizations.toml on top of the baseline captured by "
+    "Refresh Baseline"
+)
+CONFIGURE_TIP = "Review configurator flags, then Run"
 
 # GTK renders a disabled control at roughly 55% strength, so a Locked row mixes
 # 45% of the background into its text: same visual weight as the greyed checkbox.
@@ -152,7 +169,7 @@ class ModsScreen(ModsView, Gtk.Box):
             "Run momw-configurator",
             lambda *_: app.run_configurator(app.current_list()),
             style="suggested-action",
-            tip="Review configurator flags, then Run",
+            tip=CONFIGURE_TIP,
         )
         notice_nav.pack_start(nav_pair(self.configure_btn), False, False, 0)
         notice.pack_start(notice_nav, False, False, 0)
@@ -179,12 +196,12 @@ class ModsScreen(ModsView, Gtk.Box):
         self.baseline_btn = button(
             "Refresh Baseline",
             lambda *_: app.refresh_baseline(app.current_list()),
-            tip="Capture the clean pack order with --no-customizations. openmw.cfg is left without customizations; Rebuild Config reapplies momw-customizations.toml",
+            tip=BASELINE_TIP,
         )
         self.rebuild_btn = button(
             "Rebuild Config",
             lambda *_: app.run_configurator(app.current_list()),
-            tip="Apply momw-customizations.toml on top of the baseline captured by Refresh Baseline",
+            tip=REBUILD_TIP,
         )
         nav.pack_start(self.rebuild_btn, False, False, 0)
         nav.pack_start(spacer(), True, True, 0)
@@ -207,11 +224,30 @@ class ModsScreen(ModsView, Gtk.Box):
         self.configured = configured
         gate = self._nav_enabled
         # Engine veto (brief 24): NO configurator run may bypass the step-2 ban;
-        # pending holds the buttons until the check settles.
-        blocked = self.app.openmw_gate() in ("block", "pending")
-        self.baseline_btn.set_sensitive(gate and bool(name and can_run) and not blocked)
-        self.rebuild_btn.set_sensitive(gate and bool(name and can_run) and not blocked)
-        self.configure_btn.set_sensitive(gate and bool(name and can_run) and not blocked)
+        # pending holds the buttons until the check settles. The up-to-date
+        # precondition (owner follow-up to brief 34) holds them the same way:
+        # the configurator reads the ACTIVE site's list definition, so the disk
+        # must match the site first. Reason order: veto, then version.
+        from momw_integrator import momw_api
+
+        engine = self.app.openmw_gate()
+        blocked = engine in ("block", "pending")
+        verdict = momw_api.version_verdict(name)
+        live = gate and bool(name and can_run) and not blocked and verdict == "clean"
+        self.baseline_btn.set_sensitive(live)
+        self.rebuild_btn.set_sensitive(live)
+        self.configure_btn.set_sensitive(live)
+        if blocked:
+            reason = OPENMW_BLOCK_TIP if engine == "block" else OPENMW_PENDING_TIP
+        elif verdict == "debt":
+            reason = VERSION_DEBT_TIP
+        elif verdict == "unknown":
+            reason = VERSION_UNKNOWN_TIP
+        else:
+            reason = ""
+        self.baseline_btn.set_tooltip_text(reason or BASELINE_TIP)
+        self.rebuild_btn.set_tooltip_text(reason or REBUILD_TIP)
+        self.configure_btn.set_tooltip_text(reason or CONFIGURE_TIP)
         self.notice_head.set_markup(
             '<span size="x-large" weight="bold">Configurator has not been run for %s yet</span>'
             % GLib.markup_escape_text(name or "this pack")

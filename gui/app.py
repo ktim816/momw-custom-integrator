@@ -402,6 +402,9 @@ class App:
             GLib.idle_add(self.apply_site_switch)
         self._catalog_say("")
         self.busy(False, "catalog")
+        # New pairs (or a failed fetch over a valid cache) change the up-to-date
+        # verdict; re-gate step 3 even when the user never left it.
+        self._sync_actions()
         screen = self.screens.get("packs")
         if screen is not None:
             screen.end_fetch()
@@ -679,6 +682,30 @@ class App:
             )
             return False
         return True
+
+    def _version_gate_ok(self, pack, action):
+        """Entrance guarantee: the disk matches the active site before any
+        configurator run (owner follow-up to brief 34). The caller checks the
+        engine veto FIRST, so the refusal reason order stays deterministic.
+        UNKNOWN blocks like a debt; a valid cached pair decides even when the
+        latest fetch failed. Pattern: _openmw_veto_ok.
+        """
+        from momw_integrator import momw_api
+
+        verdict = momw_api.version_verdict(pack)
+        if verdict == "clean":
+            return True
+        if verdict == "debt":
+            self.say(
+                "%s blocked: run Update/Downgrade on the %s card first - the "
+                "site's version pair differs from the recorded one." % (action, pack)
+            )
+        else:
+            self.say(
+                "%s blocked: the %s version pair is unknown - run Check for "
+                "updates, then Update/Downgrade on the card." % (action, pack)
+            )
+        return False
 
     def _refresh_openmw_gate(self):
         screen = self.screens.get("packs")
@@ -1808,6 +1835,8 @@ class App:
             return
         if not self._openmw_veto_ok():
             return
+        if not self._version_gate_ok(pack, "Refresh Baseline"):
+            return
         if not self._require("configurator", "momw-configurator"):
             return
         if not self._preflight_ok(pack, allow_missing=True):
@@ -1897,6 +1926,8 @@ class App:
             self.goto("packs")
             return
         if not self._openmw_veto_ok():
+            return
+        if not self._version_gate_ok(pack, "Rebuild Config"):
             return
         if not self._require("configurator", "momw-configurator"):
             return

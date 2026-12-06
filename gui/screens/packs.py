@@ -27,6 +27,17 @@ SYNC_SUFFIX = (
     " The selection is out of sync with openmw.cfg - this rebuild also "
     "unblocks Apply, Adapt and Sort."
 )
+VERSION_DEBT_TIP = (
+    "Run Update/Downgrade on the pack card first: the active site's "
+    "(version, items) pair differs from the recorded one. The disk must "
+    "match the site before Refresh Baseline or Rebuild Config."
+)
+VERSION_UNKNOWN_TIP = (
+    "The active site's version pair is unknown - nothing valid is cached. "
+    "Run Check for updates, then Update/Downgrade on the pack card."
+)
+OPENMW_BLOCK_TIP = "The beta site requires a newer OpenMW - see the bar above."
+OPENMW_PENDING_TIP = "Checking the OpenMW version required by the beta site..."
 
 
 class RemoveDialog(Gtk.Dialog):
@@ -363,6 +374,9 @@ class PacksScreen(Gtk.Box):
     def _version_done(self, info=None):
         for badge in self._badges:
             self._apply_badge(badge)
+        # A landed pair flips the up-to-date verdict: re-gate the forward slot.
+        self._update_nav()
+        self._sync_next_mode()
         return False
 
     # ---------- catalog fetch state ----------
@@ -480,6 +494,15 @@ class PacksScreen(Gtk.Box):
         )
         self._card_theme_done = True
 
+    def _stale_note(self, pack):
+        """Mark a valid cached pair whose latest fetch failed (owner rule)."""
+        state = getattr(self.app, "_version_state", {}).get(pack) or {}
+        if state.get("status") == "error":
+            return " Stale cached pair: the last fetch failed (%s)." % (
+                state.get("error") or "unknown error"
+            )
+        return ""
+
     def _version_failure(self, pack, info):
         """The real fetch/parse failure reason, or "" when nothing failed yet.
 
@@ -543,6 +566,7 @@ class PacksScreen(Gtk.Box):
         label.set_tooltip_text(
             "This list was updated to %s%s. Run Update to bring this pack "
             "up to date." % (version, " on " + date if date else "")
+            + self._stale_note(pack)
         )
         label.show()
 
@@ -643,6 +667,7 @@ class PacksScreen(Gtk.Box):
                     "Installed list version %s matches the site's version and "
                     "item count. Check for updates fetches it again and reopens "
                     "Update if either changes." % (info.get("local") or "?")
+                    + self._stale_note(ml.name)
                 )
                 acts.pack_start(done, False, False, 0)
             else:
@@ -872,8 +897,16 @@ class PacksScreen(Gtk.Box):
             and name == session.active_list
             and not session.sync_status().in_sync
         )
+        # The swap appears only when Refresh Baseline is actually runnable:
+        # a grey substituted action in the forward slot is a dead end. Under
+        # the engine veto or a version debt/UNKNOWN the slot keeps a grey Next
+        # whose tooltip names the acting reason (veto first, then version).
+        gate = self.app.openmw_gate()
+        runnable = gate not in ("block", "pending") and (
+            momw_api.version_verdict(self.app.current_list()) == "clean"
+        )
         btn.set_sensitive(self.next_btn.get_sensitive())
-        if owed or unsynced:
+        if (owed or unsynced) and runnable:
             btn.set_tooltip_text(REBUILD_TIP + (SYNC_SUFFIX if unsynced and not owed else ""))
             self.next_btn.hide()
             btn.show()
@@ -909,12 +942,19 @@ class PacksScreen(Gtk.Box):
         ok = bool(self.selected and self.installed.get(self.selected))
         gate = self.app.openmw_gate()
         blocked = gate in ("block", "pending")
-        self.next_btn.set_sensitive(self._nav_enabled and ok and not blocked)
+        verdict = momw_api.version_verdict(self.app.current_list())
+        self.next_btn.set_sensitive(
+            self._nav_enabled and ok and not blocked and verdict == "clean"
+        )
         tip = step_tip(2) if ok else step_tip(2) + " - select an installed mod pack first"
         if gate == "block":
-            tip = "The beta site requires a newer OpenMW - see the bar above."
+            tip = OPENMW_BLOCK_TIP
         elif gate == "pending":
-            tip = "Checking the OpenMW version required by the beta site..."
+            tip = OPENMW_PENDING_TIP
+        elif ok and verdict == "debt":
+            tip = VERSION_DEBT_TIP
+        elif ok and verdict == "unknown":
+            tip = VERSION_UNKNOWN_TIP
         self.next_btn.set_tooltip_text(tip)
 
     def set_index_status(self, text):

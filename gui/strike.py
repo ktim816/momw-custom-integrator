@@ -94,7 +94,11 @@ class StrikeCellRenderer(Gtk.CellRendererText):
     def do_render(self, cr, widget, background_area, cell_area, flags):
         # Selection and prelight are painted by the TreeView across the whole
         # row; a band here would leave them visible only in the other cells.
-        state_row = flags & (Gtk.StateFlags.SELECTED | Gtk.StateFlags.PRELIGHT)
+        # flags is a Gtk.CellRendererState: SELECTED is bit 0 here, whereas
+        # StateFlags.SELECTED (bit 2) is INSENSITIVE in this enum - the old mask
+        # never matched a selected row.
+        selected = bool(flags & Gtk.CellRendererState.SELECTED)
+        state_row = flags & (Gtk.CellRendererState.SELECTED | Gtk.CellRendererState.PRELIT)
         if self.get_property("background-set") and not state_row:
             bg = self.get_property("background-rgba")
             if bg is not None:
@@ -109,9 +113,18 @@ class StrikeCellRenderer(Gtk.CellRendererText):
                 cr.fill()
                 cr.restore()
 
-        fg = self.get_property("foreground-rgba")
-        if fg is None or not self.get_property("foreground-set"):
-            fg = widget.get_style_context().get_color(Gtk.StateFlags.NORMAL)
+        ctx = widget.get_style_context()
+        if selected:
+            # Invert like the stock text renderer: the theme's selected
+            # foreground, not the per-row semantic colour, which stays dark
+            # on the dark selection band of a light theme.
+            found, fg = ctx.lookup_color("theme_selected_fg_color")
+            if not found:
+                fg = ctx.get_color(Gtk.StateFlags.SELECTED)
+        else:
+            fg = self.get_property("foreground-rgba")
+            if fg is None or not self.get_property("foreground-set"):
+                fg = ctx.get_color(Gtk.StateFlags.NORMAL)
         xpad = self.get_property("xpad") or 0
         ypad = self.get_property("ypad") or 0
         x = cell_area.x + xpad

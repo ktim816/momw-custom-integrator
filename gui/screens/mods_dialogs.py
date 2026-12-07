@@ -541,6 +541,9 @@ class MergeDialog(Gtk.Dialog):
             ir.set_property("yalign", 0.0)
             ic = Gtk.TreeViewColumn("#", ir, text=0, foreground=3, background=4)  # pyright: ignore[reportCallIssue]
             ic.set_min_width(56)
+            # Owner decision (brief 43): the # HEADER sits right, level with the
+            # right-aligned numbers; cell alignment is untouched.
+            ic.set_alignment(1.0)
             tree.append_column(ic)
             tr = Gtk.CellRendererText()
             tr.set_property("yalign", 0.0)

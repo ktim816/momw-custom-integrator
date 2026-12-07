@@ -5,7 +5,7 @@ import subprocess
 from gi.repository import GLib, Gtk
 
 from gui.icons import decorate_dialog
-from gui.widgets import button, dim
+from gui.widgets import SECTION_GAP, button, dim
 from momw_integrator import REPO_URL, __version__, sandbox
 
 # Condensed from README.md's opening description (read-only source of wording).
@@ -65,7 +65,7 @@ class AboutDialog(Gtk.Dialog):
         self.get_action_area().pack_start(open_btn, False, True, 0)
         decorate_dialog(self)
         # Owner tuning: keep the button row clear of the wrapped description.
-        self.get_action_area().set_margin_top(20)
+        self.get_action_area().set_margin_top(SECTION_GAP)
 
         area = self.get_content_area()
         area.set_spacing(8)

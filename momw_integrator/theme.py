@@ -1,14 +1,12 @@
-"""Theme handling.
+"""Theme handling: one selector set for both owner themes.
 
-Structural colours come from the live GTK/Cinnamon theme. State hues use the
-familiar saturated set the tables were built around, with a dark and a light
-variant. Dimming uses opacity, never a forced colour, so a label inside a
-selected card keeps the selected foreground.
-
-Path tables opt into GTK's own tree connector lines through the `tree-lined`
-style class: the vertical run from a parent's expander down to its children and
-the horizontal stub into each child. Plugin tables never carry the class, so
-they stay flat.
+Structural and semantic colours come from the live GTK theme's named tokens.
+The only non-token colours are two owner-approved state constants (INFO_COLOR,
+PENDING_COLOR) for hues no theme token provides under either owner theme; they
+are the single sanctioned exception and are used by name only. Row tints and
+dimming derive from those colours by mixing toward the theme base, never a
+forced literal. No branching by theme name or luminance, no per-theme palette,
+no silent fallback: a required token that does not resolve raises a named error.
 """
 
 import gi
@@ -17,65 +15,21 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gtk
 
-SEMANTIC_DARK = {
-    "ok": "#4ec9b0",
-    "warn": "#d7ba7d",
-    "bad": "#f48771",
-    "info": "#569cd6",
-    "pending": "#c586c0",
-    "custom": "#c586c0",
-    "row_bad": "#4a2422",
-    "row_warn": "#4a3a22",
-    "row_off": "#3a2a2a",
-    "row_info": "#1e2c3c",
-    "row_pending": "#3a2a3d",
-}
-SEMANTIC_LIGHT = {
-    "ok": "#0f7b6c",
-    "warn": "#8a6d1f",
-    "bad": "#c42b1c",
-    "info": "#0f5b9e",
-    "pending": "#8b3a86",
-    "custom": "#8b3a86",
-    "row_bad": "#fbe4e2",
-    "row_warn": "#fdf0d5",
-    "row_off": "#f3d9d7",
-    "row_info": "#e3eefb",
-    "row_pending": "#f6e6f5",
-}
+# Owner decision (brief 40): info_color is undefined under BOTH owner themes and
+# no purple token exists, so these two constants are the only non-token colours.
+INFO_COLOR = "#3584e4"
+PENDING_COLOR = "#8b6fc7"
 
-FALLBACK_DARK = {
-    "bg": "#1e1e1e",
-    "panel": "#252526",
-    "border": "#3c3c3c",
-    "text": "#d4d4d4",
-    "muted": "#8a8a8a",
-    "accent": "#0e639c",
-    "accent_hover": "#1177bb",
-    "sel": "#094771",
-    "card_hover": "#2a2d2e",
-}
-FALLBACK_LIGHT = {
-    "bg": "#fafafa",
-    "panel": "#ffffff",
-    "border": "#d0d0d0",
-    "text": "#1e1e1e",
-    "muted": "#6a6a6a",
-    "accent": "#0e639c",
-    "accent_hover": "#1177bb",
-    "sel": "#cce4f7",
-    "card_hover": "#efefef",
-}
-DARK = dict(FALLBACK_DARK, **SEMANTIC_DARK)
-LIGHT = dict(FALLBACK_LIGHT, **SEMANTIC_LIGHT)
-
-C = dict(DARK)
+# Share of the state colour mixed into theme_base_color for a row band. Chosen
+# so the state text keeps a WCAG contrast ratio >= 3.0 on its own tint under
+# both owner themes (the guardian leg measures this).
+ROW_TINT = 0.08
 
 _CSS_ACCENTS = """
-.dim-label {{ opacity: 0.62; }}
-.monospace {{ font-family: monospace; }}
-.header-menu separator {{ background-color: alpha(@theme_fg_color, 0.28); min-height: 1px; }}
+.header-menu separator { background-color: alpha(@theme_fg_color, 0.28); min-height: 1px; }
 """
+
+C = {}
 
 
 def _hex(color):
@@ -101,81 +55,66 @@ def _mix(a, b, t):
     return out
 
 
-def _named(ctx, names):
-    for name in names:
-        found, color = ctx.lookup_color(name)
-        if found and color.alpha > 0.01:
-            return color
+def _token(ctx, name):
+    found, color = ctx.lookup_color(name)
+    if found and color.alpha > 0.01:
+        return color
     return None
 
 
-def _usable(color):
-    return color is not None and color.alpha > 0.01
-
-
-def _luminance(color):
-    return 0.2126 * color.red + 0.7152 * color.green + 0.0722 * color.blue
-
-
-def is_dark(widget=None):
-    try:
-        ctx = widget.get_style_context() if widget is not None else Gtk.StyleContext()
-        bg = _named(ctx, ("theme_bg_color", "theme_base_color"))
-        if not _usable(bg):
-            bg = ctx.get_background_color(Gtk.StateFlags.NORMAL)
-        if not _usable(bg):
-            return True
-        return _luminance(bg) < 0.5
-    except Exception:
-        return True
-
-
 def init(widget=None):
-    """Resolve structure from the theme, then lay the state palette on top."""
-    dark = is_dark(widget)
-    fallback = FALLBACK_DARK if dark else FALLBACK_LIGHT
-    semantic = SEMANTIC_DARK if dark else SEMANTIC_LIGHT
+    """Resolve the single palette from the live theme's named tokens."""
     ctx = widget.get_style_context() if widget is not None else Gtk.StyleContext()
+    names = (
+        "theme_bg_color",
+        "theme_base_color",
+        "theme_fg_color",
+        "borders",
+        "success_color",
+        "warning_color",
+        "error_color",
+    )
+    resolved = {name: _token(ctx, name) for name in names}
+    missing = [name for name, color in resolved.items() if color is None]
+    if missing:
+        raise RuntimeError("theme tokens undefined: %s" % ", ".join(missing))
 
-    bg = _named(ctx, ("theme_bg_color",))
-    if not _usable(bg):
-        bg = ctx.get_background_color(Gtk.StateFlags.NORMAL)
-    base = _named(ctx, ("theme_base_color",))
-    fg = _named(ctx, ("theme_fg_color", "theme_text_color"))
-    if not _usable(fg):
-        fg = ctx.get_color(Gtk.StateFlags.NORMAL)
+    bg = resolved["theme_bg_color"]
+    base = resolved["theme_base_color"]
+    fg = resolved["theme_fg_color"]
+    success = resolved["success_color"]
+    warning = resolved["warning_color"]
+    error = resolved["error_color"]
+    info = _parse(INFO_COLOR)
+    pending = _parse(PENDING_COLOR)
 
-    if not _usable(bg) or not _usable(fg):
-        palette = dict(fallback)
-    else:
-        if not _usable(base):
-            base = bg
-        sel = _named(ctx, ("theme_selected_bg_color",)) or _mix(bg, fg, 0.25)
-        border = _named(ctx, ("borders", "border_color")) or _mix(bg, fg, 0.22)
-        palette = {
-            "bg": _hex(bg),
-            "panel": _hex(base),
-            "border": _hex(border),
-            "text": _hex(fg),
-            "muted": _hex(_mix(bg, fg, 0.58)),
-            "accent": _hex(sel),
-            "accent_hover": _hex(_mix(sel, fg, 0.14)),
-            "sel": _hex(sel),
-            "card_hover": _hex(_mix(bg, fg, 0.06)),
-        }
+    def tint(color):
+        return _hex(_mix(base, color, ROW_TINT))
 
-    palette.update(semantic)
+    palette = {
+        "panel": _hex(base),
+        "border": _hex(resolved["borders"]),
+        "text": _hex(fg),
+        "muted": _hex(_mix(bg, fg, 0.58)),
+        "card_hover": _hex(_mix(bg, fg, 0.06)),
+        "ok": _hex(success),
+        "warn": _hex(warning),
+        "bad": _hex(error),
+        "info": _hex(info),
+        "pending": _hex(pending),
+        "row_ok": tint(success),
+        "row_warn": tint(warning),
+        "row_bad": tint(error),
+        "row_info": tint(info),
+        "row_pending": tint(pending),
+    }
     C.clear()
     C.update(palette)
 
     provider = Gtk.CssProvider()
-    provider.load_from_data(_CSS_ACCENTS.format(**C).encode("utf-8"))
+    provider.load_from_data(_CSS_ACCENTS.encode("utf-8"))
     screen = Gdk.Screen.get_default()
     assert screen is not None
     Gtk.StyleContext.add_provider_for_screen(
         screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
     )
-    settings = Gtk.Settings.get_default()
-    if settings is not None:
-        settings.set_property("gtk-application-prefer-dark-theme", dark)
-    return dark

@@ -13,6 +13,8 @@ from gi.repository import Gdk, Gtk
 from gui.icons import decorate_dialog
 from gui.strike import StrikeCellRenderer
 from gui.widgets import (
+    DIALOG_PAD,
+    DIALOG_SPACING,
     bold,
     button,
     dim,
@@ -155,24 +157,6 @@ class DropCellRenderer(Gtk.CellRenderer):
         cr.stroke()
 
 
-def _row_tint(widget, accent, amount=0.16):
-    """Subtle band from an accent, for palettes without a matching row tone."""
-    a = Gdk.RGBA()
-    if not accent or not a.parse(accent):
-        return None
-    ctx = widget.get_style_context()
-    found, b = ctx.lookup_color("theme_base_color")
-    if not found:
-        found, b = ctx.lookup_color("theme_bg_color")
-    if not found:
-        return None
-    parts = [
-        max(0, min(255, int(round((x + (y - x) * amount) * 255))))
-        for x, y in ((b.red, a.red), (b.green, a.green), (b.blue, a.blue))
-    ]
-    return "#%02x%02x%02x" % tuple(parts)
-
-
 def _entry_lines(_column, cell, model, it, _data):
     """Feed the renderer plain lines; the tag decides on the strike."""
     raw = model.get_value(it, 2) or ""
@@ -223,8 +207,8 @@ class RebuildPromptDialog(Gtk.Dialog):
         area = self.get_content_area()
         # Tight padding keeps the content min-height under the 260 px default;
         # a taller default would be clamped up to the wrapped body's minimum.
-        area.set_spacing(4)
-        area.set_border_width(8)
+        area.set_spacing(DIALOG_SPACING)
+        area.set_border_width(DIALOG_PAD)
         body = dim(
             "Apply rewrote momw-customizations.toml, but openmw.cfg still "
             "describes the previous order. Rebuild Config runs "
@@ -240,7 +224,7 @@ class RebuildPromptDialog(Gtk.Dialog):
         # padding) separates the description from the button row.
         area.pack_start(Gtk.Box(), True, True, 0)
         gap = Gtk.Box()
-        gap.set_size_request(-1, 8)
+        gap.set_size_request(-1, DIALOG_PAD)
         area.pack_start(gap, False, False, 0)
         decorate_dialog(self)
         # add_action_widget and the content row are not shown by run(); without
@@ -303,8 +287,8 @@ class UmoRemoveDialog(Gtk.Dialog):
         self.delete_check.connect("notify::active", self._save_preference)
 
         area = self.get_content_area()
-        area.set_spacing(4)
-        area.set_border_width(8)
+        area.set_spacing(DIALOG_SPACING)
+        area.set_border_width(DIALOG_PAD)
         self._targets = targets
         self._cache_dir = app.settings["momw_cache_dir"]
         body = dim("", wrap=True)
@@ -329,7 +313,7 @@ class UmoRemoveDialog(Gtk.Dialog):
         self.delete_row.pack_start(self.delete_check, False, False, 0)
         area.pack_start(self.delete_row, False, False, 0)
         gap = Gtk.Box()
-        gap.set_size_request(-1, 8)
+        gap.set_size_request(-1, DIALOG_PAD)
         area.pack_start(gap, False, False, 0)
         self._build_text()
         decorate_dialog(self)
@@ -416,14 +400,14 @@ class NoCustomModsDialog(Gtk.Dialog):
             self.add_action_widget(update, Gtk.ResponseType.OK)
 
         area = self.get_content_area()
-        area.set_spacing(4)
-        area.set_border_width(8)
+        area.set_spacing(DIALOG_SPACING)
+        area.set_border_width(DIALOG_PAD)
         body = dim(self._body(kind, detail, offer), wrap=True)
         body.set_max_width_chars(46)
         area.pack_start(body, False, False, 0)
         area.pack_start(Gtk.Box(), True, True, 0)
         gap = Gtk.Box()
-        gap.set_size_request(-1, 8)
+        gap.set_size_request(-1, DIALOG_PAD)
         area.pack_start(gap, False, False, 0)
         decorate_dialog(self)
         self.show_all()
@@ -571,7 +555,7 @@ class MergeDialog(Gtk.Dialog):
             tree.append_column(nc)
 
             base_set = set(base)
-            insert_bg = C.get("row_ok") or _row_tint(tree, C["ok"])
+            insert_bg = C["row_ok"]
 
             def display(value):
                 if not is_path:

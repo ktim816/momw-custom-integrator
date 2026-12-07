@@ -14,6 +14,12 @@ from momw_integrator.text import expand_home, normalize_path_part
 
 STEP_LABELS = ("Paths", "Mod Packs", "Mods")
 
+# App-set spacing (brief 40): one shared constant per repeated value, values
+# preserved from the owner-tuned dialog contracts. Theme padding is not overridden.
+SECTION_GAP = 20  # action row kept clear of the wrapped body text
+DIALOG_PAD = 8  # dialog content border and the empty gap above the button row
+DIALOG_SPACING = 4  # dialog content spacing
+
 _CARD_STYLE_DONE = False
 
 
@@ -37,14 +43,11 @@ def ensure_card_style(widget):
     global _CARD_STYLE_DONE
     if _CARD_STYLE_DONE:
         return
-    ctx = widget.get_style_context()
-    found, color = ctx.lookup_color("theme_selected_bg_color")
-    accent = color.to_string() if found else "#4a90d9"
     css = (
         ".pack-card { border: 2px solid transparent; border-radius: 8px; }"
-        ".pack-card-selected { border-color: %s; }"
+        ".pack-card-selected { border-color: @theme_selected_bg_color; }"
         ".loader-box { background-color: alpha(@theme_bg_color, 0.96); "
-        "border: 1px solid @borders; border-radius: 10px; }" % accent
+        "border: 1px solid @borders; border-radius: 10px; }"
     )
     provider = Gtk.CssProvider()
     provider.load_from_data(css.encode("utf-8"))

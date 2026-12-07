@@ -95,10 +95,17 @@ def _finish(surface):
     return Gdk.pixbuf_get_from_surface(surface, 0, 0, MARKER_HEIGHT, MARKER_HEIGHT)
 
 
+def _theme_color(name, alpha=1.0):
+    found, color = Gtk.StyleContext().lookup_color(name)
+    if not found:
+        raise RuntimeError("theme token undefined: %s" % name)
+    return (color.red, color.green, color.blue, alpha)
+
+
 def _arrow(down):
     surface = _surface()
     cr = cairo.Context(surface)
-    cr.set_source_rgba(0.62, 0.62, 0.60, 1.0)
+    cr.set_source_rgba(*_theme_color("theme_fg_color", 0.62))
     if down:
         cr.move_to(3, 6)
         cr.line_to(13, 6)
@@ -116,7 +123,7 @@ def _glyph_remove():
     surface = _surface()
     cr = cairo.Context(surface)
     cr.set_line_width(1.3)
-    cr.set_source_rgba(0.78, 0.40, 0.36, 1.0)
+    cr.set_source_rgba(*_theme_color("error_color"))
     cr.arc(8, 8, 5.2, 0, 6.2832)
     cr.stroke()
     cr.move_to(5.2, 8)
@@ -129,7 +136,7 @@ def _glyph_rewrite():
     surface = _surface()
     cr = cairo.Context(surface)
     cr.set_line_width(1.3)
-    cr.set_source_rgba(0.72, 0.57, 0.30, 1.0)
+    cr.set_source_rgba(*_theme_color("warning_color"))
     cr.move_to(3.5, 8)
     cr.line_to(11, 8)
     cr.stroke()

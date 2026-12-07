@@ -545,24 +545,19 @@ class ModsView(ModsState):
     def _group_skin(self, page):
         """Group band and text derived from the live system theme.
 
-        Cell renderers cannot use CSS, and the bundled palette is fixed for a dark
-        theme, which left a mid-grey band with unreadable text on Mint-X. Mixing
-        the theme's own base and foreground keeps the band subtle and the label
-        contrasty on any theme; the New group borrows the selection hue so it
-        still reads as the fresh batch.
+        Cell renderers cannot use CSS, so the band mixes the theme's own base
+        and foreground; the New group borrows the selection hue so it still
+        reads as the fresh batch.
         """
-        fallback = (C["muted"], C["card_hover"], C["card_hover"])
         tree = page.get("tree")
         if tree is None:
-            return fallback
+            return (C["muted"], C["card_hover"], C["card_hover"])
         ctx = tree.get_style_context()
-        ok_base, base = ctx.lookup_color("theme_base_color")
-        ok_fore, fore = ctx.lookup_color("theme_fg_color")
-        if not (ok_base and ok_fore):
-            return fallback
-        ok_sel, sel = ctx.lookup_color("theme_selected_bg_color")
+        base = ctx.lookup_color("theme_base_color")[1]
+        fore = ctx.lookup_color("theme_fg_color")[1]
+        sel = ctx.lookup_color("theme_selected_bg_color")[1]
         plain = _blend_rgba(base, fore, 0.07)
-        fresh = _blend_rgba(base, sel, 0.16) if ok_sel else plain
+        fresh = _blend_rgba(base, sel, 0.16)
         label = _blend_rgba(fore, base, 0.28)
         return (_rgba_hex(label), _rgba_hex(fresh), _rgba_hex(plain))
 

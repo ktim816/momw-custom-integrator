@@ -2,7 +2,7 @@
 
 from gi.repository import Gtk
 
-from gui.widgets import bold, button, dim, vbox
+from gui.widgets import DIALOG_PAD, DIALOG_SPACING, bold, button, dim, vbox
 from momw_integrator import momw_api
 
 
@@ -29,8 +29,8 @@ class SettingsDialog(Gtk.Dialog):
         self.add_action_widget(close, Gtk.ResponseType.CLOSE)
 
         area = self.get_content_area()
-        area.set_spacing(4)
-        area.set_border_width(8)
+        area.set_spacing(DIALOG_SPACING)
+        area.set_border_width(DIALOG_PAD)
         row = Gtk.Grid(row_spacing=8, column_spacing=12)
         col = vbox(spacing=0)
         col.pack_start(bold("Use beta site"), False, False, 0)

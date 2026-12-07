@@ -4,6 +4,7 @@
 from gi.repository import Gdk, GLib, Gtk
 
 from gui.widgets import (
+    SECTION_GAP,
     bold,
     button,
     dim,
@@ -669,7 +670,7 @@ class PacksScreen(Gtk.Box):
         inner.pack_start(blurb, False, False, 0)
         acts = hbox(spacing=6)
         # Clear separation between the description and the action row.
-        acts.set_margin_top(20)
+        acts.set_margin_top(SECTION_GAP)
         if ml.installed:
             # Per-pack verdict (brief 21): updating one pack must not mark another
             # Up to date. One pair rule on both sites (brief 27): Up to date only

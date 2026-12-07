@@ -21,6 +21,7 @@ MANUAL = {
     "python3-gi-cairo": "GTK hands cairo contexts to Python (do_render); never imported by name",
     "gir1.2-gtk-3.0": "Gdk/Gtk typelibs via gi.require_version",
     "gir1.2-pango-1.0": "Pango/PangoCairo typelibs via gi.require_version",
+    "gir1.2-gtksource-3.0": "GtkSource typelib via gi.require_version (TOML preview editor)",
     "libglib2.0-bin": "gio trash, used by commands.remove_command",
 }
 

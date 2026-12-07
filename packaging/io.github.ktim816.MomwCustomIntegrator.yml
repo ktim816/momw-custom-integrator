@@ -17,6 +17,17 @@ finish-args:
   - --talk-name=org.freedesktop.Flatpak
 
 modules:
+  # GTK3 source editor for the TOML preview; the GNOME 51 runtime only ships
+  # GtkSourceView 5 (GTK4), so the GTK3 line is built here (owner 12-08).
+  - name: gtksourceview
+    buildsystem: autotools
+    config-opts:
+      - --disable-static
+      - --disable-gtk-doc
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/gtksourceview/3.24/gtksourceview-3.24.11.tar.xz
+        sha256: 691b074a37b2a307f7f48edc5b8c7afa7301709be56378ccf9cc9735909077fd
   - name: momw-custom-integrator
     buildsystem: simple
     build-commands:

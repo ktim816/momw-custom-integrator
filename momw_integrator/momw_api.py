@@ -371,7 +371,7 @@ def installed_version(pack):
 
     The stamp is per pack (brief 21): updating one list must not move another
     list's recorded version. The value is a pair dict, or a legacy bare string
-    from before the pair rule; callers must handle both forms.
+    left over from before the pair rule; callers must handle both forms.
     """
     book = _stamp_book(_read_cache())
     return (book.get(site_mode()) or {}).get(pack)

@@ -12,6 +12,7 @@ from gi.repository import Gdk, Gtk
 
 from gui.icons import decorate_dialog
 from gui.strike import StrikeCellRenderer
+from gui.toml_preview import TomlPreview
 from gui.widgets import (
     DIALOG_PAD,
     DIALOG_SPACING,
@@ -635,14 +636,7 @@ class MergeDialog(Gtk.Dialog):
             summary_note.set_text(" ".join(notes))
             summary_note.show()
 
-        view = Gtk.TextView()
-        view.set_editable(False)
-        view.set_cursor_visible(False)
-        view.set_monospace(True)
-        view.set_left_margin(8)
-        view.set_top_margin(6)
-        view.get_buffer().set_text(result.toml)
-        nb.append_page(scrolled(view), Gtk.Label(label="TOML"))
+        nb.append_page(TomlPreview(app, result), Gtk.Label(label="TOML"))
         area.pack_start(nb, True, True, 0)
         from gui.icons import decorate_dialog
 

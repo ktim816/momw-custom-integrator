@@ -1,0 +1,488 @@
+"""WYSIWYG TOML preview page for the Sort result dialog (brief 43).
+
+One text source: the indent select regenerates result.toml through the SAME
+build_toml the pipeline ran, and Apply writes result.toml verbatim. Owner
+decisions (12-08, replace the brief's hunk-only unified diff): render in .diff
+format but with FULL context - the entire result file is visible, every line
+prefixed (" " untouched, "+" generated, "-" removed base line), and no --- /
++++ / @@ service headers. The "+" marks are STRUCTURAL (the auto insert
+section plus the removal-array items the generation writes), so they survive
+an idempotent re-sort whose base already equals the result. Whitespace-only
+changes are NOT diff events (owner 12-08): lines match left-stripped, so an
+indent switch reformats in place without "-" strikes or duplicates. The
+applied bytes are the diff's result side (context + "+" lines, prefix stripped). Syntax
+colours come from momw_integrator.syntax_schemes (role -> colour data); the
+offered family follows the MEASURED theme luminance, never the theme name.
+Both selects persist through Settings (settings.json); first-run default is 2.
+The editor chrome (read-only view, built-in line-number gutter) is
+GtkSourceView 3 - owner 12-08 lifted the brief's no-new-dependency ban for it;
+packaging declares gir1.2-gtksource-3.0 / builds the gtksourceview module.
+"""
+
+import difflib
+import re
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GtkSource", "3.0")
+from gi.repository import Gdk, GLib, Gtk, GtkSource  # noqa: E402
+
+from gui.widgets import dim, scrolled  # noqa: E402
+from momw_integrator import syntax_schemes as syn  # noqa: E402
+from momw_integrator.config import TOML_PATH  # noqa: E402
+from momw_integrator.toml_writer import AUTO_MARKER, build_toml  # noqa: E402
+
+_INDENT_LABELS = (("2", "2 spaces"), ("4", "4 spaces"), ("8", "8 spaces"),
+                  ("2tab", "2 tabs"), ("4tab", "4 tabs"), ("8tab", "8 tabs"))
+
+_KEY = re.compile(r"([A-Za-z0-9_.-]+)\s*=")
+_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+_SCAN = re.compile(r'"(?:[^"\\]|\\.)*"|[\[\],=]|#')
+
+
+def _hex(r, g, b):
+    return "#%02x%02x%02x" % (
+        max(0, min(255, round(r * 255))),
+        max(0, min(255, round(g * 255))),
+        max(0, min(255, round(b * 255))),
+    )
+
+
+def line_body(buf, i):
+    """Line text without the diff prefix."""
+    it = buf.get_iter_at_line(i)
+    en = it.copy()
+    en.forward_to_line_end()
+    t = buf.get_text(it, en, False)
+    return t[1:] if t[:1] in (" ", "+", "-") else t
+
+
+def _band(base, hue_hex, fraction):
+    hue = Gdk.RGBA()
+    hue.parse(hue_hex)
+    return _hex(
+        base.red + (hue.red - base.red) * fraction,
+        base.green + (hue.green - base.green) * fraction,
+        base.blue + (hue.blue - base.blue) * fraction,
+    )
+
+
+class TomlPreview(Gtk.Box):
+    """TOML tab: select row top-right, diff + syntax-highlighted view below."""
+
+    def __init__(self, app, result):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.app = app
+        self.result = result
+        self.settings = app.settings
+        self._in_block = False
+        self._theme_handler = None
+
+        prefs = self.settings.toml_preview()
+        self.indent_key = prefs["indent"]
+        self.scheme_name = syn.resolve(prefs["scheme"], self._family())
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        row.set_margin_top(4)
+        row.set_margin_end(4)
+        row.pack_start(Gtk.Box(), True, True, 0)
+        row.pack_start(dim("Indent"), False, False, 0)
+        self.indent_combo = Gtk.ComboBoxText()
+        for key, label in _INDENT_LABELS:
+            self.indent_combo.append(key, label)
+        self.indent_combo.set_active_id(self.indent_key)
+        self.indent_combo.set_tooltip_text(
+            "Whitespace before generated array items. The preview is exactly "
+            "what Apply writes."
+        )
+        row.pack_start(self.indent_combo, False, False, 0)
+        row.pack_start(dim("Scheme"), False, False, 0)
+        self.scheme_combo = Gtk.ComboBoxText()
+        self._fill_schemes()
+        self.scheme_combo.set_tooltip_text(
+            "Syntax colours. Offered schemes follow the measured theme "
+            "brightness (light/dark family)."
+        )
+        row.pack_start(self.scheme_combo, False, False, 0)
+        self.pack_start(row, False, False, 0)
+
+        self.view = GtkSource.View()
+        self.view.set_show_line_numbers(True)
+        # Owner 12-08: a tab renders as wide as 2 spaces, not the Pango
+        # default 8 (2 tabs must not read as 8 tabs).
+        self.view.set_tab_width(2)
+        self.view.set_editable(False)
+        self.view.set_cursor_visible(False)
+        self.view.set_monospace(True)
+        self.view.set_top_margin(6)
+        self.pack_start(scrolled(self.view), True, True, 0)
+
+        buf = self.view.get_buffer()
+        for role in ("comment", "heading", "key", "string", "punct"):
+            buf.create_tag(role)
+        buf.create_tag("insert")
+        buf.create_tag("insert_mark")
+        buf.create_tag("delete", strikethrough=True)
+        buf.create_tag("folded", invisible=True)
+        self._regions = []
+        self._folded = set()
+        self.view.connect("button-press-event", self._on_click)
+        self.view.connect_after("draw", self._draw_fold_marks)
+
+        self._indent_handler = self.indent_combo.connect(
+            "changed", self._on_indent)
+        self._scheme_handler = self.scheme_combo.connect(
+            "changed", self._on_scheme)
+        gtk_settings = Gtk.Settings.get_default()
+        if gtk_settings is not None:
+            self._theme_handler = gtk_settings.connect(
+                "notify::gtk-theme-name", self._on_theme)
+        self.connect("destroy", self._on_destroy)
+
+        if self.scheme_name != prefs["scheme"]:
+            self.settings.set_toml_preview("scheme", self.scheme_name)
+        self._regenerate()
+        self._restyle()
+        self._render()
+        # Open on the active pack's span so the generated inserts are what the
+        # owner sees first; the indent select formats array whitespace
+        # file-wide. Map fires after the tab's first size-allocate, when
+        # scrolling works.
+        self._map_handler = self.view.connect("map", self._on_map)
+
+    # ---- theme family ----
+    def _family(self):
+        ctx = Gtk.StyleContext()
+        found, bg = ctx.lookup_color("theme_bg_color")
+        if not found:
+            raise RuntimeError("theme token undefined: theme_bg_color")
+        return syn.family(syn.luminance((bg.red, bg.green, bg.blue)))
+
+    def _base_color(self):
+        ctx = Gtk.StyleContext()
+        found, base = ctx.lookup_color("theme_base_color")
+        if not found:
+            raise RuntimeError("theme token undefined: theme_base_color")
+        return base
+
+    def _fill_schemes(self):
+        fam = self._family()
+        for name in syn.offered(fam):
+            self.scheme_combo.append(name, name)
+        self.scheme_combo.set_active_id(syn.resolve(self.scheme_name, fam))
+
+    # ---- WYSIWYG regeneration ----
+    def _regenerate(self):
+        self.result.toml = build_toml(
+            self.result.grouped_data, self.result.grouped_plugins,
+            self.result.unresolved,
+            remove_data=self.result.remove_data,
+            remove_content=self.result.remove_content,
+            list_name=self.result.list_name,
+            indent=syn.INDENTS[self.indent_key],
+        )
+
+    # ---- rendering ----
+    def _generated_lines(self):
+        """Line indices the generation writes: the auto insert section (up to
+        the next pack's plain heading) plus the removal-array items it adds.
+        Structural, not diff-vs-base: an idempotent re-sort keeps the marks."""
+        lines = self.result.toml.splitlines()
+        marked = set()
+        start = next((i for i, l in enumerate(lines)
+                      if l.strip() == AUTO_MARKER), None)
+        if start is not None:
+            end = len(lines)
+            for j in range(start + 1, len(lines)):
+                if re.match(r"^\[\[Customizations\]\][ \t]*$", lines[j]):
+                    end = j
+                    break
+            marked.update(range(start, end))
+        removals = set(self.result.remove_data) | set(self.result.remove_content)
+        in_array = False
+        for i, l in enumerate(lines):
+            s = l.strip()
+            if re.match(r"^(removeData|removeContent)\s*=\s*\[", s):
+                in_array = not s.endswith("]")
+                continue
+            if in_array:
+                if s.startswith("]"):
+                    in_array = False
+                elif s.startswith('"') and s.strip(',').strip('"') in removals:
+                    marked.add(i)
+        return marked
+
+    def _render(self):
+        base = TOML_PATH.read_text("utf-8") if TOML_PATH.exists() else ""
+        result = self.result.toml
+        generated = self._generated_lines()
+        base_lines = base.splitlines(keepends=True)
+        result_lines = result.splitlines(keepends=True)
+        # Owner 12-08: re-indenting is formatting, not a diff event. Match on
+        # left-stripped lines so an indent change updates array lines in place
+        # instead of striking the old line and duplicating it with new indent.
+        matcher = difflib.SequenceMatcher(
+            None, [l.lstrip() for l in base_lines],
+            [l.lstrip() for l in result_lines], autojunk=False)
+        out = []
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if tag in ("delete", "replace"):
+                out.extend("-" + l for l in base_lines[i1:i2])
+            if tag != "delete":
+                for j in range(j1, j2):
+                    out.append(("+" if j in generated else " ") + result_lines[j])
+        buf = self.view.get_buffer()
+        buf.set_text("".join(out))
+        self._in_block = False
+        for i in range(buf.get_line_count()):
+            start = buf.get_iter_at_line(i)
+            end = start.copy()
+            end.forward_to_line_end()
+            text = buf.get_text(start, end, False)
+            off = start.get_offset()
+            if not text:
+                continue
+            if text[0] == "+":
+                self._tag(buf, "insert", off, off + len(text))
+                self._tag(buf, "insert_mark", off, off + 1)
+                self._tag_content(buf, text[1:], off + 1)
+            elif text[0] == "-":
+                self._tag(buf, "delete", off, off + len(text))
+            else:
+                self._tag_content(buf, text[1:], off + 1)
+        self._regions = self._fold_regions()
+        self._apply_folds()
+
+    # ---- folding (view-only; buffer bytes never change) ----
+    def _fold_regions(self):
+        """(head, end) buffer line spans: pack/insert headings, multi-line
+        arrays and insertBlock bodies. end is exclusive."""
+        buf = self.view.get_buffer()
+        heads = []
+        for i in range(buf.get_line_count()):
+            t = line_body(buf, i)
+            if re.match(r"^\[\[Customizations(\.insert)?\]\]", t):
+                heads.append((i, "head"))
+            elif t.rstrip().endswith('"""') and t.count('"""') == 1:
+                heads.append((i, "block"))
+            elif re.match(r"^[A-Za-z0-9_.-]+\s*=\s*\[", t) \
+                    and not t.rstrip().endswith("]"):
+                heads.append((i, "array"))
+        regions = []
+        for n, (start, kind) in enumerate(heads):
+            if kind == "head":
+                end = heads[n + 1][0] if n + 1 < len(heads) else buf.get_line_count()
+            elif kind == "block":
+                end = start + 1
+                while end < buf.get_line_count():
+                    if '"""' in line_body(buf, end):
+                        end += 1
+                        break
+                    end += 1
+            else:
+                end = start + 1
+                while end < buf.get_line_count():
+                    if line_body(buf, end).strip().startswith("]"):
+                        end += 1
+                        break
+                    end += 1
+            if end > start + 1:
+                regions.append((start, end))
+        return regions
+
+    def _apply_folds(self):
+        buf = self.view.get_buffer()
+        buf.remove_tag_by_name("folded", buf.get_start_iter(), buf.get_end_iter())
+        for start, end in self._regions:
+            if start in self._folded:
+                s = buf.get_iter_at_line(start + 1)
+                e = buf.get_iter_at_line(end)
+                buf.apply_tag_by_name("folded", s, e)
+        self.view.queue_draw()
+
+    def _toggle_fold(self, head):
+        if head in self._folded:
+            self._folded.discard(head)
+        else:
+            self._folded.add(head)
+        self._apply_folds()
+
+    def _on_click(self, view, event):
+        bx, by = view.window_to_buffer_coords(
+            Gtk.TextWindowType.WIDGET, int(event.x), int(event.y))
+        it = view.get_iter_at_location(bx, by)[1]
+        line = it.get_line()
+        for start, _end in self._regions:
+            if start == line:
+                self._toggle_fold(line)
+                return True
+        return False
+
+    def _draw_fold_marks(self, view, cr):
+        """Trailing ellipsis on folded heads; decoration only."""
+        if not self._folded:
+            return
+        buf = view.get_buffer()
+        ctx = view.get_style_context()
+        found, fg = ctx.lookup_color("theme_fg_color")
+        if not found:
+            return
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.7)
+        cr.select_font_face("Monospace", 0, 0)
+        cr.set_font_size(12)
+        ascent = cr.font_extents()[0]
+        rect = view.get_visible_rect()
+        for start, _end in self._regions:
+            if start not in self._folded:
+                continue
+            it = buf.get_iter_at_line(start)
+            y, _h = view.get_line_yrange(it)
+            if y < rect.y - 20 or y > rect.y + rect.height:
+                continue
+            end = it.copy()
+            end.forward_to_line_end()
+            loc = view.get_iter_location(end)
+            wx, wy = view.buffer_to_window_coords(
+                Gtk.TextWindowType.WIDGET, loc.x, loc.y)
+            cr.move_to(wx + 6, wy + ascent)
+            cr.show_text("...")
+
+    def _on_map(self, view):
+        view.disconnect(self._map_handler)
+        GLib.idle_add(self._scroll_to_active)
+
+    def _scroll_to_active(self):
+        buf = self.view.get_buffer()
+        name = self.result.list_name
+        for i in range(buf.get_line_count() - 1):
+            it = buf.get_iter_at_line(i)
+            en = it.copy()
+            en.forward_to_line_end()
+            t = buf.get_text(it, en, False)
+            if t[:1] not in (" ", "+") or t[1:].strip() != "[[Customizations]]":
+                continue
+            it2 = buf.get_iter_at_line(i + 1)
+            en2 = it2.copy()
+            en2.forward_to_line_end()
+            t2 = buf.get_text(it2, en2, False)
+            body = t2[1:] if t2[:1] in (" ", "+", "-") else t2
+            m = re.match(r"\s*listName\s*=\s*[\"']([^\"']+)", body)
+            if m and m.group(1) == name:
+                # scroll_to_iter leaves an already-visible iter in place; the
+                # adjustment is the scroll model, so set it to the span top.
+                y, _h = self.view.get_line_yrange(it)
+                self.view.get_vadjustment().set_value(y)
+                break
+        return False
+
+    def _tag(self, buf, name, start, end):
+        if end > start:
+            buf.apply_tag_by_name(
+                name, buf.get_iter_at_offset(start), buf.get_iter_at_offset(end))
+
+    def _tag_content(self, buf, text, off):
+        """Syntax tags for one TOML line; offset is its buffer position."""
+        if self._in_block:
+            close = text.find('"""')
+            if close == -1:
+                self._tag(buf, "string", off, off + len(text))
+                return
+            self._tag(buf, "string", off, off + close + 3)
+            self._in_block = False
+            self._tag_content(buf, text[close + 3:], off + close + 3)
+            return
+        stripped = text.lstrip()
+        lead = len(text) - len(stripped)
+        if not stripped:
+            return
+        if stripped.startswith("#"):
+            self._tag(buf, "comment", off + lead, off + len(text))
+            return
+        if stripped.startswith("["):
+            close = text.find("]", off + lead)
+            end = close + 1 if close != -1 else len(text)
+            self._tag(buf, "heading", off + lead, off + end)
+            return
+        m = _KEY.match(text, lead)
+        if m:
+            self._tag(buf, "key", off + m.start(1), off + m.end(1))
+            eq = text.find("=", m.end(1))
+            self._tag(buf, "punct", off + eq, off + eq + 1)
+            self._tag_value(buf, text, m.end(), off)
+            return
+        self._tag_scan(buf, text, off)
+
+    def _tag_value(self, buf, text, vs, off):
+        value = text[vs:]
+        if value.startswith('"""'):
+            self._tag(buf, "string", off + vs, off + vs + 3)
+            self._in_block = True
+            self._tag(buf, "string", off + vs + 3, off + len(text))
+        elif value.startswith('"'):
+            m = _STRING.match(text, vs)
+            end = m.end() if m else len(text)
+            self._tag(buf, "string", off + vs, off + end)
+        elif value.startswith("["):
+            self._tag_scan(buf, text, off, start=vs)
+        # numbers / booleans stay in the theme's plain foreground
+
+    def _tag_scan(self, buf, text, off, start=0):
+        for m in _SCAN.finditer(text, start):
+            tok = m.group(0)
+            if tok.startswith("#"):
+                self._tag(buf, "comment", off + m.start(), off + len(text))
+                break
+            role = "string" if tok.startswith('"') else "punct"
+            self._tag(buf, role, off + m.start(), off + m.end())
+
+    # ---- live restyle ----
+    def _restyle(self):
+        colors = syn.SCHEMES[self.scheme_name][self._family()]
+        buf = self.view.get_buffer()
+        table = buf.get_tag_table()
+        for role in ("comment", "heading", "key", "string", "punct"):
+            table.lookup(role).set_property("foreground", colors[role])
+        table.lookup("insert_mark").set_property("foreground", colors["insert"])
+        table.lookup("delete").set_property("foreground", colors["delete"])
+        # paragraph-background paints the FULL line width, not just the text run
+        table.lookup("insert").set_property(
+            "paragraph-background",
+            _band(self._base_color(), colors["insert"], syn.INSERT_MIX))
+
+    # ---- select / theme handlers ----
+    def _on_indent(self, combo):
+        key = combo.get_active_id()
+        if key is None or key == self.indent_key:
+            return
+        self.indent_key = key
+        self.settings.set_toml_preview("indent", key)
+        self._regenerate()
+        self._render()
+
+    def _on_scheme(self, combo):
+        name = combo.get_active_id()
+        if name is None or name == self.scheme_name:
+            return
+        self.scheme_name = name
+        self.settings.set_toml_preview("scheme", name)
+        self._restyle()
+
+    def _on_theme(self, _settings, _pspec):
+        fam = self._family()
+        resolved = syn.resolve(self.scheme_name, fam)
+        self.scheme_combo.handler_block(self._scheme_handler)
+        self.scheme_combo.remove_all()
+        self.scheme_name = resolved
+        self._fill_schemes()
+        self.scheme_combo.handler_unblock(self._scheme_handler)
+        if resolved != self.settings.toml_preview()["scheme"]:
+            self.settings.set_toml_preview("scheme", resolved)
+        self._restyle()
+
+    def _on_destroy(self, _widget):
+        gtk_settings = Gtk.Settings.get_default()
+        if gtk_settings is not None and self._theme_handler is not None:
+            gtk_settings.disconnect(self._theme_handler)
+            self._theme_handler = None

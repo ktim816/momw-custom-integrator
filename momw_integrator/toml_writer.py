@@ -54,7 +54,7 @@ def _merge_chunk(chunk, key, values):
         if close == -1:
             return chunk
         body = chunk[head.end():close]
-        existing = {v.strip().strip('"') for v in body.split(",") if v.strip()}
+        existing = {v.strip().strip('"\'') for v in body.split(",") if v.strip()}
         add = [v for v in values if v not in existing]
         if not add:
             return chunk
@@ -69,9 +69,46 @@ def _merge_chunk(chunk, key, values):
     return chunk[:name.end()] + block + chunk[name.end():]
 
 
+_ARRAY_OPEN = re.compile(r"^[A-Za-z0-9_.-]+\s*=\s*\[")
+
+
+def _reindent_arrays(text, indent):
+    """Normalize every multi-line array item's leading whitespace to indent.
+
+    Owner decision (12-08, lifts the pack-scope invariant for whitespace only):
+    the indent select formats the WHOLE file like an editor would - every
+    pack's array items, double- or single-quoted. Values, quotes and block
+    structure stay untouched; insertBlock bodies are skipped because there
+    whitespace would become part of the paths.
+    """
+    out = []
+    in_array = False
+    in_block = False
+    for line in text.split("\n"):
+        stripped = line.strip()
+        if in_block:
+            if '"""' in stripped:
+                in_block = False
+            out.append(line)
+            continue
+        if stripped.count('"""') == 1:
+            in_block = True
+            out.append(line)
+            continue
+        if in_array:
+            if stripped.startswith("]"):
+                in_array = False
+            elif stripped.startswith(('"', "'")):
+                line = indent + stripped
+        elif _ARRAY_OPEN.match(stripped) and not stripped.endswith("]"):
+            in_array = True
+        out.append(line)
+    return "\n".join(out)
+
+
 def build_toml(
     grouped_data, grouped_plugins, unresolved, remove_data=(), remove_content=(),
-    *, list_name
+    *, list_name, indent="  "
 ):
     """Rewrite one pack's insert section; every other pack's text is untouched.
 
@@ -80,6 +117,11 @@ def build_toml(
     existing arrays; everything the user wrote stays.
 
     list_name is mandatory: an unnamed write used to guess the first block.
+    indent is the whitespace of every multi-line array item in the WHOLE file
+    (brief 43 WYSIWYG preview; owner 12-08 lifted the pack-scope invariant for
+    whitespace-only normalization). Content edits stay inside the active span;
+    insertBlock bodies are never indented: there the whitespace would become
+    part of paths.
     """
     if not list_name:
         raise ValueError("build_toml needs a pack name; refusing to guess a block")
@@ -113,4 +155,4 @@ def build_toml(
         for block in unresolved:
             for line in block.strip().split("\n"):
                 chunk += f"# {line}\n"
-    return text[:start] + chunk + text[end:]
+    return _reindent_arrays(text[:start] + chunk + text[end:], indent)

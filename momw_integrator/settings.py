@@ -5,6 +5,8 @@ import re
 import time
 from pathlib import Path
 
+from .syntax_schemes import DEFAULT_INDENT, DEFAULT_SCHEME, INDENTS, SCHEMES
+
 APP_DIR = Path.home() / ".config" / "momw-custom-integrator"
 SETTINGS_FILE = APP_DIR / "settings.json"
 
@@ -78,6 +80,7 @@ class Settings:
             "umo_flags": {},
             "umo_values": {},
             "window": {},
+            "toml_preview": {},
         }
         self.load()
 
@@ -199,4 +202,23 @@ class Settings:
         if key not in UMO_DEFAULT_VALUES:
             return
         self.data.setdefault("umo_values", {}).setdefault(pack, {})[key] = str(value)
+        self.save()
+
+    # --- TOML preview (brief 43) ---
+    def toml_preview(self):
+        saved = self.data.get("toml_preview") or {}
+        indent = saved.get("indent")
+        scheme = saved.get("scheme")
+        return {
+            "indent": indent if indent in INDENTS else DEFAULT_INDENT,
+            "scheme": scheme if scheme in SCHEMES else DEFAULT_SCHEME,
+        }
+
+    def set_toml_preview(self, key, value):
+        if key == "indent" and value in INDENTS:
+            self.data.setdefault("toml_preview", {})[key] = value
+        elif key == "scheme" and value in SCHEMES:
+            self.data.setdefault("toml_preview", {})[key] = value
+        else:
+            return
         self.save()

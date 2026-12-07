@@ -59,6 +59,12 @@ class SortResult:
     stats: dict = field(default_factory=dict)
     data_hard: set = field(default_factory=set)
     plugin_hard: set = field(default_factory=set)
+    # Generator inputs carried for the WYSIWYG preview (brief 43): the TOML tab
+    # regenerates result.toml with the selected indent through the SAME
+    # build_toml call, so it needs exactly what the first call received.
+    remove_data: list = field(default_factory=list)
+    remove_content: list = field(default_factory=list)
+    list_name: str = ""
 
 
 def active_pack(cfg_data):
@@ -491,6 +497,9 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         stats=stats,
         data_hard=set(data_hard),
         plugin_hard=set(plugin_hard_lower),
+        remove_data=list(remove_data_rel),
+        remove_content=list(plugin_relocate),
+        list_name=pack_name,
     )
 
 

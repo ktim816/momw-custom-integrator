@@ -9,6 +9,9 @@ forced literal. No branching by theme name or luminance, no per-theme palette,
 no silent fallback: a required token that does not resolve raises a named error.
 """
 
+import colorsys
+
+import cairo
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -25,6 +28,33 @@ PENDING_COLOR = "#8b6fc7"
 # both owner themes (the guardian leg measures this).
 ROW_TINT = 0.08
 
+# Hover (brief 42). One shared mix fraction, kept small (5-10%) so the state
+# text stays readable: neutral rows mix theme_base_color toward
+# theme_selected_bg_color; tinted rows enrich their REST tint with the pure
+# state hue. Mixing toward theme_fg_color instead adds grey and reads as a
+# dirty purple/red wash (owner feedback), so the hue itself is the mix target.
+HOVER_MIX = 0.08
+
+# Selection of tinted rows (brief 42): shade(state hue, k_sel) so white
+# (theme_selected_fg_color) text keeps a WCAG contrast >= 4.5 under BOTH owner
+# themes. Per-state fractions, fixed constants; the guardian leg measures the
+# rendered band. Neutral-row selection is left to the theme. The shade keeps the
+# hue and lifts saturation (HSV value=k_sel, sat+SEL_SAT_BOOST): a plain RGB
+# multiply turns the orange warn band rust/brown (owner feedback).
+SEL_SHADE = {"ok": 0.52, "warn": 0.80, "bad": 0.89, "info": 0.95, "pending": 0.95}
+SEL_SAT_BOOST = 0.25
+
+# The gradient owner theme paints its neutral selection as a vertical value
+# gradient (measured top->bottom value ratio ~0.77); tinted selections mirror
+# that transition in the state hue (HSV value scaled, hue/sat kept so orange
+# stays orange). The flat owner theme gets no gradient / frame.
+SEL_GRAD_TOP = 1.12
+SEL_GRAD_BOT = 0.85
+# The gradient theme also frames its neutral selection with darker top/bottom
+# lines (measured ~0.8 of the band mid value); tinted selections get the same
+# frame in the state hue. Flat themes get no frame.
+SEL_BORDER = 0.80
+
 _CSS_ACCENTS = """
 .header-menu separator {
     background-color: alpha(@theme_fg_color, 0.28);
@@ -34,23 +64,31 @@ _CSS_ACCENTS = """
     margin: 0;
     padding: 0;
 }
-/* Locked (checked + insensitive) checkbox on a selected row: the theme keeps a
-   light insensitive box whose cross stays below 3.0 contrast on the selection
-   band and never follows the inverted fg. Replace it with a bare checkmark
-   recoloured by the selected foreground, so the icon inverts like the text
-   (brief 41). One selector set for both owner themes; token colour only. */
-treeview check:checked:disabled:selected {
-    background-image: none;
-    background-color: transparent;
-    border-color: transparent;
-    box-shadow: none;
-    -gtk-icon-shadow: none;
-    color: @theme_selected_fg_color;
-    -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
-}
 """
 
 C = {}
+_SEL_BY_HUE = {}
+_SEL_K_BY_HUE = {}
+def _selection_is_gradient(ctx):
+    """Measure whether the live theme paints its neutral row selection as a
+    vertical gradient or flat: render the treeview selection background and
+    compare band top vs bottom. Data-driven, no theme-name branching; tinted
+    selections mirror whichever the theme does."""
+    ctx.save()
+    ctx.set_state(Gtk.StateFlags.SELECTED)
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 40, 22)
+    cr = cairo.Context(surf)
+    Gtk.render_background(ctx, cr, 0, 0, 40, 22)
+    surf.flush()
+    ctx.restore()
+    data = surf.get_data()
+    stride = surf.get_stride()
+
+    def px(y):
+        o = y * stride + 20 * 4
+        return (data[o + 2], data[o + 1], data[o])
+
+    return max(abs(a - b) for a, b in zip(px(2), px(19))) > 6
 
 
 def _hex(color):
@@ -73,6 +111,16 @@ def _mix(a, b, t):
     out.green = a.green + (b.green - a.green) * t
     out.blue = a.blue + (b.blue - a.blue) * t
     out.alpha = 1.0
+    return out
+
+
+def _shade(color, k):
+    """Darken to HSV value=k while keeping the hue and lifting saturation, so a
+    deep orange still reads orange (a plain RGB multiply reads rust/brown)."""
+    h, s, _v = colorsys.rgb_to_hsv(color.red, color.green, color.blue)
+    r, g, b = colorsys.hsv_to_rgb(h, min(1.0, s + SEL_SAT_BOOST), k)
+    out = Gdk.RGBA()
+    out.red, out.green, out.blue, out.alpha = r, g, b, 1.0
     return out
 
 
@@ -128,9 +176,19 @@ def init(widget=None):
         "row_bad": tint(error),
         "row_info": tint(info),
         "row_pending": tint(pending),
+        "sel_ok": _hex(_shade(success, SEL_SHADE["ok"])),
+        "sel_warn": _hex(_shade(warning, SEL_SHADE["warn"])),
+        "sel_bad": _hex(_shade(error, SEL_SHADE["bad"])),
+        "sel_info": _hex(_shade(info, SEL_SHADE["info"])),
+        "sel_pending": _hex(_shade(pending, SEL_SHADE["pending"])),
     }
     C.clear()
     C.update(palette)
+    _SEL_BY_HUE.clear()
+    _SEL_K_BY_HUE.clear()
+    for key in ("ok", "warn", "bad", "info", "pending"):
+        _SEL_BY_HUE[C[key]] = C["sel_" + key]
+        _SEL_K_BY_HUE[C[key]] = SEL_SHADE[key]
 
     provider = Gtk.CssProvider()
     provider.load_from_data(_CSS_ACCENTS.encode("utf-8"))
@@ -139,3 +197,41 @@ def init(widget=None):
     Gtk.StyleContext.add_provider_for_screen(
         screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
     )
+
+
+def selection_band(hue_hex):
+    """Selection band for a tinted row: shade(state hue, k_sel). None for a
+    neutral hue (its selection stays the theme's). Keyed by the state colour
+    hex, so no theme-name branching."""
+    return _SEL_BY_HUE.get(hue_hex)
+
+
+def selection_gradient(hue_hex, ctx):
+    """(top, bottom, border) hex of the tinted selection's vertical value
+    gradient plus its darker top/bottom frame, mirroring the theme's neutral
+    selection in the state hue. None for a neutral hue or a flat theme."""
+    if not _selection_is_gradient(ctx):
+        return None
+    k = _SEL_K_BY_HUE.get(hue_hex)
+    if k is None:
+        return None
+    hue = _parse(hue_hex)
+    return (
+        _hex(_shade(hue, k * SEL_GRAD_TOP)),
+        _hex(_shade(hue, k * SEL_GRAD_BOT)),
+        _hex(_shade(hue, k * SEL_BORDER)),
+    )
+
+
+def hover_band(ctx, tint_hex, hue_hex, tinted):
+    """Hover band (brief 42). Tinted rows enrich their REST tint with the pure
+    state hue by the small HOVER_MIX fraction (clean, no grey wash, text stays
+    readable); neutral rows mix theme_base_color toward theme_selected_bg_color.
+    Tokens / owner state constants only."""
+    if tinted and tint_hex and hue_hex:
+        return _hex(_mix(_parse(tint_hex), _parse(hue_hex), HOVER_MIX))
+    found, base = ctx.lookup_color("theme_base_color")
+    found2, sel = ctx.lookup_color("theme_selected_bg_color")
+    if found and found2:
+        return _hex(_mix(base, sel, HOVER_MIX))
+    raise RuntimeError("hover tokens undefined: theme_base_color/theme_selected_bg_color")

@@ -4,6 +4,7 @@ Pango takes the strike thickness from the font metrics with no way to thin it, s
 the rule is drawn here instead of through markup.
 """
 
+import cairo
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -11,6 +12,8 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gtk, Pango, PangoCairo
+
+from momw_integrator import theme
 
 # Full-coverage alpha masks derived from the baked marker pixbufs, keyed by the
 # pixbuf. The arrows are baked dim (alpha < 1) for the resting look; selection
@@ -37,6 +40,43 @@ def _marker_mask(pixbuf, full):
         surface.mark_dirty()
     _FULL_MASKS[pixbuf] = surface
     return surface
+
+
+_GRAD_STOP_TOP = 0.0
+_GRAD_STOP_BOT = 1.0
+
+
+def _parse_rgba(spec):
+    out = Gdk.RGBA()
+    out.parse(spec)
+    return out
+
+
+def _paint_band(cr, x, y, w, h, band, grad):
+    """Fill a row band: a vertical value gradient (selection, mirroring the
+    theme's neutral-selection transition) or a flat colour (rest / hover)."""
+    if grad is not None:
+        top = _parse_rgba(grad[0])
+        bot = _parse_rgba(grad[1])
+        border = _parse_rgba(grad[2])
+        lg = cairo.LinearGradient(x, y, x, y + h)
+        lg.add_color_stop_rgba(_GRAD_STOP_TOP, top.red, top.green, top.blue, top.alpha)
+        lg.add_color_stop_rgba(_GRAD_STOP_BOT, bot.red, bot.green, bot.blue, bot.alpha)
+        cr.save()
+        cr.rectangle(x, y, w, h)
+        cr.set_source(lg)
+        cr.fill()
+        cr.set_source_rgba(border.red, border.green, border.blue, border.alpha)
+        cr.rectangle(x, y, w, 1)
+        cr.rectangle(x, y + h - 1, w, 1)
+        cr.fill()
+        cr.restore()
+    elif band is not None:
+        cr.save()
+        cr.rectangle(x, y, w, h)
+        cr.set_source_rgba(band.red, band.green, band.blue, band.alpha)
+        cr.fill()
+        cr.restore()
 
 
 class StrikeCellRenderer(Gtk.CellRendererText):
@@ -118,29 +158,50 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         return self.do_get_preferred_width(widget)
 
     def do_render(self, cr, widget, background_area, cell_area, flags):
-        # Only selection is painted by the TreeView across the whole row, so the
-        # band yields to it alone. Hover (PRELIT) keeps the band: neither owner
-        # theme paints a hover row background, so dropping the band on PRELIT
-        # made semantic rows lose their tint under the pointer (brief 41).
-        # flags is a Gtk.CellRendererState: SELECTED is bit 0 here, whereas
-        # StateFlags.SELECTED (bit 2) is INSENSITIVE in this enum - the old mask
-        # never matched a selected row.
+        # State-aware row band (brief 42). flags is a Gtk.CellRendererState:
+        # SELECTED is bit 0 here, whereas StateFlags.SELECTED (bit 2) is
+        # INSENSITIVE in this enum - the old mask never matched a selected row.
+        # Rest: the semantic tint. Hover (PRELIT): a small state-dependent shift
+        # of the rest tint toward fg (tinted) or base toward selected_bg
+        # (neutral), so the state text never blends into the band. Selection:
+        # tinted rows paint shade(hue, k_sel) so white text keeps contrast
+        # >= 4.5; neutral rows yield to the theme's selection band.
         selected = bool(flags & Gtk.CellRendererState.SELECTED)
-        if self.get_property("background-set") and not selected:
-            bg = self.get_property("background-rgba")
-            if bg is not None:
-                cr.save()
-                cr.rectangle(
-                    background_area.x,
-                    background_area.y,
-                    background_area.width,
-                    background_area.height,
-                )
-                cr.set_source_rgba(bg.red, bg.green, bg.blue, bg.alpha)
-                cr.fill()
-                cr.restore()
-
+        prelit = bool(flags & Gtk.CellRendererState.PRELIT)
+        tinted = self.get_property("background-set")
         ctx = widget.get_style_context()
+        hue_hex = None
+        if self.get_property("foreground-set"):
+            frgba = self.get_property("foreground-rgba")
+            if frgba is not None:
+                hue_hex = theme._hex(frgba)
+        tint_hex = None
+        if tinted:
+            brgba = self.get_property("background-rgba")
+            if brgba is not None:
+                tint_hex = theme._hex(brgba)
+        band = None
+        grad = None
+        if selected:
+            if tinted:
+                grad = theme.selection_gradient(hue_hex, ctx)
+                if grad is None:
+                    selhex = theme.selection_band(hue_hex)
+                    if selhex is not None:
+                        band = _parse_rgba(selhex)
+        elif prelit:
+            band = _parse_rgba(theme.hover_band(ctx, tint_hex, hue_hex, tinted))
+        elif tinted:
+            band = self.get_property("background-rgba")
+        _paint_band(
+            cr,
+            background_area.x,
+            background_area.y,
+            background_area.width,
+            background_area.height,
+            band,
+            grad,
+        )
         if selected:
             # Invert like the stock text renderer: the theme's selected
             # foreground, not the per-row semantic colour, which stays dark
@@ -198,3 +259,46 @@ class StrikeCellRenderer(Gtk.CellRendererText):
             y += height
             if index < len(self.lines) - 1:
                 y += self.line_gap
+
+
+class StateToggle(Gtk.CellRendererToggle):
+    """Checkbox that looks the SAME in rest, hover and selection (brief 42, owner
+    feedback): the theme's rest rendering, where the Locked cross is visible.
+    SELECTED and PRELIT are stripped from the check node's render flags so the
+    theme never switches to its insensitive-selected variant (whose cross
+    vanishes against the selection band) nor to a hover gradient. Only the On
+    column's row background is state-aware, painted over the FULL background area
+    so it tiles solidly with the name/state columns (no seam).
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.row_hue = None
+
+    def do_render(self, cr, widget, bg_area, cell_area, flags):
+        selected = bool(flags & Gtk.CellRendererState.SELECTED)
+        prelit = bool(flags & Gtk.CellRendererState.PRELIT)
+        ctx = widget.get_style_context()
+        tinted = self.get_property("cell-background-set")
+        hue_hex = self.row_hue or None
+        tint_hex = None
+        if tinted:
+            brgba = self.get_property("cell-background-rgba")
+            if brgba is not None:
+                tint_hex = theme._hex(brgba)
+        band = None
+        grad = None
+        if selected:
+            if tinted and hue_hex:
+                grad = theme.selection_gradient(hue_hex, ctx)
+                if grad is None:
+                    selhex = theme.selection_band(hue_hex)
+                    if selhex is not None:
+                        band = _parse_rgba(selhex)
+        elif prelit:
+            band = _parse_rgba(theme.hover_band(ctx, tint_hex, hue_hex, tinted))
+        _paint_band(cr, bg_area.x, bg_area.y, bg_area.width, bg_area.height, band, grad)
+        check_flags = Gtk.CellRendererState(
+            flags & ~(Gtk.CellRendererState.PRELIT | Gtk.CellRendererState.SELECTED)
+        )
+        Gtk.CellRendererToggle.do_render(self, cr, widget, bg_area, cell_area, check_flags)

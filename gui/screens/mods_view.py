@@ -43,7 +43,7 @@ from gui.screens.mods_state import (
     ModsState,
 )
 from gui.screens.rule_migration import ARROW_OPEN, ARROW_SHUT, MARKER_WIDTH
-from gui.strike import StrikeCellRenderer
+from gui.strike import StateToggle, StrikeCellRenderer
 from gui.widgets import (
     bold,
     dim,
@@ -186,7 +186,7 @@ class ModsView(ModsState):
             "has_expandable": False,
         }
 
-        tog = Gtk.CellRendererToggle()
+        tog = StateToggle()
         tog.set_property("xalign", 0.5)
         tog.connect("toggled", self._toggled, key)
         # Exactly one cell is visible per row, so the visible one expands
@@ -210,6 +210,7 @@ class ModsView(ModsState):
             on_col.add_attribute(tog, "cell-background", L_BG)
             on_col.add_attribute(fill, "background", L_BG)
         on_col.set_cell_data_func(fill, self._band_visible, is_tree)
+        on_col.set_cell_data_func(tog, self._on_state, is_tree)
         on_col.set_fixed_width(self._on_width(tree, tog))
         on_col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
         on_col.set_alignment(0.5)
@@ -316,6 +317,12 @@ class ModsView(ModsState):
         """The band cell exists only on rows where the toggle is hidden."""
         show = model.get_value(it, T_SHOW_ON if is_tree else L_SHOW_ON)
         cell.set_property("visible", not show)
+
+    @staticmethod
+    def _on_state(_col, cell, model, it, is_tree):
+        """Hand the toggle the row's state hue so its hover/selection band and
+        Locked cross tint follow the same colour as the rest of the row."""
+        cell.row_hue = model.get_value(it, T_FG if is_tree else L_FG) or None
 
     @staticmethod
     def _on_width(tree, tog):

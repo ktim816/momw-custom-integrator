@@ -26,7 +26,28 @@ PENDING_COLOR = "#8b6fc7"
 ROW_TINT = 0.08
 
 _CSS_ACCENTS = """
-.header-menu separator { background-color: alpha(@theme_fg_color, 0.28); min-height: 1px; }
+.header-menu separator {
+    background-color: alpha(@theme_fg_color, 0.28);
+    min-height: 1px;
+    /* Owner exception (brief 41): the theme's menu-separator margin is the gap
+       around the rule; zero it here. Other menu items keep their theme padding. */
+    margin: 0;
+    padding: 0;
+}
+/* Locked (checked + insensitive) checkbox on a selected row: the theme keeps a
+   light insensitive box whose cross stays below 3.0 contrast on the selection
+   band and never follows the inverted fg. Replace it with a bare checkmark
+   recoloured by the selected foreground, so the icon inverts like the text
+   (brief 41). One selector set for both owner themes; token colour only. */
+treeview check:checked:disabled:selected {
+    background-image: none;
+    background-color: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    -gtk-icon-shadow: none;
+    color: @theme_selected_fg_color;
+    -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
+}
 """
 
 C = {}

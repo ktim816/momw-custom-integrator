@@ -49,7 +49,6 @@ class AboutDialog(Gtk.Dialog):
         self.set_size_request(width, -1)
 
         close = button("Close", icon="window-close-symbolic")
-        close.set_always_show_image(True)
         close.set_can_default(True)
         self.add_action_widget(close, Gtk.ResponseType.CLOSE)
         self.set_default_response(Gtk.ResponseType.CLOSE)
@@ -59,7 +58,6 @@ class AboutDialog(Gtk.Dialog):
             style="suggested-action",
             icon="web-browser-symbolic",
         )
-        open_btn.set_always_show_image(True)
         # A response id would quit run() and dismiss the card, so the repository
         # button is packed by hand and owns a plain clicked handler.
         self.get_action_area().pack_start(open_btn, False, True, 0)

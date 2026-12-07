@@ -12,6 +12,32 @@ gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gtk, Pango, PangoCairo
 
+# Full-coverage alpha masks derived from the baked marker pixbufs, keyed by the
+# pixbuf. The arrows are baked dim (alpha < 1) for the resting look; selection
+# needs the shape at full opacity so the inverted fg keeps contrast >= 3.0 on
+# the selection band. Normalising by the peak alpha keeps this decoupled from
+# the baking constant and preserves the antialiased edges.
+_FULL_MASKS = {}
+
+
+def _marker_mask(pixbuf, full):
+    surface = Gdk.cairo_surface_create_from_pixbuf(pixbuf, 1, None)
+    if not full:
+        return surface
+    cached = _FULL_MASKS.get(pixbuf)
+    if cached is not None:
+        return cached
+    surface.flush()
+    data = surface.get_data()
+    peak = max(data[3::4]) if len(data) else 0
+    if 0 < peak < 255:
+        scale = 255.0 / peak
+        for i in range(3, len(data), 4):
+            data[i] = min(255, round(data[i] * scale))
+        surface.mark_dirty()
+    _FULL_MASKS[pixbuf] = surface
+    return surface
+
 
 class StrikeCellRenderer(Gtk.CellRendererText):
     """One or two stacked lines, with a hairline through the first.
@@ -92,14 +118,15 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         return self.do_get_preferred_width(widget)
 
     def do_render(self, cr, widget, background_area, cell_area, flags):
-        # Selection and prelight are painted by the TreeView across the whole
-        # row; a band here would leave them visible only in the other cells.
+        # Only selection is painted by the TreeView across the whole row, so the
+        # band yields to it alone. Hover (PRELIT) keeps the band: neither owner
+        # theme paints a hover row background, so dropping the band on PRELIT
+        # made semantic rows lose their tint under the pointer (brief 41).
         # flags is a Gtk.CellRendererState: SELECTED is bit 0 here, whereas
         # StateFlags.SELECTED (bit 2) is INSENSITIVE in this enum - the old mask
         # never matched a selected row.
         selected = bool(flags & Gtk.CellRendererState.SELECTED)
-        state_row = flags & (Gtk.CellRendererState.SELECTED | Gtk.CellRendererState.PRELIT)
-        if self.get_property("background-set") and not state_row:
+        if self.get_property("background-set") and not selected:
             bg = self.get_property("background-rgba")
             if bg is not None:
                 cr.save()
@@ -130,14 +157,20 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         x = cell_area.x + xpad
         y = cell_area.y + ypad
         if self.marker is not None and self.marker_slot:
+            # Tint the arrow's alpha mask with the live text colour so the
+            # selection inversion reaches it; a pixbuf baked at import cannot
+            # follow the selected fg (brief 41). Rest keeps the theme fg and the
+            # baked dim; selection uses the full-coverage mask at full opacity.
+            marker_fg = fg if selected else ctx.get_color(Gtk.StateFlags.NORMAL)
             cr.save()
-            Gdk.cairo_set_source_pixbuf(
-                cr,
-                self.marker,
+            cr.set_source_rgba(
+                marker_fg.red, marker_fg.green, marker_fg.blue, marker_fg.alpha
+            )
+            cr.mask_surface(
+                _marker_mask(self.marker, selected),
                 x,
                 cell_area.y + (cell_area.height - self.marker.get_height()) / 2,
             )
-            cr.paint()
             cr.restore()
         x += self.marker_slot
         avail = max(0, cell_area.width - 2 * xpad - self.marker_slot)

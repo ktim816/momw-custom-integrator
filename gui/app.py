@@ -158,9 +158,6 @@ class App:
 
     # ---------- progress ----------
 
-    def _report(self, fraction, text):
-        GLib.idle_add(self._set_progress, fraction, text)
-
     def _set_progress(self, fraction, text):
         if self._progress_hide is not None:
             GLib.source_remove(self._progress_hide)
@@ -1622,9 +1619,6 @@ class App:
         return False
 
     # ---------- commands ----------
-    def _tool_name(self, key, fallback):
-        return commands.tool_name(self.tools, key, fallback)
-
     def umo_command(self, action, pack="", mod=""):
         return commands.umo_command(self.tools, self.settings, action, pack, mod=mod)
 
@@ -1648,9 +1642,6 @@ class App:
         answer = dlg.run()
         dlg.destroy()
         return answer == Gtk.ResponseType.OK
-
-    def _cfg_file(self):
-        return commands.cfg_file(self.settings)
 
     @staticmethod
     def _artifact_stamp(path):
@@ -2273,9 +2264,6 @@ class App:
     def _rel_key(self, path):
         return pending_rules.rel_key(path, self.root_dir)
 
-    def _rule_ancestors(self, path, disk):
-        return pending_rules.rule_ancestors(path, disk, self.root_dir)
-
     def _expand_for_enable(self, values, disk):
         return pending_rules.expand_for_enable(
             values, disk, self.model["base_paths"] if self.model else [], self.root_dir
@@ -2445,21 +2433,6 @@ class App:
             self.say("Rejected %d staged change(s)." % n)
 
         self.run_task("Rejecting staged changes", work, done)
-
-    def write_removes(self, remove_data, remove_content):
-        name = self.current_list()
-        if not name:
-            self.say("No pack selected - pick a list before writing removals.")
-            return None
-        text = set_removes(
-            self.settings["customizations"], remove_data, remove_content, name,
-        )
-        self._remove_data = list(remove_data)
-        self._remove_content = list(remove_content)
-        if self.model:
-            self.model["remove_data"] = list(remove_data)
-            self.model["remove_content"] = list(remove_content)
-        return text
 
     def replacement_for(self, path):
         """Base paths only. A custom entry is never a replacement source."""

@@ -243,14 +243,6 @@ def scan_incremental(mods_dir, cache=None, progress=None):
     )
 
 
-def scan_custom(mods_dir, progress=None):
-    """Full walk, ignoring any cache. Kept for forced rescans and CLI use."""
-    paths, plugins, homes, _cache, _changed, _total = scan_incremental(
-        mods_dir, None, progress
-    )
-    return paths, plugins, homes
-
-
 def custom_summary(cl):
     """One-line index status built from the persisted custom scan state."""
     stamp = cl.cache.get("scanned_at") or 0

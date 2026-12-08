@@ -9,8 +9,10 @@ prefixed (" " untouched, "+" generated, "-" removed base line), and no --- /
 section plus the removal-array items the generation writes), so they survive
 an idempotent re-sort whose base already equals the result. Whitespace-only
 changes are NOT diff events (owner 12-08): lines match left-stripped, so an
-indent switch reformats in place without "-" strikes or duplicates. The
-applied bytes are the diff's result side (context + "+" lines, prefix stripped). Syntax
+indent switch reformats in place without "-" lines or duplicates. The
+applied bytes are the diff's result side (context + "+" lines, prefix
+stripped). Removed lines carry a red paragraph band instead of a strike
+(owner 12-08); inserted lines a green one. Syntax
 colours come from momw_integrator.syntax_schemes (role -> colour data); the
 offered family follows the MEASURED theme luminance, never the theme name.
 Both selects persist through Settings (settings.json); first-run default is 2.
@@ -124,7 +126,7 @@ class TomlPreview(Gtk.Box):
             buf.create_tag(role)
         buf.create_tag("insert")
         buf.create_tag("insert_mark")
-        buf.create_tag("delete", strikethrough=True)
+        buf.create_tag("delete")
         buf.create_tag("folded", invisible=True)
         self._regions = []
         self._folded = set()
@@ -222,7 +224,7 @@ class TomlPreview(Gtk.Box):
         result_lines = result.splitlines(keepends=True)
         # Owner 12-08: re-indenting is formatting, not a diff event. Match on
         # left-stripped lines so an indent change updates array lines in place
-        # instead of striking the old line and duplicating it with new indent.
+        # instead of a "-" line plus a duplicate at the new indent.
         matcher = difflib.SequenceMatcher(
             None, [l.lstrip() for l in base_lines],
             [l.lstrip() for l in result_lines], autojunk=False)
@@ -449,7 +451,10 @@ class TomlPreview(Gtk.Box):
         # paragraph-background paints the FULL line width, not just the text run
         table.lookup("insert").set_property(
             "paragraph-background",
-            _band(self._base_color(), colors["insert"], syn.INSERT_MIX))
+            _band(self._base_color(), colors["insert"], syn.BAND_MIX))
+        table.lookup("delete").set_property(
+            "paragraph-background",
+            _band(self._base_color(), colors["delete"], syn.BAND_MIX))
 
     # ---- select / theme handlers ----
     def _on_indent(self, combo):

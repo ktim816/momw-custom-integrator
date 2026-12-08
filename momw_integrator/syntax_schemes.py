@@ -4,8 +4,9 @@ Application data: role -> colour per scheme, each scheme carrying a light and
 a dark family variant. The offered family is chosen by MEASURED theme
 luminance (WCAG relative luminance of theme_bg_color, threshold 0.5), never by
 theme name. Every role keeps a WCAG contrast >= 4.5 against the preview
-background (theme_base_color) AND against the insert band under its family's
-owner theme; check_toml_preview measures this live, check_theme_tokens
+background (theme_base_color); syntax roles also against the insert band and
+the delete foreground against the delete band, under its family's owner
+theme; check_toml_preview measures this live, check_theme_tokens
 whitelists these literals as the sanctioned palette exception.
 """
 
@@ -15,10 +16,11 @@ ROLES = ("comment", "heading", "key", "string", "punct", "insert", "delete")
 # owner themes: Mint-X-Grey bg 0.6724, Mint-Y-Dark-Grey bg 0.0277.
 LIGHT_LUMINANCE = 0.5
 
-# Share of the insert hue mixed into theme_base_color for the inserted-line
-# band (same precedent as theme.ROW_TINT). Small enough that every syntax role
-# keeps >= 4.5 on the band under both owner themes.
-INSERT_MIX = 0.08
+# Share of the band hue mixed into theme_base_color for the inserted/removed
+# line bands (same precedent as theme.ROW_TINT). Small enough that every
+# syntax role keeps >= 4.5 on the insert band and the delete foreground on
+# the delete band under both owner themes.
+BAND_MIX = 0.08
 
 DEFAULT_SCHEME = "Classic"
 

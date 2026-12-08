@@ -63,11 +63,6 @@ def state_pre(key, prepared):
     return None, None
 
 
-def rule_state(key, rules):
-    """Backwards-compatible wrapper."""
-    return state_pre(key, prepare(rules))
-
-
 def scan_plugin_homes(paths, progress=None, cache=None, root=None):
     """plugin lower-name -> [data dirs containing it]. Root-level scandir only.
 

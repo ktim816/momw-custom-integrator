@@ -17,6 +17,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
+from . import fresh
 from .text import abs_from_root, rel_to_root
 
 RULES_VERSION = 3
@@ -178,6 +179,7 @@ def scan_incremental(mods_dir, cache=None, progress=None):
 
     Returns (paths, plugins, homes, cache, changed, total).
     """
+    old_cache = cache or {}
     cache = dict(cache or {})
     if cache.get("rules_version") != RULES_VERSION or cache.get("root") != mods_dir:
         # Rules changed or the mods folder moved: cached results are stale, so
@@ -230,6 +232,7 @@ def scan_incremental(mods_dir, cache=None, progress=None):
     cache["root"] = mods_dir
     cache["rules_version"] = RULES_VERSION
     cache["scanned_at"] = time.time()
+    fresh.record(cache, old_cache)
     return (
         sorted(all_paths),
         sorted(all_names.values()),

@@ -264,12 +264,7 @@ class ModsState:
             self.fresh_paths, self.fresh_plugins = set(), set()
             return
         stamp = (cl.cache or {}).get("scanned_at") or 0
-        self.fresh_paths, self.fresh_plugins = fresh.sync(
-            "__custom__",
-            stamp,
-            m.get("custom_paths") or [],
-            m.get("custom_plugins") or [],
-        )
+        self.fresh_paths, self.fresh_plugins = fresh.batch(stamp)
 
     def _is_new(self, key, item):
         fresh_paths = getattr(self, "fresh_paths", ()) or ()

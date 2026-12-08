@@ -116,7 +116,7 @@ class CustomState:
     def flush(self, _is_path=None):
         """Write the scan cache to state.json; off goes per-pack.
 
-        state.json is solely CustomState-owned (Pending lives in pending.json), so
+        state.json is solely CustomState-owned (Pending lives in pending/<pack>.json), so
         this writes the payload directly — a staged toggle never rewrites the cache,
         and any legacy known_*/pending keys are dropped on the first flush.
         """

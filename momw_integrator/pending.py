@@ -1,5 +1,9 @@
 """Session-scoped edits to base blacklists and custom enable state.
 
+Staging persists per pack under pending/<pack>.json: one pack's flush or clear
+never touches another pack's slot, so unapplied edits survive a pack switch.
+The legacy single-slot pending.json migrates once into its pack's file.
+
 For every kind, "add" means "put into the disabled set" and "drop" means "take
 out of it". removeData is prefix-based, so enabling a folder must drop the
 on-disk rules that actually cover it - they are usually shorter than the node's
@@ -18,7 +22,8 @@ from pathlib import Path
 
 from .config import APP_STATE_DIR
 
-PENDING_FILE = APP_STATE_DIR / "pending.json"
+PENDING_FILE = APP_STATE_DIR / "pending.json"  # legacy single slot, migrated once
+PENDING_DIR = APP_STATE_DIR / "pending"
 from .display_tree import TRANSPARENT
 from .text import norm_key, normalize_path_part
 
@@ -100,13 +105,44 @@ class PendingEdits:
         self.edits = {k: {"add": [], "drop": []} for k in KINDS}
         self.load()
 
+    def _file(self):
+        """Per-pack slot; the empty selection keeps the legacy shared file."""
+        if not self.pack:
+            return PENDING_FILE
+        return PENDING_DIR / ("%s.json" % self.pack)
+
     def _read(self):
-        if not PENDING_FILE.is_file():
-            return {}
+        path = self._file()
+        if path.is_file():
+            try:
+                return json.loads(path.read_text("utf-8"))
+            except (OSError, ValueError):
+                return {}
+        if self.pack and PENDING_FILE.is_file():
+            try:
+                raw = json.loads(PENDING_FILE.read_text("utf-8"))
+            except (OSError, ValueError):
+                return {}
+            if raw.get("pack") == self.pack:
+                self._migrate(raw)
+                return raw
+        return {}
+
+    def _migrate(self, raw):
+        """One-time move of the legacy single slot into this pack's file.
+
+        A legacy payload owned by another pack is left alone: that pack's
+        PendingEdits migrates it when it loads.
+        """
+        path = self._file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(str(path) + ".tmp")
+        tmp.write_text(json.dumps(raw, indent=2), "utf-8")
+        tmp.replace(path)
         try:
-            return json.loads(PENDING_FILE.read_text("utf-8"))
-        except (OSError, ValueError):
-            return {}
+            PENDING_FILE.unlink()
+        except OSError:
+            pass
 
     def load(self):
         raw = self._read()
@@ -120,22 +156,24 @@ class PendingEdits:
             }
 
     def flush(self):
-        """Write only the staged edits to pending.json; the scan cache is untouched.
+        """Write only this pack's staged edits; the scan cache is untouched.
 
-        An empty stage removes the file, so a toggle never rewrites state.json.
+        An empty stage removes this pack's file alone, so a toggle never
+        rewrites state.json and a clear never drops another pack's staging.
         """
+        path = self._file()
         if self.is_empty():
             try:
-                PENDING_FILE.unlink()
+                path.unlink()
             except OSError:
                 pass
             return
         payload = {"pack": self.pack}
         payload.update(self.edits)
-        PENDING_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = Path(str(PENDING_FILE) + ".tmp")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(str(path) + ".tmp")
         tmp.write_text(json.dumps(payload, indent=2), "utf-8")
-        tmp.replace(PENDING_FILE)
+        tmp.replace(path)
 
     def clear(self):
         self.edits = {k: {"add": [], "drop": []} for k in KINDS}

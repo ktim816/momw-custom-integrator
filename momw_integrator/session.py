@@ -54,15 +54,6 @@ def evaluate_sync(selected: str, cfg_data: list[str]) -> SyncStatus:
     return SyncStatus(selected, name, True, "")
 
 
-class PackOutOfSyncError(RuntimeError):
-    def __init__(self, status: SyncStatus) -> None:
-        super().__init__(
-            "%s is out of sync with openmw.cfg (%s)"
-            % (status.selected or "selection", status.cfg_pack)
-        )
-        self.status = status
-
-
 class PackSession:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -91,9 +82,3 @@ class PackSession:
         cfg_data, _content = read_cfg(cfg_path)
         self.last_cfg_data = cfg_data
         return evaluate_sync(self.active_list, cfg_data)
-
-    def require_sync(self) -> SyncStatus:
-        status = self.sync_status()
-        if not status.in_sync:
-            raise PackOutOfSyncError(status)
-        return status

@@ -138,15 +138,6 @@ def stale_paths(baseline):
     return [p for p in baseline.get("data", []) if not os.path.isdir(p)]
 
 
-def age_text(baseline):
-    if not baseline:
-        return "no baseline captured yet"
-    stamp = baseline.get("captured") or 0
-    if not stamp:
-        return "baseline captured (unknown time)"
-    return "baseline from " + time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp))
-
-
 def rel_keys(base_paths, root):
     """Precomputed (normalized relative key, full path) pairs.
 

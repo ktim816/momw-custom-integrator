@@ -1,6 +1,5 @@
-"""Preview the resulting openmw.cfg and write unified diffs."""
+"""Preview the resulting openmw.cfg: anchor lookup and insert application."""
 
-import difflib
 import os
 
 from .text import expand_home
@@ -28,22 +27,3 @@ def apply_inserts_to_base(base_list, grouped):
         at = idx + 1 if kind == "after" else idx
         result[at:at] = items
     return result
-
-
-def write_diff_file(before, after, path, from_label, to_label):
-    lines = list(
-        difflib.unified_diff(
-            before,
-            after,
-            fromfile=from_label,
-            tofile=to_label,
-            lineterm="",
-            n=1000000,
-        )
-    )
-    with open(path, "w", encoding="utf-8") as f:
-        if lines:
-            f.write("\n".join(lines) + "\n")
-    added = sum(1 for ln in lines if ln.startswith("+") and not ln.startswith("+++"))
-    removed = sum(1 for ln in lines if ln.startswith("-") and not ln.startswith("---"))
-    return added, removed

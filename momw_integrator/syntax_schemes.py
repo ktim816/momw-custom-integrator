@@ -10,8 +10,6 @@ theme; check_toml_preview measures this live, check_theme_tokens
 whitelists these literals as the sanctioned palette exception.
 """
 
-ROLES = ("comment", "heading", "key", "string", "punct", "insert", "delete")
-
 # WCAG relative luminance at or above this reads as a light theme. Measured
 # owner themes: Mint-X-Grey bg 0.6724, Mint-Y-Dark-Grey bg 0.0277.
 LIGHT_LUMINANCE = 0.5

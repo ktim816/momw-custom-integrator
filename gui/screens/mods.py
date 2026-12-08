@@ -736,10 +736,6 @@ class ModsScreen(ModsView, Gtk.Box):
             return
         self._to_clipboard(value)
 
-    def current_key(self):
-        idx = min(max(self.nb.get_current_page(), 0), len(TABS) - 1)
-        return TABS[idx][0]
-
     # ---------- data ----------
 
     # ---------- colour ----------
@@ -873,11 +869,6 @@ class ModsScreen(ModsView, Gtk.Box):
         self._update_info()
 
     # ---------- staged edits ----------
-    def push_undo(self, label, restore):
-        self.undo_stack.append((label, restore))
-        if len(self.undo_stack) > 40:
-            self.undo_stack.pop(0)
-
     def undo(self, *_):
         if not self.undo_stack:
             self.app.say("Nothing to undo.")

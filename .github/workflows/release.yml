@@ -1,0 +1,140 @@
+# Release pipeline: .deb + .flatpak + small changelog attached to a GitHub Release.
+# Triggers ONLY on an explicit version tag push (owner decision) or manual
+# workflow_dispatch with a version input. Ordinary commits never trigger a release.
+# Calls the EXISTING packaging scripts; introduces no launchers/manifests/readers.
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, e.g. 0.5.4 (must match the app constant)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  APP_ID: io.github.ktim816.MomwCustomIntegrator
+  GNOME_RUNTIME: '51'
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Resolve version and verify against the single app constant
+        id: ver
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            V="${{ inputs.version }}"
+          else
+            V="${GITHUB_REF_NAME#v}"
+          fi
+          C=$(python3 - <<'PYEOF'
+          import re, sys, pathlib
+          pat = re.compile(r"^\s*(?:__version__|VERSION|APP_VERSION)\s*=\s*[\"'](\d+\.\d+[^\"']*)[\"']", re.M)
+          hits = []
+          for p in pathlib.Path('.').rglob('*.py'):
+              if any(x in p.parts for x in ('.git', 'build', 'scratch', 'packaging', 'fpbuild', 'repo')):
+                  continue
+              m = pat.search(p.read_text(encoding='utf-8', errors='replace'))
+              if m:
+                  hits.append((str(p), m.group(1)))
+          if len(hits) != 1:
+              sys.exit('STOP: version constant not unique: %r' % hits)
+          print(hits[0][1])
+          PYEOF
+          )
+          echo "requested=$V constant=$C"
+          if [ "$V" != "$C" ]; then
+            echo "STOP: tag/input does not match the app version constant" >&2
+            exit 1
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+  deb:
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build + runtime deps (check-deps needs them to resolve owners)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev python3-gi python3-gi-cairo python3-cairo \
+            gir1.2-gtk-3.0 gir1.2-pango-1.0 gir1.2-gtksource-3.0 libglib2.0-bin
+      - name: Dependency gate
+        run: python3 packaging/check-deps.py
+      - name: Build .deb (existing script, explicit version)
+        run: bash packaging/build-deb.sh "${{ needs.meta.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: build/*.deb
+
+  flatpak:
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install flatpak + GNOME 51 SDK
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          sudo flatpak install -y flathub "org.gnome.Platform//${GNOME_RUNTIME}" "org.gnome.Sdk//${GNOME_RUNTIME}"
+      - name: Build .flatpak bundle (existing manifest)
+        run: |
+          set -euo pipefail
+          flatpak-builder --force-clean --repo=repo fpbuild "packaging/${APP_ID}.yml"
+          mkdir -p dist
+          flatpak build-bundle repo "dist/${APP_ID}-${{ needs.meta.outputs.version }}.flatpak" "${APP_ID}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpak
+          path: dist/*.flatpak
+
+  release:
+    needs: [meta, deb, flatpak]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Small changelog from subjects since previous tag
+        run: |
+          set -euo pipefail
+          V="${{ needs.meta.outputs.version }}"
+          PREV=$(git describe --tags --abbrev=0 "v${V}^" 2>/dev/null || true)
+          {
+            echo "## Changelog"
+            echo
+            if [ -n "$PREV" ]; then
+              git log --pretty='- %s' "${PREV}..v${V}"
+            else
+              git log --pretty='- %s' -20
+            fi
+          } > CHANGELOG.md
+          cat CHANGELOG.md
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.meta.outputs.version }}
+          name: v${{ needs.meta.outputs.version }}
+          body_path: CHANGELOG.md
+          files: dist/*

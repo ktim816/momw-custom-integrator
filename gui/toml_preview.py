@@ -12,7 +12,8 @@ changes are NOT diff events (owner 12-08): lines match left-stripped, so an
 indent switch reformats in place without "-" lines or duplicates. The
 applied bytes are the diff's result side (context + "+" lines, prefix
 stripped). Removed lines carry a red paragraph band instead of a strike
-(owner 12-08); inserted lines a green one. Syntax
+(owner 12-08); inserted lines a green one, and the whole line's text takes
+the band hue so insertions mirror removals (owner 12-08). Syntax
 colours come from momw_integrator.syntax_schemes (role -> colour data); the
 offered family follows the MEASURED theme luminance, never the theme name.
 Both selects persist through Settings (settings.json); first-run default is 2.
@@ -125,7 +126,6 @@ class TomlPreview(Gtk.Box):
         for role in ("comment", "heading", "key", "string", "punct"):
             buf.create_tag(role)
         buf.create_tag("insert")
-        buf.create_tag("insert_mark")
         buf.create_tag("delete")
         buf.create_tag("folded", invisible=True)
         self._regions = []
@@ -248,7 +248,10 @@ class TomlPreview(Gtk.Box):
                 continue
             if text[0] == "+":
                 self._tag(buf, "insert", off, off + len(text))
-                self._tag(buf, "insert_mark", off, off + 1)
+                # Syntax tags stay applied but invisible: the insert tag
+                # outranks them (added later) and paints the whole line.
+                # _tag_content must keep running so _in_block tracks
+                # insertBlock spans across context lines.
                 self._tag_content(buf, text[1:], off + 1)
             elif text[0] == "-":
                 self._tag(buf, "delete", off, off + len(text))
@@ -446,7 +449,7 @@ class TomlPreview(Gtk.Box):
         table = buf.get_tag_table()
         for role in ("comment", "heading", "key", "string", "punct"):
             table.lookup(role).set_property("foreground", colors[role])
-        table.lookup("insert_mark").set_property("foreground", colors["insert"])
+        table.lookup("insert").set_property("foreground", colors["insert"])
         table.lookup("delete").set_property("foreground", colors["delete"])
         # paragraph-background paints the FULL line width, not just the text run
         table.lookup("insert").set_property(

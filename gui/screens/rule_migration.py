@@ -164,7 +164,6 @@ def _set_button_icon(button, names):
     for name in names:
         if theme.has_icon(name):
             button.set_image(Gtk.Image.new_from_icon_name(name, Gtk.IconSize.BUTTON))
-            button.set_always_show_image(True)
             button.set_image_position(Gtk.PositionType.LEFT)
             return
 

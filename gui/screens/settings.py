@@ -24,7 +24,6 @@ class SettingsDialog(Gtk.Dialog):
             tip="Close List Source; a flipped switch is already applied",
             icon="window-close-symbolic",
         )
-        close.set_always_show_image(True)
         close.set_can_default(True)
         self.add_action_widget(close, Gtk.ResponseType.CLOSE)
 

@@ -192,10 +192,6 @@ class RebuildPromptDialog(Gtk.Dialog):
             style="suggested-action",
             icon="preferences-system-symbolic",
         )
-        # decorate() leaves icon visibility to gtk-button-images; this prompt
-        # carries its meaning in the icons, so show them regardless of that option.
-        later.set_always_show_image(True)
-        run.set_always_show_image(True)
         later.set_can_default(True)
         run.set_can_default(True)
         self.add_action_widget(later, Gtk.ResponseType.CANCEL)
@@ -267,8 +263,6 @@ class UmoRemoveDialog(Gtk.Dialog):
             style="destructive-action",
             icon="edit-delete-symbolic",
         )
-        cancel.set_always_show_image(True)
-        remove.set_always_show_image(True)
         cancel.set_can_default(True)
         remove.set_can_default(True)
         self.add_action_widget(cancel, Gtk.ResponseType.CANCEL)
@@ -386,7 +380,6 @@ class NoCustomModsDialog(Gtk.Dialog):
             ),
             icon="window-close-symbolic",
         )
-        close.set_always_show_image(True)
         close.set_can_default(True)
         self.add_action_widget(close, Gtk.ResponseType.CANCEL)
         if offer:
@@ -396,7 +389,6 @@ class NoCustomModsDialog(Gtk.Dialog):
                 style="suggested-action",
                 icon="view-refresh-symbolic",
             )
-            update.set_always_show_image(True)
             update.set_can_default(True)
             self.add_action_widget(update, Gtk.ResponseType.OK)
 

@@ -1569,6 +1569,11 @@ class App:
                 # the anti-nag guard watches, so lift the silence explicitly.
                 self._migration_silence = False
                 self.maybe_offer_migration()
+            elif getattr(self, "_migration_deferred", False):
+                # The cold-cache offer waited for this scan; re-validate now
+                # that the custom side of the plugin index is known.
+                self._migration_deferred = False
+                self.maybe_offer_migration()
         else:
             self._finish_progress("Custom scan failed: " + payload)
         if explicit:
@@ -2127,6 +2132,11 @@ class App:
         if not self.model:
             return False
         if not self.session.sync_status().in_sync:
+            return False
+        # A cold cache knows only base plugins; unscanned custom lines are
+        # unknown, not missing, so the offer waits for the scan to land.
+        if not self.custom_lists.cache.get("scanned_at"):
+            self._migration_deferred = True
             return False
         fingerprint = self._pack_fingerprint()
         if fingerprint != getattr(self, "_pack_seen", None):

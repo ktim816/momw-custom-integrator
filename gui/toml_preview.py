@@ -198,8 +198,7 @@ class TomlPreview(Gtk.Box):
         self.view.connect("button-press-event", self._on_click)
         self.view.connect_after("draw", self._draw_fold_marks)
 
-        self._indent_handler = self.indent_combo.connect(
-            "changed", self._on_indent)
+        self.indent_combo.connect("changed", self._on_indent)
         self._scheme_handler = self.scheme_combo.connect(
             "changed", self._on_scheme)
         gtk_settings = Gtk.Settings.get_default()

@@ -18,3 +18,6 @@ AGENTS.md
 
 /openmw.cfg
 /momw-customizations.toml
+
+.qwen/
+gha-creds-*.json

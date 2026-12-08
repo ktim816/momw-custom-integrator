@@ -30,7 +30,6 @@ DATA_GLOB = "mlox_*" + DATA_SUFFIX
 MY_RULES_NAME = "mlox_my_rules.txt"
 DATA_FALLBACK_NAME = "mlox_data_path.d.txt"
 SHARED_RULE_NAMES = ("mlox_base.txt", "mlox_user.txt")
-DEFAULT_ORDER = ("mlox_base.txt", "mlox_user.txt", MY_RULES_NAME)
 DATA_DEFAULT_ORDER = ()
 SEED_NAMES = ("plugin-order.yml", "data-path-order.yml")
 

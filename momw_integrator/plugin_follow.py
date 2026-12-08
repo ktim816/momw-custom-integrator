@@ -61,28 +61,6 @@ def save_auto(names):
         pass
 
 
-def _under(home, rule):
-    """True when home is the blocked path itself or sits beneath it.
-
-    Deliberately one-directional, unlike pending.covering: a blocked child must
-    not mark its parent as blocked. The suffix case covers rules stored as a
-    relative fragment.
-    """
-    h, r = norm_key(home), norm_key(rule)
-    if not r:
-        return False
-    return h == r or h.startswith(r + "/") or h.endswith("/" + r)
-
-
-def reachable(home, active_paths):
-    h = norm_key(home)
-    for path in active_paths:
-        a = norm_key(path)
-        if a and (h == a or h.startswith(a + "/")):
-            return True
-    return False
-
-
 def _prefixes(key):
     """Component-aligned ancestors, including the key itself."""
     parts = key.split("/")

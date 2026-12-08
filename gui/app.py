@@ -1667,6 +1667,7 @@ class App:
         capture_log=False,
         log_check=None,
         on_bad=None,
+        verdict_alone=False,
     ):
         if self._job:
             self.say("A terminal job is already running.")
@@ -1694,7 +1695,8 @@ class App:
                 if not partial_ok and capture_log and log_check is not None and job is not None:
                     verdict = log_check(job.read_log())
             outcome, message = classify_outcome(
-                title, code, error, artifact_changed, partial_ok, verdict
+                title, code, error, artifact_changed, partial_ok, verdict,
+                verdict_alone=verdict_alone,
             )
             if outcome == "incomplete" and artifact:
                 message += " openmw.cfg was not rebuilt."
@@ -1815,7 +1817,9 @@ class App:
             self.umo_command("install", pack),
             lambda: self._after_umo(pack, pair),
             on_partial=lambda: freshness.tracker().poll(pack, self._pack_root(pack)),
+            capture_log=True,
             log_check=run_log.umo_current,
+            verdict_alone=True,
         )
 
     def _umo_install(self, pack):
@@ -1828,7 +1832,9 @@ class App:
             self.umo_command("install", pack),
             lambda: self._after_umo(pack, pair),
             on_partial=lambda: freshness.tracker().poll(pack, self._pack_root(pack)),
+            capture_log=True,
             log_check=run_log.umo_current,
+            verdict_alone=True,
             note="Without Nexus Premium, click Slow Download in every "
             "browser tab that opens.",
         )

@@ -383,7 +383,8 @@ class TerminalJob:
                 pass
 
 
-def classify_outcome(title, code, error, artifact_changed, partial_ok, verdict):
+def classify_outcome(title, code, error, artifact_changed, partial_ok, verdict,
+                     verdict_alone=False):
     """Decide a terminal job's outcome from exit code and artifact/log evidence.
 
     Returns (outcome, message); outcome is ok/warn/cancelled/fail/incomplete. The
@@ -401,7 +402,8 @@ def classify_outcome(title, code, error, artifact_changed, partial_ok, verdict):
     # upgrades to ok solely when the artifact was actually produced. A rewritten
     # cfg alone is not success - the tooling runs after the write - so an empty
     # verdict with a changed artifact stays a failure, never a warning.
-    if verdict and artifact_changed:
+    # umo writes nothing when every mod is current, so its verdict needs no artifact.
+    if verdict and (artifact_changed or verdict_alone):
         return "ok", title + ": " + verdict
     if partial_ok:
         return "warn", title + ": completed with warnings (%s)." % detail

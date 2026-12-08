@@ -78,12 +78,12 @@ the MOMW tools directory, and the MLOX/order directories.
 
 ## Where data lives
 
-| Data | Location |
-| --- | --- |
-| Customizations | `~/.config/openmw/momw-customizations.toml` |
-| OpenMW config | `~/.config/openmw/openmw.cfg` |
-| Settings, caches, per-pack state | `~/.config/momw-custom-integrator/` |
-| MLOX rules / order YAMLs | wherever you point the app |
+| Data                             | Location                                    |
+| -------------------------------- | ------------------------------------------- |
+| Customizations                   | `~/.config/openmw/momw-customizations.toml` |
+| OpenMW config                    | `~/.config/openmw/openmw.cfg`               |
+| Settings, caches, per-pack state | `~/.config/momw-custom-integrator/`         |
+| MLOX rules / order YAMLs         | wherever you point the app                  |
 
 ## License
 

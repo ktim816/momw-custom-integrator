@@ -42,7 +42,8 @@ _INDENT_LABELS = (("2", "2 spaces"), ("4", "4 spaces"), ("8", "8 spaces"),
 
 _KEY = re.compile(r"([A-Za-z0-9_.-]+)\s*=")
 _STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
-_SCAN = re.compile(r'"(?:[^"\\]|\\.)*"|[\[\],=]|#')
+_LITERAL = re.compile(r"'[^']*'")
+_SCAN = re.compile(r'"(?:[^"\\]|\\.)*"|\'[^\']*\'|[\[\],=]|#')
 
 
 def _hex(r, g, b):
@@ -80,7 +81,7 @@ class TomlPreview(Gtk.Box):
         self.app = app
         self.result = result
         self.settings = app.settings
-        self._in_block = False
+        self._in_block = ""
         self._theme_handler = None
 
         prefs = self.settings.toml_preview()
@@ -237,7 +238,7 @@ class TomlPreview(Gtk.Box):
                     out.append(("+" if j in generated else " ") + result_lines[j])
         buf = self.view.get_buffer()
         buf.set_text("".join(out))
-        self._in_block = False
+        self._in_block = ""
         for i in range(buf.get_line_count()):
             start = buf.get_iter_at_line(i)
             end = start.copy()
@@ -390,12 +391,12 @@ class TomlPreview(Gtk.Box):
     def _tag_content(self, buf, text, off):
         """Syntax tags for one TOML line; offset is its buffer position."""
         if self._in_block:
-            close = text.find('"""')
+            close = text.find(self._in_block)
             if close == -1:
                 self._tag(buf, "string", off, off + len(text))
                 return
             self._tag(buf, "string", off, off + close + 3)
-            self._in_block = False
+            self._in_block = ""
             self._tag_content(buf, text[close + 3:], off + close + 3)
             return
         stripped = text.lstrip()
@@ -420,13 +421,27 @@ class TomlPreview(Gtk.Box):
         self._tag_scan(buf, text, off)
 
     def _tag_value(self, buf, text, vs, off):
+        # _KEY ends at '=', so the value may start after spaces or a tab
+        while vs < len(text) and text[vs] in " \t":
+            vs += 1
         value = text[vs:]
-        if value.startswith('"""'):
-            self._tag(buf, "string", off + vs, off + vs + 3)
-            self._in_block = True
-            self._tag(buf, "string", off + vs + 3, off + len(text))
+        if value.startswith(('"""', "'''")):
+            delim = value[:3]
+            close = text.find(delim, vs + 3)
+            if close == -1:
+                self._tag(buf, "string", off + vs, off + vs + 3)
+                self._in_block = delim
+                self._tag(buf, "string", off + vs + 3, off + len(text))
+            else:
+                # triple-quoted string closed on its own line
+                self._tag(buf, "string", off + vs, off + close + 3)
+                self._tag_content(buf, text[close + 3:], off + close + 3)
         elif value.startswith('"'):
             m = _STRING.match(text, vs)
+            end = m.end() if m else len(text)
+            self._tag(buf, "string", off + vs, off + end)
+        elif value.startswith("'"):
+            m = _LITERAL.match(text, vs)
             end = m.end() if m else len(text)
             self._tag(buf, "string", off + vs, off + end)
         elif value.startswith("["):
@@ -439,7 +454,7 @@ class TomlPreview(Gtk.Box):
             if tok.startswith("#"):
                 self._tag(buf, "comment", off + m.start(), off + len(text))
                 break
-            role = "string" if tok.startswith('"') else "punct"
+            role = "string" if tok[0] in ('"', "'") else "punct"
             self._tag(buf, role, off + m.start(), off + m.end())
 
     # ---- live restyle ----

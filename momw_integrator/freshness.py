@@ -281,9 +281,6 @@ class Freshness:
         if name and root:
             self._watched[name] = str(root)
 
-    def unwatch(self, name):
-        self._watched.pop(name, None)
-
     def poll_watched(self):
         hits = []
         for name, root in list(self._watched.items()):
@@ -299,8 +296,3 @@ _TRACKER = Freshness()
 def tracker():
     """Shared instance, so any screen can ask without a handle on the app."""
     return _TRACKER
-
-
-def mark_many(items):
-    for name, root in items:
-        _TRACKER.mark(name, root)

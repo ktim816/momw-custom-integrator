@@ -5,7 +5,9 @@ build_toml the pipeline ran, and Apply writes result.toml verbatim. Owner
 decisions (12-08, replace the brief's hunk-only unified diff): render in .diff
 format but with FULL context - the entire result file is visible, every line
 prefixed (" " untouched, "+" generated, "-" removed base line), and no --- /
-+++ / @@ service headers. The "+" marks are STRUCTURAL (the auto insert
++++ / @@ service headers. The mark owns a column with one equal space on
+each side (owner 12-08, GitLab look); stripping the three-char prefix yields
+the exact file bytes. The "+" marks are STRUCTURAL (the auto insert
 section plus the removal-array items the generation writes), so they survive
 an idempotent re-sort whose base already equals the result. Whitespace-only
 changes are NOT diff events (owner 12-08): lines match left-stripped, so an
@@ -17,8 +19,11 @@ the band hue so insertions mirror removals (owner 12-08). Syntax
 colours come from momw_integrator.syntax_schemes (role -> colour data); the
 offered family follows the MEASURED theme luminance, never the theme name.
 Both selects persist through Settings (settings.json); first-run default is 2.
-The editor chrome (read-only view, built-in line-number gutter) is
-GtkSourceView 3 - owner 12-08 lifted the brief's no-new-dependency ban for it;
+The editor chrome (read-only view, GitLab-style dual old/new diff-number
+gutter: "-" rows carry only the old number, truly new "+" rows only the new
+one, context rows both; a structural "+" on an unchanged line keeps both -
+numbers follow the true diff, not the mark; owner 12-08) is GtkSourceView 3 -
+owner 12-08 lifted the brief's no-new-dependency ban for it;
 packaging declares gir1.2-gtksource-3.0 / builds the gtksourceview module.
 """
 
@@ -30,7 +35,8 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GtkSource", "3.0")
-from gi.repository import Gdk, GLib, Gtk, GtkSource  # noqa: E402
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Gdk, GLib, Gtk, GtkSource, PangoCairo  # noqa: E402
 
 from gui.widgets import dim, scrolled  # noqa: E402
 from momw_integrator import syntax_schemes as syn  # noqa: E402
@@ -60,7 +66,13 @@ def line_body(buf, i):
     en = it.copy()
     en.forward_to_line_end()
     t = buf.get_text(it, en, False)
-    return t[1:] if t[:1] in (" ", "+", "-") else t
+    return t[3:] if t[1:2] in (" ", "+", "-") else t
+
+
+def _rgb(hexstr):
+    c = Gdk.RGBA()
+    c.parse(hexstr)
+    return (c.red, c.green, c.blue)
 
 
 def _band(base, hue_hex, fraction):
@@ -71,6 +83,48 @@ def _band(base, hue_hex, fraction):
         base.green + (hue.green - base.green) * fraction,
         base.blue + (hue.blue - base.blue) * fraction,
     )
+
+
+class _DiffNumberColumn(GtkSource.GutterRenderer):
+    """One old/new diff-number column, GitLab style (owner 12-08).
+
+    GutterRendererText never refreshes its size from query-data markup in
+    GtkSourceView 3, so the column draws itself and owns its width.
+    """
+
+    def __init__(self, preview, slot):
+        super().__init__()
+        self._preview = preview
+        self._slot = slot
+        self.set_padding(4, 0)
+        self.set_alignment_mode(GtkSource.GutterRendererAlignmentMode.CELL)
+
+    def do_draw(self, cr, background_area, cell_area, start, _end, _state):
+        p = self._preview
+        line = start.get_line()
+        nums = p._numbers[line] if line < len(p._numbers) else (0, 0)
+        mark_it = start.copy()
+        mark_it.forward_char()
+        prefix = mark_it.get_char()
+        style = p._gutter_style
+        if prefix in ("-", "+"):
+            cr.set_source_rgb(*_rgb(
+                style["delete_band" if prefix == "-" else "insert_band"]))
+            cr.rectangle(background_area.x, background_area.y,
+                         background_area.width, background_area.height)
+            cr.fill()
+        num = nums[self._slot]
+        if not num:
+            return
+        hue = style["context"]
+        if prefix in ("-", "+"):
+            hue = style["delete" if prefix == "-" else "insert"]
+        layout = p.view.create_pango_layout(str(num))
+        w, h = layout.get_pixel_size()
+        cr.set_source_rgb(*_rgb(hue))
+        cr.move_to(cell_area.x + cell_area.width - w,
+                   cell_area.y + (cell_area.height - h) // 2)
+        PangoCairo.show_layout(cr, layout)
 
 
 class TomlPreview(Gtk.Box):
@@ -113,7 +167,17 @@ class TomlPreview(Gtk.Box):
         self.pack_start(row, False, False, 0)
 
         self.view = GtkSource.View()
-        self.view.set_show_line_numbers(True)
+        # Owner 12-08: GitLab-style dual numbers (old | new), not the
+        # built-in single counter over the merged buffer.
+        self._numbers = []
+        self._digits = 1
+        self._gutter_style = {}
+        gutter = self.view.get_gutter(Gtk.TextWindowType.LEFT)
+        self._num_columns = []
+        for slot in (0, 1):
+            col = _DiffNumberColumn(self, slot)
+            gutter.insert(col, slot)
+            self._num_columns.append(col)
         # Owner 12-08: a tab renders as wide as 2 spaces, not the Pango
         # default 8 (2 tabs must not read as 8 tabs).
         self.view.set_tab_width(2)
@@ -169,6 +233,13 @@ class TomlPreview(Gtk.Box):
         if not found:
             raise RuntimeError("theme token undefined: theme_base_color")
         return base
+
+    def _gutter_base_color(self):
+        ctx = Gtk.StyleContext()
+        found, bg = ctx.lookup_color("theme_bg_color")
+        if not found:
+            raise RuntimeError("theme token undefined: theme_bg_color")
+        return bg
 
     def _fill_schemes(self):
         fam = self._family()
@@ -230,12 +301,22 @@ class TomlPreview(Gtk.Box):
             None, [l.lstrip() for l in base_lines],
             [l.lstrip() for l in result_lines], autojunk=False)
         out = []
+        numbers = []
         for tag, i1, i2, j1, j2 in matcher.get_opcodes():
             if tag in ("delete", "replace"):
-                out.extend("-" + l for l in base_lines[i1:i2])
+                for i in range(i1, i2):
+                    out.append(" - " + base_lines[i])
+                    numbers.append((i + 1, 0))
             if tag != "delete":
                 for j in range(j1, j2):
-                    out.append(("+" if j in generated else " ") + result_lines[j])
+                    out.append(" " + ("+" if j in generated else " ")
+                               + " " + result_lines[j])
+                    numbers.append((i1 + j - j1 + 1 if tag == "equal" else 0,
+                                    j + 1))
+        self._numbers = numbers
+        self._digits = max(len(str(len(base_lines))),
+                           len(str(len(result_lines))), 1)
+        self._sync_gutter_size()
         buf = self.view.get_buffer()
         buf.set_text("".join(out))
         self._in_block = ""
@@ -247,19 +328,25 @@ class TomlPreview(Gtk.Box):
             off = start.get_offset()
             if not text:
                 continue
-            if text[0] == "+":
+            if text[1] == "+":
                 self._tag(buf, "insert", off, off + len(text))
                 # Syntax tags stay applied but invisible: the insert tag
                 # outranks them (added later) and paints the whole line.
                 # _tag_content must keep running so _in_block tracks
                 # insertBlock spans across context lines.
-                self._tag_content(buf, text[1:], off + 1)
-            elif text[0] == "-":
+                self._tag_content(buf, text[3:], off + 3)
+            elif text[1] == "-":
                 self._tag(buf, "delete", off, off + len(text))
             else:
-                self._tag_content(buf, text[1:], off + 1)
+                self._tag_content(buf, text[3:], off + 3)
         self._regions = self._fold_regions()
         self._apply_folds()
+
+    def _sync_gutter_size(self):
+        width = self.view.create_pango_layout("0" * self._digits).get_pixel_size()[0]
+        for col in self._num_columns:
+            col.set_size(width)
+            col.queue_draw()
 
     # ---- folding (view-only; buffer bytes never change) ----
     def _fold_regions(self):
@@ -367,13 +454,13 @@ class TomlPreview(Gtk.Box):
             en = it.copy()
             en.forward_to_line_end()
             t = buf.get_text(it, en, False)
-            if t[:1] not in (" ", "+") or t[1:].strip() != "[[Customizations]]":
+            if t[1:2] not in (" ", "+") or t[1:].strip() != "[[Customizations]]":
                 continue
             it2 = buf.get_iter_at_line(i + 1)
             en2 = it2.copy()
             en2.forward_to_line_end()
             t2 = buf.get_text(it2, en2, False)
-            body = t2[1:] if t2[:1] in (" ", "+", "-") else t2
+            body = t2[3:] if t2[1:2] in (" ", "+", "-") else t2
             m = re.match(r"\s*listName\s*=\s*[\"']([^\"']+)", body)
             if m and m.group(1) == name:
                 # scroll_to_iter leaves an already-visible iter in place; the
@@ -467,12 +554,25 @@ class TomlPreview(Gtk.Box):
         table.lookup("insert").set_property("foreground", colors["insert"])
         table.lookup("delete").set_property("foreground", colors["delete"])
         # paragraph-background paints the FULL line width, not just the text run
+        base = self._base_color()
         table.lookup("insert").set_property(
             "paragraph-background",
-            _band(self._base_color(), colors["insert"], syn.BAND_MIX))
+            _band(base, colors["insert"], syn.BAND_MIX))
         table.lookup("delete").set_property(
             "paragraph-background",
-            _band(self._base_color(), colors["delete"], syn.BAND_MIX))
+            _band(base, colors["delete"], syn.BAND_MIX))
+        self._gutter_style = {
+            "context": colors["comment"],
+            "delete": colors["delete"],
+            "insert": colors["insert"],
+            # The gutter paints theme_bg_color, not theme_base_color: mixing
+            # the band from the text base would leave the tint invisible.
+            "delete_band": _band(self._gutter_base_color(),
+                                 colors["delete"], syn.BAND_MIX),
+            "insert_band": _band(self._gutter_base_color(),
+                                 colors["insert"], syn.BAND_MIX),
+        }
+        self._sync_gutter_size()
 
     # ---- select / theme handlers ----
     def _on_indent(self, combo):

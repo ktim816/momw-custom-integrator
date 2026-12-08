@@ -185,7 +185,6 @@ class TerminalJob:
         self._lock = None
         self._started_path = None
         self._started = False
-        self._poll = None
         self._proc = None
         self._reap_tries = 0
 
@@ -260,12 +259,11 @@ class TerminalJob:
         except OSError as exc:
             GLib.idle_add(self._finish, 126, str(exc))
             return False
-        self._poll = GLib.timeout_add(400, self._check)
+        GLib.timeout_add(400, self._check)
         return True
 
     def _check(self):
         if self.cancelled:
-            self._poll = None
             # Finish, not merely clean up: on_finish is what closes the progress
             # dialog and clears the busy state. Skipping it left the modal open and
             # made every later run report a job already in progress.
@@ -293,7 +291,6 @@ class TerminalJob:
         raw = self._read_status()
         if raw:
             return self._consume(raw)
-        self._poll = None
         self._finish(None, "")
         return False
 
@@ -304,7 +301,6 @@ class TerminalJob:
             return ""
 
     def _consume(self, raw):
-        self._poll = None
         if raw == "interrupted":
             self._finish(None, "")
         else:

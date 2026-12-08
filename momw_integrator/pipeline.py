@@ -268,6 +268,19 @@ def tail_anchor(base_list, base_set, absent, lower=False):
     return last
 
 
+def _sim_tail_grouped(grouped, last_anchor, sim_base):
+    """Preview-only: trailing OFF rows render before the tail insert group."""
+    if last_anchor is None or not sim_base or sim_base[-1] == last_anchor:
+        return grouped
+    items = grouped.get(("after", last_anchor))
+    if not items:
+        return grouped
+    retargeted = dict(grouped)
+    del retargeted[("after", last_anchor)]
+    retargeted.setdefault(("after", sim_base[-1]), []).extend(items)
+    return retargeted
+
+
 def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
                    custom_plugins_list, custom_data_list, base_content_raw,
                    progress=None):
@@ -462,9 +475,18 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     report(0.93, "Simulating result")
     # The preview keeps removed entries visible (MergeDialog labels them OFF); only
     # hard [NearEnd] entries are stripped here and re-added by the insert groups.
-    sim_data = apply_inserts_to_base([p for p in base_data_raw if p not in data_hard], grouped_data)
+    sim_base_data = [p for p in base_data_raw if p not in data_hard]
+    sim_base_plugins = [
+        p for p in base_content_raw if p.lower() not in plugin_hard_lower
+    ]
+    sim_data = apply_inserts_to_base(
+        sim_base_data, _sim_tail_grouped(grouped_data, last_base, sim_base_data)
+    )
     sim_data, _ = apply_replacements(sim_data, replace_map)
-    sim_plugins = apply_inserts_to_base([p for p in base_content_raw if p.lower() not in plugin_hard_lower], grouped_plugins)
+    sim_plugins = apply_inserts_to_base(
+        sim_base_plugins,
+        _sim_tail_grouped(grouped_plugins, last_plugin, sim_base_plugins),
+    )
 
     total = sum(len(v) for v in grouped_data.values()) + sum(
         len(v) for v in grouped_plugins.values()

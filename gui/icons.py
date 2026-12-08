@@ -27,7 +27,6 @@ ICON_BY_LABEL = {
     "List Source: Release": "network-server-symbolic",
     "Check for updates": "view-refresh-symbolic",
     "Update": "software-update-available-symbolic",
-    "Downgrade": "go-down-symbolic",
     "Download & Install": "folder-download-symbolic",
     "Fetch & Install": "folder-download-symbolic",
     "Install": "folder-download-symbolic",

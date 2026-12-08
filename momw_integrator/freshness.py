@@ -220,7 +220,7 @@ class Freshness:
     def invalidate(self, name):
         """Content changed: owe an unattempted rebuild on EVERY site (brief 35).
 
-        Update/Downgrade/Remove call this; a site switch never does. An existing
+        Update/Remove call this; a site switch never does. An existing
         record keeps its delta and only resets the attempt flag.
         """
         if not name:

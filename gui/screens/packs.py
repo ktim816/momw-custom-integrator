@@ -29,13 +29,13 @@ SYNC_SUFFIX = (
     "unblocks Apply, Adapt and Sort."
 )
 VERSION_DEBT_TIP = (
-    "Run Update/Downgrade on the pack card first: the active site's "
+    "Run Update on the pack card first: the active site's "
     "(version, items) pair differs from the recorded one. The disk must "
     "match the site before Refresh Baseline or Rebuild Config."
 )
 VERSION_UNKNOWN_TIP = (
     "The active site's version pair is unknown - nothing valid is cached. "
-    "Run Check for updates, then Update/Downgrade on the pack card."
+    "Run Check for updates, then Update on the pack card."
 )
 CHECKING_VERSION_TIP = "Checking version..."
 OPENMW_BLOCK_TIP = "The beta site requires a newer OpenMW - see the bar above."
@@ -673,10 +673,12 @@ class PacksScreen(Gtk.Box):
         acts.set_margin_top(SECTION_GAP)
         if ml.installed:
             # Per-pack verdict (brief 21): updating one pack must not mark another
-            # Up to date. One pair rule on both sites (brief 27): Up to date only
-            # when the remote pair is complete and equals the stamp; an unknown
-            # remote offers Update, never a claim of currency. The badge tells
-            # not-requested and fetching apart from a real failure (brief 29).
+            # Up to date. One pair rule on both sites (brief 27): Up to date when
+            # the remote pair is complete and equals the stamp, or the remote
+            # version is older than the recorded one (umo never downgrades, owner
+            # 12-08); an unknown remote offers Update, never a claim of currency.
+            # The badge tells not-requested and fetching apart from a real failure
+            # (brief 29).
             info = momw_api.update_status(ml.name, cached_only=True)
             known = (
                 bool(info.get("remote"))
@@ -685,12 +687,24 @@ class PacksScreen(Gtk.Box):
             )
             if known and not info.get("available"):
                 done = dim("Up to date")
-                done.set_tooltip_text(
-                    "Installed list version %s matches the site's version and "
-                    "item count. Check for updates fetches it again and reopens "
-                    "Update if either changes." % (info.get("local") or "?")
-                    + self._stale_note(ml.name)
-                )
+                local = momw_api.recorded_version(ml.name)
+                if local and momw_api.version_key(info["remote"]) < momw_api.version_key(
+                    local
+                ):
+                    done.set_tooltip_text(
+                        "The installed version %s is newer than the active "
+                        "site's %s. umo only updates, never downgrades, so "
+                        "the pack counts as up to date."
+                        % (local, info["remote"])
+                        + self._stale_note(ml.name)
+                    )
+                else:
+                    done.set_tooltip_text(
+                        "Installed list version %s matches the site's version and "
+                        "item count. Check for updates fetches it again and reopens "
+                        "Update if either changes." % (info.get("local") or "?")
+                        + self._stale_note(ml.name)
+                    )
                 acts.pack_start(done, False, False, 0)
             else:
                 tip = "Review umo flags, then Run"
@@ -698,24 +712,9 @@ class PacksScreen(Gtk.Box):
                     reason = self._version_failure(ml.name, info)
                     if reason:
                         tip = "Site version unknown (%s). %s" % (reason, tip)
-                label = "Update"
-                local = momw_api.recorded_version(ml.name)
-                if (
-                    known
-                    and local
-                    and momw_api.version_key(info["remote"])
-                    < momw_api.version_key(local)
-                ):
-                    label = "Downgrade"
-                    tip = (
-                        "The active site's version is older than the recorded "
-                        "one. umo install does not remove mods that left the "
-                        "list: their folders stay on disk. umo vacuum, run in a "
-                        "terminal, removes extracted mods no list uses. " + tip
-                    )
                 acts.pack_start(
                     button(
-                        label,
+                        "Update",
                         lambda *_: self.app.update_pack(ml.name),
                         tip=tip,
                     ),

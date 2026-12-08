@@ -721,13 +721,13 @@ class App:
             return True
         if verdict == "debt":
             self.say(
-                "%s blocked: run Update/Downgrade on the %s card first - the "
+                "%s blocked: run Update on the %s card first - the "
                 "site's version pair differs from the recorded one." % (action, pack)
             )
         else:
             self.say(
                 "%s blocked: the %s version pair is unknown - run Check for "
-                "updates, then Update/Downgrade on the card." % (action, pack)
+                "updates, then Update on the card." % (action, pack)
             )
         return False
 
@@ -1775,7 +1775,7 @@ class App:
 
         rule_paths.ensure_pack_rules(pack)
         freshness.tracker().poll(pack, self._pack_root(pack))
-        # Update/Downgrade changed the disk: invalidate this pack's baseline and
+        # Update changed the disk: invalidate this pack's baseline and
         # rebuild debt for EVERY site, not just the active one (brief 35).
         freshness.tracker().invalidate(pack)
         baseline_store.invalidate(pack)

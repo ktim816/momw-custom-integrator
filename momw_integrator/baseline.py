@@ -98,7 +98,7 @@ def load(pack):
 
 
 def invalidate(pack):
-    """Content changed (Update/Downgrade/Remove): drop EVERY site's baseline.
+    """Content changed (Update/Remove): drop EVERY site's baseline.
 
     The disk moved, so no site's captured base order can be trusted. A site
     switch never calls this; only a content change does (brief 35).

@@ -413,11 +413,11 @@ def foreign_stamped_packs():
 
 
 def recorded_version(pack):
-    """The version the direction LABEL compares the active site against.
+    """The version the older-than-installed check ranks the site against.
 
     The active site's stamp wins; a pack stamped only on the other site
-    compares against that stamp, so a switch reads Downgrade/Update rather
-    than an unqualified Update. Availability stays the pair rule's business.
+    compares against that stamp, so a switch to an older branch still reads
+    Up to date. The pair rule keeps deciding everything else.
     """
     stamp = installed_version(pack)
     if stamp is None:
@@ -430,7 +430,7 @@ def recorded_version(pack):
 
 
 def version_key(text):
-    """Numeric order of a dotted version, for the direction label only."""
+    """Numeric order of a dotted version, for the older-than-installed check."""
     return tuple(int(x) for x in re.findall(r"\d+", str(text or "")))
 
 
@@ -438,10 +438,14 @@ def update_status(pack=None, force=False, cached_only=False):
     """Per-pack verdict under the ONE pair rule, identical on both sites.
 
     available = the remote pair is complete AND differs from the recorded
-    stamp; growth and shrinkage of the item count both trigger. No stamp means
-    unknown, so Update is offered. A parse or fetch failure is never available
-    and never Up to date: error carries the reason for the warn state. mode is
-    informational only and decides nothing.
+    stamp AND is not older than the recorded version; growth and shrinkage of
+    the item count both trigger at the same version. An older remote reads Up
+    to date: umo only updates, never downgrades (owner 12-08). The version
+    comparison uses recorded_version, so a pack stamped only on the other
+    site still reads Up to date after a switch to an older branch. No stamp
+    means unknown, so Update is offered. A parse or fetch failure is never
+    available and never Up to date: error carries the reason for the warn
+    state. mode is informational only and decides nothing.
     """
     remote = (
         list_version(pack, force=force, cached_only=cached_only)
@@ -457,8 +461,12 @@ def update_status(pack=None, force=False, cached_only=False):
     items = remote.get("items")
     error = remote.get("error") or ""
     known = bool(got) and items is not None and not error
+    recorded = recorded_version(pack) if pack else ""
+    older = known and recorded and version_key(got) < version_key(recorded)
     return {
-        "available": known and stamp != {"version": got, "items": items},
+        "available": (
+            known and not older and stamp != {"version": got, "items": items}
+        ),
         "local": local,
         "remote": got,
         "items": items,
@@ -471,11 +479,12 @@ def update_status(pack=None, force=False, cached_only=False):
 def version_verdict(pack):
     """Up-to-date precondition for navigation and every configurator run.
 
-    clean = the known remote pair equals the stamp; debt = the pair inequality
-    fires (numeric version order never decides here); unknown = no valid cached
-    pair at all. The cached-only read decides by the cache even when a fresh
-    fetch failed: a network failure never erases a valid pair, and UNKNOWN
-    means absence, not a failed attempt over good data.
+    clean = the known remote pair equals the stamp, or the remote version is
+    older than the recorded one (umo never downgrades); debt = the pair
+    inequality fires otherwise; unknown = no valid cached pair at all. The
+    cached-only read decides by the cache even when a fresh fetch failed: a
+    network failure never erases a valid pair, and UNKNOWN means absence, not
+    a failed attempt over good data.
     """
     if not pack:
         return "clean"

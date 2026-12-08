@@ -9,7 +9,6 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import rule_paths
 from .config import GITLAB_DATA
 
 MLOX_SOURCES = (
@@ -80,18 +79,3 @@ def pull(group, dest_dir, progress=None):
             if progress:
                 progress(index + 1, total, name)
     return all(r[1] for r in results), results
-
-
-def update_rules():
-    """CLI helper: pull both groups into the configured directories."""
-    ok_all = True
-    for group, target in (
-        ("mlox", rule_paths.mlox_dir()),
-        ("seeds", rule_paths.order_dir()),
-    ):
-        print("Pulling %s into %s" % (LABELS[group], target))
-        ok, results = pull(group, target)
-        for name, good, detail in results:
-            print("  %s %s: %s" % ("OK  " if good else "FAIL", name, detail))
-        ok_all = ok_all and ok
-    return ok_all

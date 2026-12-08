@@ -283,15 +283,3 @@ def label_chain(node):
         labels.append(node.label)
         node = node.parent
     return "/".join(reversed(labels))
-
-
-def unrepresented_rules(rules, nodes):
-    keys = [n.key for n in nodes if not n.synthetic and not n.locked]
-    out = []
-    for rule in rules:
-        nr = norm_key(rule)
-        if not nr:
-            continue
-        if not any(k == nr or k.startswith(nr + "/") for k in keys):
-            out.append(rule)
-    return out

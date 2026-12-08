@@ -95,26 +95,6 @@ def find_tools_pack():
     return ""
 
 
-def locate_binary(tools_dir, *names):
-    """Search the tools pack only. Never falls back to PATH."""
-    if tools_dir and Path(tools_dir).is_dir():
-        root = Path(tools_dir)
-        for name in names:
-            for cand in (root / name, root / "bin" / name):
-                if cand.is_file() and os.access(cand, os.X_OK):
-                    return str(cand)
-        for dirpath, dirnames, filenames in os.walk(root):
-            if len(Path(dirpath).relative_to(root).parts) > 3:
-                dirnames[:] = []
-            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
-            for name in names:
-                if name in filenames:
-                    p = Path(dirpath) / name
-                    if os.access(p, os.X_OK):
-                        return str(p)
-    return ""
-
-
 def guess_mwmods(cfg_data):
     for p in cfg_data:
         parts = Path(p).parts

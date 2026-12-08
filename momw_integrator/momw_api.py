@@ -399,19 +399,6 @@ def mark_installed(pack, pair=None):
     return stamps[pack]
 
 
-def foreign_stamped_packs():
-    """Packs stamped on the OTHER site with no stamp on the active one.
-
-    A site switch owes these a fresh baseline; a pack with no stamp at all
-    is unknown, not foreign, and owes nothing here.
-    """
-    book = _stamp_book(_read_cache())
-    site = site_mode()
-    other = "release" if site == "beta" else "beta"
-    active = book.get(site) or {}
-    return sorted(p for p in (book.get(other) or {}) if p not in active)
-
-
 def recorded_version(pack):
     """The version the older-than-installed check ranks the site against.
 
@@ -551,14 +538,6 @@ def _fingerprint(mods):
 
 
 # ---------- names and descriptions from the lists page ----------
-def _cells(row_html):
-    out = []
-    for cell in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row_html, re.S | re.I):
-        text = html.unescape(re.sub(r"<[^>]+>", " ", cell))
-        out.append(" ".join(text.split()))
-    return out
-
-
 def _text(fragment):
     """Strip inline markup and entities from a page fragment."""
     return html.unescape(re.sub(r"<[^>]+>", "", fragment or "")).strip()
@@ -649,17 +628,6 @@ def _meta_from_body(body):
     return out
 
 
-def page_meta(base=None, force=False):
-    """slug -> {name, description, mod_count} from the lists index.
-
-    One 11 KB document carries every field the pack cards show. Zero parsed
-    rows is a FAILURE, never an empty catalog, and so is a row count that
-    disagrees with the title rows the page declares: both raise ApiError so
-    the loading state keeps the reason and Retry.
-    """
-    return _lists_page(base=_base(base), force=force)[0]
-
-
 def refresh_catalog(seeds, base=None, force=False, progress=None):
     """Build the catalog from the index alone; heavy payloads only as a fallback.
 
@@ -747,11 +715,6 @@ def catalog(base=None):
     """Cached catalog only, never touches the network."""
     entry = _read_cache().get(catalog_key(base)) or {}
     return entry.get("entries") or {}
-
-
-def catalog_age(base=None):
-    entry = _read_cache().get(catalog_key(base)) or {}
-    return time.time() - entry.get("at", 0) if entry.get("at") else None
 
 
 def required_version(base=None):

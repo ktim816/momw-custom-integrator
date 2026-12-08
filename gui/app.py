@@ -2181,11 +2181,20 @@ class App:
         if not decisions:
             self.say("Nothing to adapt.")
             return
-        toml = [d for d in decisions if d[0] != rule_migration.PATH_FIELD]
+        toml = [
+            d
+            for d in decisions
+            if d[0] not in (rule_migration.PATH_FIELD, rule_migration.INSERT_FIELD)
+        ]
         paths = [d for d in decisions if d[0] == rule_migration.PATH_FIELD]
+        inserts = [d for d in decisions if d[0] == rule_migration.INSERT_FIELD]
         if toml:
             rule_migration.apply(
                 self.settings["customizations"], toml, self.current_list()
+            )
+        if inserts:
+            rule_migration.apply_inserts(
+                self.settings["customizations"], inserts, self.current_list()
             )
         if paths:
             rule_migration.apply_paths(self.custom_lists, paths)

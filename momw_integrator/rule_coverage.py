@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass, field
 
 from . import baseline, rule_migration
+from .customizations import insert_tables, read_toml
 
 
 @dataclass
@@ -113,12 +114,18 @@ def rule_report(model, root, caches, force=False):
         return []
     base = m.get("base_paths") or []
     custom = m.get("custom_paths") or []
+    doc, _err = read_toml()
+    inserts = insert_tables(doc, m.get("name"))
     key = (
         root,
         len(base),
         len(custom),
         tuple(m["disk_remove_data"]),
         tuple(m["disk_remove_content"]),
+        tuple(
+            (t["form"], t["kind"], t["anchor"], tuple(t["lines"]))
+            for t in inserts
+        ),
     )
     cache = caches.rule_report
     if not force and cache is not None and cache[0] == key:
@@ -128,5 +135,7 @@ def rule_report(model, root, caches, force=False):
     index = caches.plugin_raw or {}
     report += rule_migration.analyze_content(m["disk_remove_content"], index)
     report += rule_migration.analyze_paths(custom)
+    if base:
+        report += rule_migration.analyze_inserts(inserts, index)
     caches.rule_report = (key, report)
     return report

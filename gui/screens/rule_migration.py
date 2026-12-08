@@ -22,6 +22,9 @@ PATH_PROBLEMS = {
     "missing": "point at a folder that is gone and will be forgotten",
     "empty": "point at an empty folder and will be forgotten",
 }
+INSERT_PROBLEMS = {
+    "missing": "name a folder or plugin that is gone and will be removed",
+}
 
 ACTIONS = {
     ("removeData", "needs_prefix"): ("add category", False),
@@ -32,6 +35,7 @@ ACTIONS = {
     ("data", "moved"): ("re-point", False),
     ("data", "missing"): ("forget", True),
     ("data", "empty"): ("forget", True),
+    ("insert", "missing"): ("remove line", True),
 }
 REASON_DETAILS = {
     ("removeData", "needs_prefix"): "bare folder name, category missing",
@@ -42,6 +46,7 @@ REASON_DETAILS = {
     ("data", "moved"): "folder was renamed",
     ("data", "missing"): "folder was deleted",
     ("data", "empty"): "folder is empty",
+    ("insert", "missing"): "data folder or plugin no longer on disk",
 }
 
 # The per-field tally line is gone: the group headings already carry those counts.
@@ -82,6 +87,7 @@ FIELD_ORDER = (
     ("removeData", DATA_PROBLEMS),
     ("removeContent", CONTENT_PROBLEMS),
     ("data", PATH_PROBLEMS),
+    ("insert", INSERT_PROBLEMS),
 )
 SKIP_ICONS = ("window-close-symbolic", "window-close", "process-stop-symbolic")
 APPLY_ICONS = ("document-save-symbolic", "document-save", "emblem-ok-symbolic")

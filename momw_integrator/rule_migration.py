@@ -14,16 +14,18 @@ confirmation dialog covers the whole Customizations section at once.
 """
 
 import os
+from pathlib import Path
 
 from .baseline import covering_keys, norm_rel, rel_keys
 from .custom_scan import PLUGIN_EXT
-from .customizations import collect_removes, read_toml
-from .text import norm_key, normalize_path_part
-from .toml_edit import set_removes
+from .customizations import collect_removes, insert_tables, read_toml
+from .text import expand_home, norm_key, normalize_path_part
+from .toml_edit import commit_toml, edit_inserts, set_removes
 
 DATA_FIELD = "removeData"
 CONTENT_FIELD = "removeContent"
 PATH_FIELD = "data"
+INSERT_FIELD = "insert"
 
 
 def _repair_candidate(path):
@@ -119,6 +121,50 @@ def analyze_paths(custom_paths):
                 "matches": [repair] if repair else [],
             }
         )
+    return out
+
+
+def analyze_inserts(inserts, index):
+    """Insert lines naming a folder or plugin that is gone from disk.
+
+    Path lines are checked against the disk, plugin lines against the same
+    index analyze_content uses. Blank, comment and template lines are skipped
+    but keep their ordinals, so apply can address the exact physical line.
+    """
+    from .preflight import _is_data_path
+
+    out = []
+    for table in inserts:
+        for line_ord, raw in enumerate(table["lines"]):
+            line = raw.strip()
+            if not line or line.startswith("#") or "{{" in line:
+                continue
+            if _is_data_path(line):
+                if os.path.isdir(expand_home(line)):
+                    continue
+            elif line.lower() in index:
+                continue
+            display = line
+            parts = [p for p in line.split(os.sep) if p]
+            for marker in ("umo", "custom"):
+                if marker in parts:
+                    rest = parts[parts.index(marker) + 1 :]
+                    if rest:
+                        display = os.path.join(*rest)
+                    break
+            out.append(
+                {
+                    "field": INSERT_FIELD,
+                    "rule": "%d:%d:%s" % (table["ordinal"], line_ord, raw),
+                    "value": raw,
+                    "display": display,
+                    "status": "missing",
+                    "proposal": "",
+                    "candidates": [],
+                    "counts": {},
+                    "matches": [],
+                }
+            )
     return out
 
 
@@ -297,6 +343,44 @@ def apply(toml_path, decisions, list_name=None):
     new_content = _rewrite(content, maps[CONTENT_FIELD])
     set_removes(toml_path, new_data, new_content, list_name)
     return new_data, new_content
+
+
+def apply_inserts(toml_path, decisions, list_name):
+    """Drop decided insert lines; a table left empty is deleted whole.
+
+    Each decision's rule is "block:line:raw text"; the text is re-verified
+    against a fresh parse, so a file that drifted since the report is left
+    untouched rather than edited at a guessed position.
+    """
+    doc, _err = read_toml()
+    tables = insert_tables(doc, list_name)
+    by_ord = {t["ordinal"]: t for t in tables}
+    removals = {}
+    for field, rule, new in decisions:
+        if field != INSERT_FIELD or new is not None:
+            continue
+        parts = str(rule).split(":", 2)
+        if len(parts) != 3:
+            continue
+        try:
+            block_ord, line_ord = int(parts[0]), int(parts[1])
+        except ValueError:
+            continue
+        table = by_ord.get(block_ord)
+        if table is None or line_ord >= len(table["lines"]):
+            continue
+        if table["lines"][line_ord] != parts[2]:
+            continue
+        removals.setdefault(block_ord, set()).add(line_ord)
+    if not removals:
+        return 0
+    p = Path(toml_path)
+    text = p.read_text("utf-8", errors="replace") if p.is_file() else ""
+    new_text = edit_inserts(text, list_name, tables, removals)
+    if new_text is None or new_text == text:
+        return 0
+    commit_toml(toml_path, new_text)
+    return sum(len(lines) for lines in removals.values())
 
 
 def survey_packs(doc, mods_dir):

@@ -49,6 +49,39 @@ def load_replace_map(list_name):
     return replace_map
 
 
+def insert_tables(doc, list_name):
+    """One pack's insert sub-tables in document order, both forms.
+
+    Unlike preflight.content_inserts, anchor-less tables are kept (unresolved
+    inserts carry a commented anchor) and blank/comment body lines keep their
+    ordinals, so text surgery can address the exact physical line.
+    """
+    out = []
+    for block in customizations(doc):
+        if block.get("listName") != list_name:
+            continue
+        for ordinal, ins in enumerate(block.get("insert") or []):
+            kind = "after" if "after" in ins else (
+                "before" if "before" in ins else None
+            )
+            if "insertBlock" in ins:
+                form, lines = "block", str(ins["insertBlock"]).splitlines()
+            elif isinstance(ins.get("insert"), str):
+                form, lines = "single", [ins["insert"]]
+            else:
+                form, lines = "other", []
+            out.append(
+                {
+                    "ordinal": ordinal,
+                    "form": form,
+                    "kind": kind,
+                    "anchor": ins.get(kind) if kind else None,
+                    "lines": lines,
+                }
+            )
+    return out
+
+
 def apply_replacements(paths, replace_map):
     """Simulate replace: source becomes dest at the same position."""
     result = []

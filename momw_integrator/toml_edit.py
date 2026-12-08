@@ -58,6 +58,81 @@ def set_removes(path, remove_data, remove_content, list_name):
     return text
 
 
+def edit_inserts(text, list_name, tables, removals):
+    """Remove chosen insert lines inside one pack's span; None = refuse.
+
+    tables is insert_tables(doc, list_name) parsed from the SAME text: the
+    ordinal, form and line-count guards keep the regex enumeration aligned
+    with the parse, and any drift refuses the whole edit. A single-item table
+    chosen at line 0, or a block whose body becomes whitespace-only, is deleted
+    whole (anchor and trailing blanks included). Every surviving byte is
+    preserved; insertBlock bodies are never re-indented.
+    """
+    from .toml_writer import _blocks
+
+    span = next((b for b in _blocks(text) if b[0] == list_name), None)
+    if span is None:
+        return None
+    _name, start, end = span
+    chunk = text[start:end]
+    heads = list(
+        re.finditer(
+            r"^\[\[Customizations\.(insert|replace|append)\]\][ \t]*$",
+            chunk,
+            re.M,
+        )
+    )
+    insert_heads = [m for m in heads if m.group(1) == "insert"]
+    if len(insert_heads) != len(tables):
+        return None
+    edits = []
+    for ordinal, chosen in removals.items():
+        if ordinal >= len(insert_heads):
+            return None
+        table = tables[ordinal]
+        m = insert_heads[ordinal]
+        region_start = m.start()
+        region_end = next(
+            (h.start() for h in heads if h.start() > m.start()), len(chunk)
+        )
+        region = chunk[region_start:region_end]
+        if table["form"] == "single":
+            if 0 in chosen:
+                edits.append((region_start, region_end, ""))
+            continue
+        if table["form"] != "block":
+            continue
+        open_m = re.search(r'^insertBlock[ \t]*=[ \t]*"""[ \t]*\n', region, re.M)
+        if open_m is None:
+            return None
+        close_m = re.search(r'^"""', region[open_m.end() :], re.M)
+        if close_m is None:
+            return None
+        body_start = open_m.end()
+        body_end = body_start + close_m.start()
+        body = region[body_start:body_end]
+        if body.splitlines() != table["lines"]:
+            return None
+        keepends = body.splitlines(keepends=True)
+        new_body = "".join(
+            line for i, line in enumerate(keepends) if i not in chosen
+        )
+        if not new_body.strip():
+            edits.append((region_start, region_end, ""))
+        else:
+            edits.append(
+                (region_start + body_start, region_start + body_end, new_body)
+            )
+    edits.sort(key=lambda e: e[0], reverse=True)
+    prev_start = len(chunk)
+    for s, e, repl in edits:
+        if e > prev_start:
+            return None
+        chunk = chunk[:s] + repl + chunk[e:]
+        prev_start = s
+    return text[:start] + chunk + text[end:]
+
+
 def commit_toml(path, new_text):
     """Back up the live file, then write the generated content."""
     p = Path(path)

@@ -1458,6 +1458,9 @@ class App:
 
     def _finish_custom_remove(self, targets, report_survivors):
         """Rescan like Update custom mods and owe the rebuild debt."""
+        # Removed mods can orphan their rules; offer Adapt once the rescan
+        # rebuilds the model, not before the disk walk confirms the removal.
+        self._adapt_after_scan = True
         self._after_custom_update()
         pack = self.current_list()
         if pack:
@@ -1565,6 +1568,12 @@ class App:
             if fresh_n or fresh_p:
                 note += " New: %d path(s), %d plugin(s)." % (fresh_n, fresh_p)
             self._finish_progress(note)
+            if getattr(self, "_adapt_after_scan", False):
+                self._adapt_after_scan = False
+                # A removal changes custom content, not the base fingerprint
+                # the anti-nag guard watches, so lift the silence explicitly.
+                self._migration_silence = False
+                self.maybe_offer_migration()
         else:
             self._finish_progress("Custom scan failed: " + payload)
         if explicit:

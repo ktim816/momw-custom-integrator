@@ -108,12 +108,12 @@ class _SwitchDialog(Gtk.Dialog):
 
     # ---------- catalog resolution: loader, fetch, deadline ----------
 
-    def _resolve(self, tool, command):
+    def _resolve(self, tool):
         """A resolved cache fills before show_all (no loader flash); a cold
         one shows the centered loader and fetches with the existing reader."""
         from momw_integrator import tool_flags
 
-        self._tool, self._command = tool, command
+        self._tool = tool
         if tool_flags.cached(tool) is None:
             self._start_fetch()
         else:
@@ -284,7 +284,7 @@ class UmoFlagsDialog(_SwitchDialog):
         self._locked = {"beta": beta_on}
         if beta_on:
             self._locked["sync"] = True
-        self._resolve("umo", "install")
+        self._resolve("umo")
         from gui.icons import decorate_dialog
 
         decorate_dialog(self)
@@ -388,7 +388,7 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
         super().__init__(app, pack, title, hint, run_label="Run")
         self.switches = {}
         self._locked = {"beta": bool(app.settings["use_beta_site"])}
-        self._resolve("configurator", "config")
+        self._resolve("configurator")
         from gui.icons import decorate_dialog
 
         decorate_dialog(self)

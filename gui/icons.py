@@ -116,14 +116,6 @@ def enabled():
     return bool(settings.get_property("gtk-button-images"))
 
 
-def menu_images_enabled():
-    """Current menu-icon setting, the counterpart of enabled()."""
-    settings = Gtk.Settings.get_default()
-    if settings is None:
-        return False
-    return bool(settings.get_property("gtk-menu-images"))
-
-
 def _normalise(label):
     """Tolerate mnemonic underscores and a trailing ellipsis in labels."""
     return (label or "").replace("_", "").replace("\u2026", "").strip()

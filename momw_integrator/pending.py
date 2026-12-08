@@ -28,8 +28,6 @@ from .display_tree import TRANSPARENT
 from .text import norm_key, normalize_path_part
 
 KINDS = ("remove_data", "remove_content", "custom_paths", "custom_plugins")
-TOML_KINDS = ("remove_data", "remove_content")
-CUSTOM_KINDS = ("custom_paths", "custom_plugins")
 PREFIX_KINDS = ("remove_data",)
 PATH_KINDS = ("remove_data", "custom_paths")
 ACTIONS = ("add", "drop")

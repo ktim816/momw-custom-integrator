@@ -68,7 +68,7 @@ def rule_state(key, rules):
     return state_pre(key, prepare(rules))
 
 
-def scan_plugin_homes(paths, progress=None, cache=None):
+def scan_plugin_homes(paths, progress=None, cache=None, root=None):
     """plugin lower-name -> [data dirs containing it]. Root-level scandir only.
 
     A folder is enumerated only when its mtime moved since the cached entry, so a
@@ -77,19 +77,40 @@ def scan_plugin_homes(paths, progress=None, cache=None):
     file in place leaves the name set unchanged, while adding, removing or renaming
     one moves the mtime.
 
-    The cache is the shared base-dir store (dir -> {mtime, plugins}); there is no
-    per-pack file and no prune-to-live, because one pack's scan must not drop
-    another pack's dirs. Pack membership is decided at read time by
-    homes_from_cache(base_paths). A dir that cannot be stat'd or read is dropped.
+    The cache is the shared base-dir store base-cache.json (dir -> {mtime, plugins})
+    with keys relative to root; there is no per-pack file and no prune-to-live,
+    because one pack's scan must not drop another pack's dirs. Pack membership is
+    decided at read time by homes_from_cache(base_paths). A dir that cannot be
+    stat'd or read is dropped. Written only here (a scan), never on a toggle.
 
     Returns (index, cache, changed).
     """
-    cache = dict(cache or {})
+    import json
+    from pathlib import Path
+
+    from . import config
+    from .custom_scan import RULES_VERSION
+    from .text import rel_to_root
+
+    store = Path(config.STATE_FILE).parent / "base-cache.json"
+    if cache is None:
+        cache = {}
+        try:
+            raw = json.loads(store.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = {}
+        if (
+            isinstance(raw, dict)
+            and raw.get("rules_version") == RULES_VERSION
+            and raw.get("root") == root
+        ):
+            cache = raw.get("dirs") or {}
+    cache = dict(cache)
     index = defaultdict(list)
     changed = 0
     total = len(paths)
     for i, d in enumerate(paths):
-        key = os.path.normpath(d)
+        key = rel_to_root(os.path.normpath(d), root)
         try:
             mtime = os.stat(d).st_mtime
         except OSError:
@@ -123,4 +144,35 @@ def scan_plugin_homes(paths, progress=None, cache=None):
 
     if progress:
         progress(total, total)
+    try:
+        store.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(str(store) + ".tmp")
+        tmp.write_text(
+            json.dumps(
+                {"rules_version": RULES_VERSION, "root": root, "dirs": cache},
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
+        tmp.replace(store)
+    except OSError:
+        pass
     return dict(index), cache, changed
+
+
+def read_base_cache():
+    """The shared base-dir scan cache for homes_from_cache, or {} when stale/absent."""
+    import json
+    from pathlib import Path
+
+    from . import config
+    from .custom_scan import RULES_VERSION
+
+    store = Path(config.STATE_FILE).parent / "base-cache.json"
+    try:
+        raw = json.loads(store.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if isinstance(raw, dict) and raw.get("rules_version") == RULES_VERSION:
+        return raw
+    return {}

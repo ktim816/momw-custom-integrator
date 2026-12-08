@@ -290,11 +290,14 @@ class ModsState:
 
     def _custom_dates(self):
         """Per-mod-folder dates from the persisted scan cache; no disk ops."""
+        from momw_integrator.text import abs_from_root
+
         cl = getattr(self.app, "custom_lists", None)
         cache = getattr(cl, "cache", None) or {}
+        root = cache.get("root") or ""
         return {
-            root: entry["fp"]
-            for root, entry in (cache.get("mods") or {}).items()
+            abs_from_root(key, root): entry["fp"]
+            for key, entry in (cache.get("mods") or {}).items()
             if entry.get("fp")
         }
 

@@ -31,3 +31,23 @@ def unquote(value):
 
 def expand_home(path_str):
     return os.path.normpath(str(path_str).replace("$HOME", str(Path.home())))
+
+
+def rel_to_root(path, root):
+    """Store a path relative to root when it lives under it; keep absolute otherwise.
+
+    Scan caches relativize against mods_dir to cut the repeated prefix weight; a
+    path outside the root (vanilla Data Files) stays absolute.
+    """
+    if root:
+        prefix = root.rstrip(os.sep) + os.sep
+        if path.startswith(prefix):
+            return path[len(prefix):]
+    return path
+
+
+def abs_from_root(path, root):
+    """Reconstruct an absolute path from a stored relative-or-absolute key."""
+    if os.path.isabs(path):
+        return path
+    return os.path.normpath(os.path.join(root, path)) if root else path

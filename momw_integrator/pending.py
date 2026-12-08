@@ -16,7 +16,9 @@ be forgotten without touching the others or the files on disk.
 import json
 from pathlib import Path
 
-from .config import STATE_FILE
+from .config import APP_STATE_DIR
+
+PENDING_FILE = APP_STATE_DIR / "pending.json"
 from .display_tree import TRANSPARENT
 from .text import norm_key, normalize_path_part
 
@@ -98,16 +100,16 @@ class PendingEdits:
         self.edits = {k: {"add": [], "drop": []} for k in KINDS}
         self.load()
 
-    def _read_all(self):
-        if not STATE_FILE.is_file():
+    def _read(self):
+        if not PENDING_FILE.is_file():
             return {}
         try:
-            return json.loads(STATE_FILE.read_text("utf-8"))
+            return json.loads(PENDING_FILE.read_text("utf-8"))
         except (OSError, ValueError):
             return {}
 
     def load(self):
-        raw = self._read_all().get("pending") or {}
+        raw = self._read()
         if raw.get("pack") != self.pack:
             return
         for kind in KINDS:
@@ -118,17 +120,22 @@ class PendingEdits:
             }
 
     def flush(self):
-        raw = self._read_all()
+        """Write only the staged edits to pending.json; the scan cache is untouched.
+
+        An empty stage removes the file, so a toggle never rewrites state.json.
+        """
         if self.is_empty():
-            raw.pop("pending", None)
-        else:
-            payload = {"pack": self.pack}
-            payload.update(self.edits)
-            raw["pending"] = payload
-        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = Path(str(STATE_FILE) + ".tmp")
-        tmp.write_text(json.dumps(raw, indent=2), "utf-8")
-        tmp.replace(STATE_FILE)
+            try:
+                PENDING_FILE.unlink()
+            except OSError:
+                pass
+            return
+        payload = {"pack": self.pack}
+        payload.update(self.edits)
+        PENDING_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(str(PENDING_FILE) + ".tmp")
+        tmp.write_text(json.dumps(payload, indent=2), "utf-8")
+        tmp.replace(PENDING_FILE)
 
     def clear(self):
         self.edits = {k: {"add": [], "drop": []} for k in KINDS}

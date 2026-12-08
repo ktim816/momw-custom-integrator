@@ -17,6 +17,8 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
+from .text import abs_from_root, rel_to_root
+
 RULES_VERSION = 3
 
 RESOURCE_DIRS = {
@@ -177,9 +179,9 @@ def scan_incremental(mods_dir, cache=None, progress=None):
     Returns (paths, plugins, homes, cache, changed, total).
     """
     cache = dict(cache or {})
-    if cache.get("rules_version") != RULES_VERSION:
-        # Detection rules changed: cached results may miss newly recognised
-        # resource folders, so walk everything once.
+    if cache.get("rules_version") != RULES_VERSION or cache.get("root") != mods_dir:
+        # Rules changed or the mods folder moved: cached results are stale, so
+        # walk everything once.
         cache = {}
     mods = dict(cache.get("mods") or {})
     roots = mod_dirs(mods_dir)
@@ -189,17 +191,29 @@ def scan_incremental(mods_dir, cache=None, progress=None):
     all_homes = defaultdict(list)
 
     for index, root in enumerate(roots):
-        key = os.path.normpath(root)
+        key = rel_to_root(os.path.normpath(root), mods_dir)
         live.add(key)
         fp = fingerprint(root)
         entry = mods.get(key)
         if entry and fp and entry.get("fp") == fp:
-            paths = entry.get("paths") or []
-            names = entry.get("names") or {}
-            homes = entry.get("homes") or {}
+            paths = [abs_from_root(p, mods_dir) for p in entry.get("paths") or []]
+            plugins = entry.get("plugins") or {}
+            names = {raw.lower(): raw for raw in plugins}
+            homes = {
+                raw.lower(): [abs_from_root(d, mods_dir) for d in dirs]
+                for raw, dirs in plugins.items()
+            }
         else:
             paths, names, homes = scan_mod(root)
-            mods[key] = {"fp": fp, "paths": paths, "names": names, "homes": homes}
+            plugins = {
+                names.get(low, low): [rel_to_root(d, mods_dir) for d in dirs]
+                for low, dirs in homes.items()
+            }
+            mods[key] = {
+                "fp": fp,
+                "paths": [rel_to_root(p, mods_dir) for p in paths],
+                "plugins": plugins,
+            }
             changed += 1
         all_paths.update(paths)
         all_names.update(names)
@@ -213,6 +227,7 @@ def scan_incremental(mods_dir, cache=None, progress=None):
             del mods[key]
 
     cache["mods"] = mods
+    cache["root"] = mods_dir
     cache["rules_version"] = RULES_VERSION
     cache["scanned_at"] = time.time()
     return (
@@ -254,7 +269,7 @@ def custom_summary(cl):
 
 def reset_cache(cl):
     """Drop the signature cache so every folder is walked again."""
-    cl.cache = {"scanned_at": 0, "rules_version": 0, "mods": {}}
+    cl.cache = {"scanned_at": 0, "rules_version": 0, "root": "", "mods": {}}
     cl.flush()
 
 

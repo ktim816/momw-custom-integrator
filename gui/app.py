@@ -881,14 +881,14 @@ class App:
                 _root, _snap, base_paths, _bc = self._base_paths_for(
                     pack, cfg_data, cfg_content
                 )
-                _index, base_cache, _bchanged = scan_plugin_homes(
+                scan_plugin_homes(
                     base_paths,
                     progress=lambda i, t: GLib.idle_add(
                         self._set_progress,
                         0.5 + 0.4 * i / max(1, t),
                         "Locating base plugins",
                     ),
-                    cache=self.custom_lists.cache.get("base") or {},
+                    root=self.mods_dir,
                 )
                 data = {
                     "cfg_data": cfg_data,
@@ -899,7 +899,6 @@ class App:
                     "replace_pairs": pairs,
                     "toml_error": err,
                     "scan_pack": pack,
-                    "base_cache": base_cache,
                 }
             except Exception as exc:
                 error = str(exc)
@@ -949,8 +948,6 @@ class App:
             "full" if data.get("scan_pack") == self.current_list() else "custom"
         )
         self.screens["mods"].show_ready()
-        self.custom_lists.cache["base"] = data.get("base_cache") or {}
-        self.custom_lists.flush()
         self._build_model()
         status = self.session.sync_status()
         if self.model and not self.model.get("base_paths") and not status.in_sync:

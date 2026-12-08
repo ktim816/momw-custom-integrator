@@ -171,11 +171,15 @@ def analyze_inserts(inserts, index):
 def apply_paths(custom_lists, decisions):
     """Re-point or forget custom data paths in the scan cache. Base paths untouched.
 
-    Discovery lives in custom_cache.mods, so the re-point edits each entry's paths
-    and homes in place; the off flag (user intent) moves with the path. The next
-    rescan reconciles the mod roots themselves.
+    Discovery lives in custom_cache.mods (paths relative to the cache root, plugins
+    keyed by raw name), so the re-point reconstructs absolute, edits, and stores
+    relative again; the off flag (user intent) moves with the path. The next rescan
+    reconciles the mod roots themselves.
     """
+    from .text import abs_from_root, rel_to_root
+
     off = custom_lists.off[True]
+    root = custom_lists.cache.get("root") or ""
     mods = custom_lists.cache.get("mods") or {}
     touched = 0
     for _field, old, new in decisions:
@@ -184,28 +188,30 @@ def apply_paths(custom_lists, decisions):
         was_off = key in off
         in_cache = False
         for entry in mods.values():
-            paths = entry.get("paths") or []
-            if any(os.path.normpath(p) == key for p in paths):
+            paths = [os.path.normpath(abs_from_root(p, root)) for p in entry.get("paths") or []]
+            if key in paths:
                 in_cache = True
-                entry["paths"] = (
-                    [(target if os.path.normpath(p) == key else p) for p in paths]
+                newpaths = (
+                    [(target if p == key else p) for p in paths]
                     if target
-                    else [p for p in paths if os.path.normpath(p) != key]
+                    else [p for p in paths if p != key]
                 )
-            homes = entry.get("homes") or {}
-            for low, dirs in list(homes.items()):
-                if not any(os.path.normpath(d) == key for d in dirs):
+                entry["paths"] = [rel_to_root(p, root) for p in newpaths]
+            plugins = entry.get("plugins") or {}
+            for raw, dirs in list(plugins.items()):
+                adirs = [os.path.normpath(abs_from_root(d, root)) for d in dirs]
+                if key not in adirs:
                     continue
                 in_cache = True
                 nd = (
-                    [(target if os.path.normpath(d) == key else d) for d in dirs]
+                    [(target if d == key else d) for d in adirs]
                     if target
-                    else [d for d in dirs if os.path.normpath(d) != key]
+                    else [d for d in adirs if d != key]
                 )
                 if nd:
-                    homes[low] = nd
+                    plugins[raw] = [rel_to_root(d, root) for d in nd]
                 else:
-                    homes.pop(low)
+                    plugins.pop(raw)
         if not (in_cache or was_off):
             continue
         off.discard(key)

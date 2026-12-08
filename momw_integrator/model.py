@@ -2,7 +2,7 @@
 
 import os
 
-from . import baseline, replacements
+from . import baseline, blacklist, replacements
 
 
 def base_paths_for(packs, mods_dir, name, cfg_data, cfg_content):
@@ -42,26 +42,32 @@ def base_paths_for(packs, mods_dir, name, cfg_data, cfg_content):
     return root_dir, snap, base_paths, base_content
 
 
-def homes_from_cache(custom_cache, base_paths):
-    """Rebuild plugin locations from the unified scan cache. Pure, no file IO.
+def homes_from_cache(custom_cache, base_cache, base_paths):
+    """Rebuild plugin locations from the two scan caches. Pure, no file IO.
 
-    Custom mods contribute their homes; base dirs contribute only when they are
-    in this pack's base_paths (the baseline-derived membership set), so the shared
-    base cache never leaks another pack's folders into this model. Reading just
-    the custom side once left base plugins without homes, so blocking a base path
-    could not find the plugins living inside it.
+    Custom mods contribute their homes (the plugins map keyed by raw name); base
+    dirs contribute only when in this pack's base_paths (the baseline-derived
+    membership set), so the shared base cache never leaks another pack's folders.
+    Stored keys are relative to each cache's root and reconstructed here. Reading
+    just the custom side once left base plugins without homes, so blocking a base
+    path could not find the plugins living inside it.
     """
+    from .text import abs_from_root
+
     homes = {}
+    croot = custom_cache.get("root") or ""
     for entry in (custom_cache.get("mods") or {}).values():
-        for low, dirs in (entry.get("homes") or {}).items():
-            homes.setdefault(low, []).extend(dirs)
+        for raw, dirs in (entry.get("plugins") or {}).items():
+            homes.setdefault(raw.lower(), []).extend(abs_from_root(d, croot) for d in dirs)
 
     allowed = {os.path.normpath(p) for p in (base_paths or [])}
-    for folder, entry in (custom_cache.get("base") or {}).items():
-        if os.path.normpath(folder) not in allowed:
+    broot = (base_cache or {}).get("root") or ""
+    for folder, entry in ((base_cache or {}).get("dirs") or {}).items():
+        abs_folder = os.path.normpath(abs_from_root(folder, broot))
+        if abs_folder not in allowed:
             continue
         for name in entry.get("plugins") or []:
-            homes.setdefault(name.lower(), []).append(folder)
+            homes.setdefault(name.lower(), []).append(abs_folder)
     return homes
 
 
@@ -111,7 +117,9 @@ def build_model(name, packs, mods_dir, settings_data, cfg_data, cfg_content,
         else {}
     )
     if not homes:
-        homes = homes_from_cache(custom_lists.cache, base_paths)
+        homes = homes_from_cache(
+            custom_lists.cache, blacklist.read_base_cache(), base_paths
+        )
     custom_names = {n.lower() for n in custom_lists.all(False)}
     for plugin, dirs in homes.items():
         # plugin_homes covers base folders as well now, the vanilla Data Files

@@ -17,10 +17,10 @@ import os
 from pathlib import Path
 
 from .config import STATE_FILE
-from .custom_scan import PLUGIN_EXT
+from .custom_scan import PLUGIN_EXT, RULES_VERSION
 from .text import expand_home
 
-VERSION = 1
+VERSION = 2
 LEGACY_PACK = "expanded-vanilla"
 
 
@@ -36,24 +36,39 @@ def _valid(is_path, value):
 class CustomState:
     def __init__(self, path=None):
         self.path = Path(path) if path else STATE_FILE
-        self.known = {True: set(), False: set()}
         self.off = {True: set(), False: set()}
-        self.cache = {"scanned_at": 0, "rules_version": 0, "mods": {}}
+        self.cache = {"scanned_at": 0, "rules_version": 0, "mods": {}, "base": {}}
         self._active_pack = None
         self.load()
 
     # ---------- persistence ----------
     def load(self):
         raw = self._read_state()
-        self.known[True] = {os.path.normpath(p) for p in raw.get("known_paths", [])}
-        self.known[False] = set(raw.get("known_plugins", []))
         cache = raw.get("custom_cache") or {}
+        if cache.get("rules_version") != RULES_VERSION:
+            # Detection rules changed: every cached result (custom mods and base
+            # dirs alike) may miss newly recognized entries, so walk again once.
+            cache = {}
         self.cache = {
             "scanned_at": cache.get("scanned_at") or 0,
             "rules_version": cache.get("rules_version") or 0,
             "mods": dict(cache.get("mods") or {}),
+            "base": dict(cache.get("base") or {}),
         }
         self._load_off(raw)
+
+    @property
+    def known(self):
+        """Discovered items, derived from the scan cache (never persisted).
+
+        Paths are the union of every mod's data dirs; plugins are the raw names
+        (names.values()), not the lower-case keys, so display casing survives.
+        """
+        paths, names = set(), set()
+        for entry in (self.cache.get("mods") or {}).values():
+            paths.update(os.path.normpath(p) for p in entry.get("paths") or [])
+            names.update((entry.get("names") or {}).values())
+        return {True: paths, False: names}
 
     def _read_state(self):
         if not self.path.is_file():
@@ -94,17 +109,16 @@ class CustomState:
         them in memory, and the next flush persists the cleanup.
         """
         for is_path in (True, False):
-            self.known[is_path] = {v for v in self.known[is_path] if _valid(is_path, v)}
             self.off[is_path] = {v for v in self.off[is_path] if _valid(is_path, v)}
 
     def flush(self, _is_path=None):
-        """Merge known/cache into state.json (pending survives); off goes per-pack."""
+        """Merge the scan cache into state.json (pending survives); off goes per-pack."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         raw = self._read_state()
+        raw.pop("known_paths", None)
+        raw.pop("known_plugins", None)
         update = {
             "version": VERSION,
-            "known_paths": sorted(self.known[True]),
-            "known_plugins": sorted(self.known[False]),
             "custom_cache": self.cache,
         }
         if self._active_pack:
@@ -141,28 +155,15 @@ class CustomState:
         return value not in self.off[is_path]
 
     # ---------- mutation ----------
-    def ensure(self, is_path, value):
-        self.known[is_path].add(value)
-
     def set_enabled(self, is_path, value, on):
-        self.known[is_path].add(value)
+        """Record user intent only; discovery lives in the scan cache.
+
+        A disabled item keeps its flag even when the folder is temporarily absent
+        or was not recognized by the scanner, so a rescan can never silently
+        re-enable it (all() unions the flag back into the visible set).
+        """
         if on:
             self.off[is_path].discard(value)
         else:
             self.off[is_path].add(value)
         self.flush()
-
-    def prune_paths(self, existing):
-        """Forget discovered paths that vanished from disk.
-
-        User intent is never pruned: a disabled path keeps its flag even when the
-        folder is temporarily absent or was not recognised by the scanner, so a
-        rescan can never silently re-enable it.
-        """
-        existing = {os.path.normpath(p) for p in existing}
-        self.known[True] = {p for p in self.known[True] if p in existing}
-
-    def prune_plugins(self, existing):
-        """Same rule for plugins: discovery is pruned, the disabled flag is not."""
-        existing = {n.lower() for n in existing}
-        self.known[False] = {n for n in self.known[False] if n.lower() in existing}

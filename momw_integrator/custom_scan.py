@@ -267,12 +267,6 @@ def apply_scan(cl, result, model=None, active_name=None):
     """
     paths, plugins, homes, cache, changed, total = result
     cl.cache = cache
-    cl.prune_paths(set(paths))
-    cl.prune_plugins(set(plugins))
-    for p in paths:
-        cl.ensure(True, p)
-    for name in plugins:
-        cl.ensure(False, name)
     cl.flush()
     merged = False
     if model and model.get("name") == active_name:

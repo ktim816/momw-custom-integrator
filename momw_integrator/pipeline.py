@@ -104,15 +104,10 @@ def collect_lists(state=None, progress=None):
                     "Checking custom mods %d/%d" % (done, total),
                 )
 
-        paths, plugins, _homes, cache, _changed, _total = scan_incremental(
+        _paths, _plugins, _homes, cache, _changed, _total = scan_incremental(
             mods_dir, state.cache, report
         )
         state.cache = cache
-        for p in paths:
-            state.ensure(True, p)
-        for n in plugins:
-            state.ensure(False, n)
-        state.prune_paths(set(paths))
     state.flush()
 
     packs = discovery.packs_from_catalog(mods_dir, Settings().custom_packs())

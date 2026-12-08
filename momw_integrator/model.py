@@ -42,38 +42,26 @@ def base_paths_for(packs, mods_dir, name, cfg_data, cfg_content):
     return root_dir, snap, base_paths, base_content
 
 
-def homes_from_cache(custom_cache, pack):
-    """Rebuild plugin locations from both persisted scan caches.
+def homes_from_cache(custom_cache, base_paths):
+    """Rebuild plugin locations from the unified scan cache. Pure, no file IO.
 
-    custom_scan covers custom/ only; base folders are enumerated by
-    scan_plugin_homes into its own store. Reading just the first one left base
-    plugins without homes until a background scan finished, so blocking a base
-    path could not find the plugins living inside it.
+    Custom mods contribute their homes; base dirs contribute only when they are
+    in this pack's base_paths (the baseline-derived membership set), so the shared
+    base cache never leaks another pack's folders into this model. Reading just
+    the custom side once left base plugins without homes, so blocking a base path
+    could not find the plugins living inside it.
     """
-    import json
-    from pathlib import Path
-
-    from . import config
-    from .custom_scan import RULES_VERSION
-
     homes = {}
     for entry in (custom_cache.get("mods") or {}).values():
         for low, dirs in (entry.get("homes") or {}).items():
             homes.setdefault(low, []).extend(dirs)
 
-    raw = {}
-    if pack:
-        store = (
-            Path(config.STATE_FILE).parent / "base-plugin-homes" / (pack + ".json")
-        )
-        try:
-            raw = json.loads(store.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raw = {}
-    if isinstance(raw, dict) and raw.get("rules_version") == RULES_VERSION:
-        for folder, entry in (raw.get("dirs") or {}).items():
-            for name in entry.get("plugins") or []:
-                homes.setdefault(name.lower(), []).append(folder)
+    allowed = {os.path.normpath(p) for p in (base_paths or [])}
+    for folder, entry in (custom_cache.get("base") or {}).items():
+        if os.path.normpath(folder) not in allowed:
+            continue
+        for name in entry.get("plugins") or []:
+            homes.setdefault(name.lower(), []).append(folder)
     return homes
 
 
@@ -82,8 +70,8 @@ def build_model(name, packs, mods_dir, settings_data, cfg_data, cfg_content,
                 old_model, pending):
     """Assemble the pack model dict: base skeleton + custom + effective blacklists.
 
-    Returns (root_dir, replace_index, model). ensure() registers discovered entries
-    in custom_lists (memory-only); plugin_homes is reused by reference from old_model.
+    Returns (root_dir, replace_index, model). plugin_homes is reused by reference
+    from old_model when the pack matches, otherwise rebuilt from the scan cache.
     """
     root_dir, snap, base_paths, base_content = base_paths_for(
         packs, mods_dir, name, cfg_data, cfg_content
@@ -123,7 +111,7 @@ def build_model(name, packs, mods_dir, settings_data, cfg_data, cfg_content,
         else {}
     )
     if not homes:
-        homes = homes_from_cache(custom_lists.cache, name)
+        homes = homes_from_cache(custom_lists.cache, base_paths)
     custom_names = {n.lower() for n in custom_lists.all(False)}
     for plugin, dirs in homes.items():
         # plugin_homes covers base folders as well now, the vanilla Data Files
@@ -144,11 +132,6 @@ def build_model(name, packs, mods_dir, settings_data, cfg_data, cfg_content,
         if n.lower() in custom_names and n not in custom_plugins:
             custom_plugins.append(n)
     custom_plugins = sorted(set(custom_plugins) | custom_lists.all(False))
-
-    for p in custom_paths:
-        custom_lists.ensure(True, p)
-    for n in custom_plugins:
-        custom_lists.ensure(False, n)
 
     disk_data = list(remove_data)
     disk_content = list(remove_content)

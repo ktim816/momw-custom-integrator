@@ -868,10 +868,6 @@ class App:
         self._set_progress(0.10, "Reading openmw.cfg")
         cfg_path = self.settings["openmw_cfg"]
         pack = self.current_list()
-        known_custom = {}
-        for entry in (self.custom_lists.cache.get("mods") or {}).values():
-            for low, dirs in (entry.get("homes") or {}).items():
-                known_custom.setdefault(low, []).extend(dirs)
 
         def runner():
             data, error = None, ""
@@ -885,15 +881,14 @@ class App:
                 _root, _snap, base_paths, _bc = self._base_paths_for(
                     pack, cfg_data, cfg_content
                 )
-                scan_plugin_homes(
+                _index, base_cache, _bchanged = scan_plugin_homes(
                     base_paths,
                     progress=lambda i, t: GLib.idle_add(
                         self._set_progress,
                         0.5 + 0.4 * i / max(1, t),
                         "Locating base plugins",
                     ),
-                    known=known_custom,
-                    pack=pack,
+                    cache=self.custom_lists.cache.get("base") or {},
                 )
                 data = {
                     "cfg_data": cfg_data,
@@ -904,6 +899,7 @@ class App:
                     "replace_pairs": pairs,
                     "toml_error": err,
                     "scan_pack": pack,
+                    "base_cache": base_cache,
                 }
             except Exception as exc:
                 error = str(exc)
@@ -953,6 +949,8 @@ class App:
             "full" if data.get("scan_pack") == self.current_list() else "custom"
         )
         self.screens["mods"].show_ready()
+        self.custom_lists.cache["base"] = data.get("base_cache") or {}
+        self.custom_lists.flush()
         self._build_model()
         status = self.session.sync_status()
         if self.model and not self.model.get("base_paths") and not status.in_sync:
@@ -2449,12 +2447,6 @@ class App:
             self.model["remove_data"] = list(remove_data)
             self.model["remove_content"] = list(remove_content)
         return text
-
-    def custom_homes_from_cache(self, pack=None):
-        return model.homes_from_cache(
-            self.custom_lists.cache,
-            pack if pack is not None else self.current_list(),
-        )
 
     def replacement_for(self, path):
         """Base paths only. A custom entry is never a replacement source."""

@@ -169,23 +169,48 @@ def analyze_inserts(inserts, index):
 
 
 def apply_paths(custom_lists, decisions):
-    """Re-point or forget custom data paths in state.json. Base paths untouched."""
-    known = custom_lists.known[True]
+    """Re-point or forget custom data paths in the scan cache. Base paths untouched.
+
+    Discovery lives in custom_cache.mods, so the re-point edits each entry's paths
+    and homes in place; the off flag (user intent) moves with the path. The next
+    rescan reconciles the mod roots themselves.
+    """
     off = custom_lists.off[True]
+    mods = custom_lists.cache.get("mods") or {}
     touched = 0
     for _field, old, new in decisions:
         key = os.path.normpath(old)
-        was_known = key in known
+        target = os.path.normpath(new) if new else None
         was_off = key in off
-        if not (was_known or was_off):
+        in_cache = False
+        for entry in mods.values():
+            paths = entry.get("paths") or []
+            if any(os.path.normpath(p) == key for p in paths):
+                in_cache = True
+                entry["paths"] = (
+                    [(target if os.path.normpath(p) == key else p) for p in paths]
+                    if target
+                    else [p for p in paths if os.path.normpath(p) != key]
+                )
+            homes = entry.get("homes") or {}
+            for low, dirs in list(homes.items()):
+                if not any(os.path.normpath(d) == key for d in dirs):
+                    continue
+                in_cache = True
+                nd = (
+                    [(target if os.path.normpath(d) == key else d) for d in dirs]
+                    if target
+                    else [d for d in dirs if os.path.normpath(d) != key]
+                )
+                if nd:
+                    homes[low] = nd
+                else:
+                    homes.pop(low)
+        if not (in_cache or was_off):
             continue
-        known.discard(key)
         off.discard(key)
-        if new:
-            target = os.path.normpath(new)
-            known.add(target)
-            if was_off:
-                off.add(target)
+        if target and was_off:
+            off.add(target)
         touched += 1
     if touched:
         custom_lists.flush()

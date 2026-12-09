@@ -18,8 +18,9 @@ from gi.repository import Gdk, GLib, Gtk
 
 from gui.screens.mods import ModsScreen
 from gui.screens.mods_dialogs import NoCustomModsDialog
-from gui.screens.packs import PacksScreen, RemoveDialog
+from gui.screens.packs import CHECK_TIP, PacksScreen, RemoveDialog
 from gui.screens.paths import PathsScreen
+from gui.netwatch import OFF_TIP, NetWatch
 from gui.widgets import TerminalProgressDialog, ensure_card_style, vbox
 from momw_integrator import baseline as baseline_store
 from momw_integrator import (
@@ -52,6 +53,17 @@ from momw_integrator.terminal import TerminalJob, classify_outcome
 from momw_integrator.toml_edit import set_removes
 from momw_integrator.tools import ToolSet, pack_versions
 from momw_integrator.window_state import WindowState
+
+# Catalog job stages are state, not display text: one renderer derives every
+# surface from the stage, so they cannot disagree mid-job (owner 12-09).
+# "done"/"failed" are terminal and carry no note.
+CATALOG_STAGE_TEXT = {
+    "check": "Checking Modding-OpenMW.com...",
+    "fetch": "Fetching list data%s",
+    "versions": "Fetching versions%s",
+    "flags": "Reading tool flags...",
+    "engine": "Checking OpenMW version...",
+}
 
 STEPS = (("paths", "Paths"), ("packs", "Mod Packs"), ("mods", "Mods"))
 
@@ -86,22 +98,25 @@ class App:
         self._scan_poll = None
         self._scanning = False
         self._pulling = False
+        self._net_available = True
         self._auto_checked = False
         self._version_state = {}
         self._catalog_gen = 0
+        self._catalog_stage = "idle"
         self._flags_gen = 0
-        self._catalog_bar = False
         self._openmw_gen = 0
         self._openmw_probe = None
         self._openmw_busy = False
         self._openmw_dismissed = None
         self._openmw_settled = False
         self._openmw_deadline_src = None
+        self._openmw_deadline_gen = None
         self._openmw_deadline_ms = 30000
         self._custom_auto_scanned = False
         self._sorting = False
         self._tasking = False
         self._progress_hide = None
+        self._pulse_src = None
 
         self.win = Gtk.Window(title="MOMW Custom Integrator")
         # Returning from the terminal is the completion signal for umo.
@@ -140,6 +155,18 @@ class App:
 
         self.status = Gtk.Statusbar()
         self.ctx = self.status.get_context_id("main")
+        # The status line is a left-aligned log line; pin it explicitly so no
+        # theme or transient allocation can center it (owner 12-09).
+        area = self.status.get_message_area()
+        area.set_halign(Gtk.Align.FILL)
+        status_label = area.get_children()[0]
+        status_label.set_halign(Gtk.Align.START)
+        status_label.set_xalign(0.0)
+        self._status_label = status_label
+        self._status_resize_src = None
+        status_label.connect_after("size-allocate", self._on_status_label_alloc)
+        self.status.connect_after("size-allocate", self._on_status_alloc)
+        self.win.connect("notify::is-active", self._on_status_focus)
         self.progress = Gtk.ProgressBar()
         self.progress.set_size_request(150, -1)
         self.progress.set_valign(Gtk.Align.CENTER)
@@ -147,10 +174,13 @@ class App:
         self.status.pack_end(self.progress, False, False, 6)
         root.pack_start(self.status, False, False, 0)
 
+        self.netwatch = NetWatch(self)
+        self.on_network_change(self.netwatch.available)
         self.window_state.apply(self.win)
         self.win.show_all()
         ensure_card_style(self.win)
         self.progress.hide()
+        self._queue_status_resize()
         theme.init(self.win)
         # No disk work here: only settings and state were read.
         self.goto("paths" if not self.settings.ready() else "packs")
@@ -158,18 +188,100 @@ class App:
 
     # ---------- progress ----------
 
-    def _set_progress(self, fraction, text):
+    def _queue_status_resize(self):
+        """GTK3 does not guarantee the statusbar label re-allocates when a
+        sibling's visibility or request changes, so a narrow share can outlive
+        its cause and ellipsize a short text until an unrelated resize
+        (owner 12-09, measured). One idle pass at the settled geometry keeps
+        the label's allocation equal to its current share."""
+        if self._status_resize_src is None:
+            self._status_resize_src = GLib.idle_add(self._status_resize)
+
+    def _status_resize(self):
+        self._status_resize_src = None
+        self._status_label.queue_resize()
+        return False
+
+    def _status_share_stale(self):
+        """The label must render min(natural text width, message area width).
+        The first map can allocate it before text/style settle and later passes
+        need not revisit it; a focus round-trip heals it (owner 12-09). An empty
+        label renders nothing, and GTK gives it 1 px against natural 0, so
+        enforcing the equality there would spin the idle resize forever."""
+        if not self._status_label.get_text():
+            return False
+        nat = self._status_label.get_preferred_width()[1]
+        share = self._status_label.get_parent().get_allocation().width
+        return self._status_label.get_allocation().width != min(nat, share)
+
+    def _on_status_label_alloc(self, *_args):
+        if self._status_share_stale():
+            self._queue_status_resize()
+
+    def _on_status_alloc(self, *_args):
+        if self._status_share_stale():
+            self._queue_status_resize()
+
+    def _on_status_focus(self, *_args):
+        self._queue_status_resize()
+
+    def _set_progress(self, fraction, text, level=""):
         if self._progress_hide is not None:
             GLib.source_remove(self._progress_hide)
             self._progress_hide = None
         self.progress.show()
-        self.progress.set_fraction(max(0.0, min(1.0, fraction)))
+        if fraction is None:
+            # Indeterminate load: pulse until a real fraction or the finish.
+            if self._pulse_src is None:
+                self._pulse_src = GLib.timeout_add(100, self._pulse_progress)
+        else:
+            self._stop_pulse()
+            self.progress.set_fraction(max(0.0, min(1.0, fraction)))
         if text:
-            self.say(text)
+            self.say(text, level)
+        self._queue_status_resize()
         return False
 
-    def _finish_progress(self, text=""):
-        self._set_progress(1.0, text)
+    def _pulse_progress(self):
+        self.progress.pulse()
+        return True
+
+    def _stop_pulse(self):
+        if self._pulse_src is not None:
+            GLib.source_remove(self._pulse_src)
+            self._pulse_src = None
+
+    def _job_note(self, text, fraction=None):
+        """One writer for every in-flight load: the centred loader note during
+        the first catalog load, otherwise the header note, plus the status line
+        and the progress bar with the same text (owner 12-09). fraction None
+        pulses for loads whose length is unknown."""
+        screen = self.screens.get("packs")
+        if screen is not None and screen.is_loading():
+            screen.update_load(text)
+        else:
+            self._catalog_say(text)
+        self._set_progress(fraction, text)
+        return False
+
+    def _catalog_note_free(self):
+        """The catalog renders only while no foreground job owns the surfaces.
+        Its own engine probe does not count: that probe is part of the job."""
+        return not self.is_busy() and not (
+            self._openmw_busy and not getattr(self, "_catalog_busy", False)
+        )
+
+    def flag_note_free(self):
+        """The flag dialog's fetch is background too: it renders on the main
+        surfaces only while no foreground job, catalog or engine probe does."""
+        return (
+            not self.is_busy()
+            and not getattr(self, "_catalog_busy", False)
+            and not self._openmw_busy
+        )
+
+    def _finish_progress(self, text="", level=""):
+        self._set_progress(1.0, text, level)
         self._progress_hide = GLib.timeout_add(500, self._hide_progress)
 
     def _gate_nav(self, enabled):
@@ -177,12 +289,25 @@ class App:
             screen.set_nav_enabled(enabled)
 
     # ---------- chrome ----------
-    def say(self, text):
-        """The single status line, free for foreground jobs and step changes."""
+    def say(self, text, level=""):
+        """The single status line, free for foreground jobs and step changes.
+
+        level: "" neutral, "warn" or "error" tints the line with the theme's
+        warning/error token. Every call resets the previous tint, so a new
+        message always carries its own severity.
+        """
         if getattr(self, "status", None) is None:
             return
         self.status.pop(self.ctx)
         self.status.push(self.ctx, text)
+        ctx = self.status.get_style_context()
+        ctx.remove_class("momw-status-warn")
+        ctx.remove_class("momw-status-error")
+        if level == "warn":
+            ctx.add_class("momw-status-warn")
+        elif level == "error":
+            ctx.add_class("momw-status-error")
+        self._queue_status_resize()
 
     def busy(self, on, owner="job"):
         """Spinner with owner counting, so concurrent jobs cannot stop it early.
@@ -205,8 +330,31 @@ class App:
 
     def _hide_progress(self):
         self._progress_hide = None
+        self._stop_pulse()
         self.progress.hide()
+        self._queue_status_resize()
         return False
+
+    def on_network_change(self, available):
+        """Gate every request button on live connectivity; while the network
+        is down the reason rides in the tooltip (GTK3 shows tooltips on
+        insensitive widgets). Screens derive their own busy state on top.
+        A lost network also aborts the in-flight requests: each job then
+        reports its own short failure instead of waiting out its timeouts."""
+        from momw_integrator import momw_api
+
+        if available:
+            momw_api.reset_abort()
+        else:
+            momw_api.abort_requests()
+        self._net_available = available
+        self.screens["paths"].set_network_enabled(available)
+        self.screens["packs"].set_network_enabled(available)
+        from gui.screens.flags import _SwitchDialog
+
+        for win in Gtk.Window.list_toplevels():
+            if isinstance(win, _SwitchDialog):
+                win.refresh_network_gate()
 
     def _ensure_bg_label(self):
         """Background text beside the header spinner, in a fixed 260px box.
@@ -251,7 +399,7 @@ class App:
         if label is not None:
             label.set_text(text or "")
 
-    def _refresh_catalog_async(self, force=False, auto=False, bar=False):
+    def _refresh_catalog_async(self, force=False, auto=False):
         """One job for everything upstream: catalog, shared version, tool flags.
 
         Flag reading is fenced off separately: a broken source file must not
@@ -267,7 +415,6 @@ class App:
             return
         self._catalog_busy = True
         self._catalog_auto = auto
-        self._catalog_bar = bar
         self._catalog_gen += 1
         gen = self._catalog_gen
         ogen = self._openmw_gen
@@ -275,27 +422,27 @@ class App:
         seeds = [m.name for m in getattr(self, "packs", []) or [] if m.installed]
         screen = self.screens.get("packs")
         if screen is not None:
-            screen.begin_fetch("Checking Modding-OpenMW.com...")
+            screen.begin_fetch(CATALOG_STAGE_TEXT["check"])
         if screen is None or not screen.is_loading():
             self.busy(True, "catalog")
-            self._catalog_say("Checking Modding-OpenMW.com...")
+        self._catalog_phase("check", None)
 
         def note(done, total, label):
             if total:
-                text = "Fetching list data %d/%d: %s" % (done, total, label)
+                label = " %d/%d: %s" % (done, total, label)
                 fraction = 0.05 + 0.35 * done / total
             else:
-                text = "Fetching list data: %s" % label
+                label = ": %s" % label
                 fraction = 0.05
-            GLib.idle_add(self._catalog_progress, text)
-            if bar:
-                GLib.idle_add(self._set_progress, fraction, text)
+            GLib.idle_add(self._catalog_phase, "fetch", fraction, label)
 
         def work():
             result = None
             error = ""
             versions = {}
             version_errors = []
+            flag_errors = []
+            momw_api.reset_stale()
             try:
                 versions = pack_versions(self.settings["tools_pack"])
                 with momw_api.forced() if force else contextlib.nullcontext():
@@ -328,18 +475,35 @@ class App:
                             "error" if err else "done", i, total, err,
                         )
             except Exception as exc:
-                error = "%s: %s" % (type(exc).__name__, exc)
+                error = momw_api.brief_error(exc)
+
+            def finish():
+                GLib.idle_add(
+                    self._catalog_done, error, versions, version_errors,
+                    gen, momw_api.stale_fallback(), flag_errors,
+                )
+
+            # A fetch that brought no data ends the job: the flag and engine
+            # stages depend on it (owner 12-09). The fence still works the
+            # other way: a broken flag source cannot cancel a good catalog.
+            if error or not result:
+                GLib.idle_add(self._catalog_phase, "failed", 1.0, "", gen)
+                finish()
+                return
             try:
                 from momw_integrator import tool_flags
 
-                GLib.idle_add(self._catalog_progress, "Reading tool flags...")
-                tool_flags.refresh(force=force)
-            except Exception:
-                pass
+                GLib.idle_add(self._catalog_phase, "flags", None)
+                flags = tool_flags.refresh(force=force)
+                flag_errors = [
+                    "%s: %s" % (tool, info["error"])
+                    for tool, info in flags.items()
+                    if isinstance(info, dict) and set(info) == {"error"}
+                ]
+            except Exception as exc:
+                flag_errors = ["tool flags: %s" % momw_api.brief_error(exc)]
             if base == momw_api.BETA:
-                GLib.idle_add(self._catalog_progress, "Checking OpenMW version...")
-                if bar:
-                    GLib.idle_add(self._set_progress, 0.99, "Checking OpenMW version...")
+                GLib.idle_add(self._catalog_phase, "engine", None, "", gen)
                 GLib.idle_add(self._openmw_begin, ogen)
                 try:
                     version, raw, omw_error, omw_path = openmw_version.probe()
@@ -350,9 +514,8 @@ class App:
                 GLib.idle_add(
                     self._openmw_done, ogen, version, raw, omw_error, omw_path
                 )
-            GLib.idle_add(
-                self._catalog_done, result, error, versions, version_errors, gen
-            )
+            GLib.idle_add(self._catalog_phase, "done", 1.0, "", gen)
+            finish()
 
         threading.Thread(target=work, daemon=True).start()
         if base == momw_api.BETA:
@@ -363,10 +526,9 @@ class App:
         if gen != self._catalog_gen:
             return False
         self._version_state[slug] = {"status": status, "error": error}
-        text = "Fetching versions %d/%d: %s" % (done, total, slug)
-        self._catalog_progress(text)
-        if self._catalog_bar:
-            self._set_progress(0.4 + 0.6 * done / total, text)
+        self._catalog_phase(
+            "versions", 0.4 + 0.5 * done / total, " %d/%d: %s" % (done, total, slug)
+        )
         screen = self.screens.get("packs")
         if screen is not None and hasattr(screen, "_version_done"):
             screen._version_done()
@@ -385,19 +547,15 @@ class App:
                 missing.append(m.name)
         return missing
 
-    def _catalog_done(self, result, error="", versions=None, version_errors=None, gen=None):
+    def _catalog_done(self, error="", versions=None, version_errors=None,
+                      gen=None, stale=False, flag_errors=None):
         auto = getattr(self, "_catalog_auto", False)
         self._catalog_auto = False
         self._catalog_busy = False
         stale = gen is not None and gen != self._catalog_gen
         if not stale:
             self._openmw_settled = True
-        if self._catalog_bar:
-            self._catalog_bar = False
-            self._finish_progress()
-        if getattr(self, "_site_switch_pending", False):
-            self._site_switch_pending = False
-            GLib.idle_add(self.apply_site_switch)
+        self._catalog_job_teardown()
         self._catalog_say("")
         self.busy(False, "catalog")
         # New pairs (or a failed fetch over a valid cache) change the up-to-date
@@ -411,7 +569,7 @@ class App:
             # by the site it fetched and stay valid there, but the cards now
             # belong to the new generation.
             return False
-        if result:
+        if self._catalog_stage == "done":
             self._packs_from_catalog()
             for m in self.packs:
                 if m.installed:
@@ -420,32 +578,54 @@ class App:
             if screen is not None:
                 screen.populate(self.packs)
                 screen.set_index_status(self.custom_summary())
-            self._say_pack_state()
             summary = "MOMW data refreshed: %d pack(s)." % len(self.packs)
+            level = ""
             if auto and (versions or {}).get("pack"):
                 summary += " Tools pack %s." % versions["pack"]
             if version_errors:
                 summary += " Version unknown - %s" % version_errors[0]
                 if len(version_errors) > 1:
                     summary += " (+%d more)" % (len(version_errors) - 1)
+                level = "warn"
+            if flag_errors:
+                summary += " Tool flags failed - %s" % "; ".join(flag_errors)
+                level = "warn"
+            if stale:
+                summary += " Network failed - cached data shown."
+                level = "warn"
         elif auto and self.packs:
             # Silent contract: keep the content, leave only a dim header note.
-            self._catalog_say("Update check failed - offline?")
+            if self._catalog_note_free():
+                self._catalog_say("Update check failed - offline?")
+                self._say_pack_state()
             return False
         elif error:
             summary = "Update failed - " + error
+            level = "error"
         else:
             summary = (
                 "Modding-OpenMW.com returned no list data. "
                 "Check the connection and press Retry."
             )
+            level = "error"
         if screen is not None:
             if self.packs:
                 screen.end_load()
             else:
                 screen.fail_load(summary)
-        self.say(summary)
+        if self._catalog_note_free():
+            if self._catalog_stage == "done":
+                self._say_pack_state()
+            self.say(summary, level)
         return False
+
+    def _catalog_job_teardown(self):
+        """Shared job-end cleanup: the progress bar and a deferred site switch."""
+        if self._catalog_note_free():
+            self._finish_progress()
+        if getattr(self, "_site_switch_pending", False):
+            self._site_switch_pending = False
+            GLib.idle_add(self.apply_site_switch)
 
     def pack_title(self, name):
         ml = next((m for m in self.packs if m.name == name), None)
@@ -494,13 +674,24 @@ class App:
             )
         )
 
-    def _catalog_progress(self, text):
-        """Centred note during the first load, header text for later refreshes."""
-        screen = self.screens.get("packs")
-        if screen is not None and screen.is_loading():
-            screen.update_load(text)
-        else:
-            self._catalog_say(text)
+    def _catalog_phase(self, stage, fraction=0.0, label="", gen=None):
+        """Advance the job stage and render it on every surface: the centred
+        loader note during the first load, otherwise the header, plus the
+        status line and the progress bar. The text is derived from the stage
+        here, once, for every surface (owner 12-09). A foreground job owns the
+        surfaces while it runs, so a background catalog stays silent then.
+        Terminal stages carry no note: they are the outcome _catalog_done
+        reads."""
+        if gen is not None and gen != self._catalog_gen:
+            return False
+        self._catalog_stage = stage
+        text = CATALOG_STAGE_TEXT.get(stage)
+        if text is None:
+            return False
+        if "%s" in text:
+            text = text % label
+        if self._catalog_note_free():
+            self._job_note(text, fraction)
         return False
 
     def _place_check_button(self):
@@ -525,10 +716,7 @@ class App:
         from gui.icons import ICON_PIXELS, decorate_menu_item
 
         item = Gtk.MenuItem(label="Check for updates")
-        item.set_tooltip_text(
-            "Fetch list names, descriptions, mod counts and the shared list "
-            "version from Modding-OpenMW.com now, ignoring the cache"
-        )
+        item.set_tooltip_text(CHECK_TIP)
         item.connect("activate", lambda *_: self.refresh_catalog_now())
         decorate_menu_item(item)
         custom_item = Gtk.MenuItem(label="Update custom mods")
@@ -646,7 +834,7 @@ class App:
                 self._site_switch_pending = True
                 return
             if self._missing_version_slugs(base):
-                self._refresh_catalog_async(bar=True)
+                self._refresh_catalog_async()
             return
         if getattr(self, "_catalog_busy", False):
             self._site_switch_pending = True
@@ -655,10 +843,13 @@ class App:
         if screen is not None:
             screen.begin_load("Fetching mod lists from Modding-OpenMW.com...")
         self.say("")
-        self._refresh_catalog_async(bar=True)
+        self._refresh_catalog_async()
 
     def refresh_catalog_now(self):
         """Header menu action: fetch again regardless of cache freshness."""
+        if not getattr(self, "_net_available", True):
+            self.say(OFF_TIP, "warn")
+            return
         self._refresh_catalog_async(force=True)
 
     # ---------- OpenMW engine gate (brief 24) ----------
@@ -740,25 +931,36 @@ class App:
             return False
         self._openmw_busy = True
         self.busy(True, "openmw")
-        self._catalog_say("Checking OpenMW version...")
         if self._openmw_deadline_src is not None:
             GLib.source_remove(self._openmw_deadline_src)
         self._openmw_deadline_src = GLib.timeout_add(
             self._openmw_deadline_ms, self._openmw_deadline, gen
         )
+        self._openmw_deadline_gen = gen
         self._refresh_openmw_gate()
         return False
 
     def _openmw_deadline(self, gen):
         """The probe died silently: force a failed outcome, release the buttons."""
         self._openmw_deadline_src = None
+        self._openmw_deadline_gen = None
         if gen != self._openmw_gen:
+            # A switch revoked this probe, but its busy flag and pulse are still
+            # ours: no newer begin re-armed this deadline, so release them here
+            # or the gate stays pending forever (owner 12-09).
+            if self._openmw_busy:
+                self._openmw_busy = False
+                self.busy(False, "openmw")
+                if not getattr(self, "_catalog_busy", False):
+                    self._finish_progress()
             return False
         if self._openmw_probe is not None and not self._openmw_busy:
             return False
         self._openmw_busy = False
         self.busy(False, "openmw")
         self._catalog_say("")
+        if not getattr(self, "_catalog_busy", False):
+            self._finish_progress("OpenMW version check timed out", "warn")
         self._openmw_probe = {
             "version": None,
             "raw": "",
@@ -781,10 +983,11 @@ class App:
         if self._openmw_probe is not None and not force:
             self._refresh_openmw_gate()
             return
-        if self._openmw_busy or getattr(self, "_catalog_busy", False):
+        if self.is_busy() or self._openmw_busy or getattr(self, "_catalog_busy", False):
             return
         gen = self._openmw_gen
         self._openmw_begin(gen)
+        self._job_note(CATALOG_STAGE_TEXT["engine"], None)
 
         def work():
             try:
@@ -798,18 +1001,35 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def _openmw_done(self, gen, version, raw, error, path=""):
-        # A revoked answer still ends the thread: clear busy, touch nothing else.
-        self._openmw_busy = False
-        self.busy(False, "openmw")
+        # Only the probe that owns the armed deadline may clear busy: an older
+        # revoked answer must not release a newer probe's gate (owner 12-09).
+        mine = self._openmw_deadline_gen == gen
+        if mine:
+            self._openmw_busy = False
+            self.busy(False, "openmw")
+            if self._openmw_deadline_src is not None:
+                GLib.source_remove(self._openmw_deadline_src)
+                self._openmw_deadline_src = None
+            self._openmw_deadline_gen = None
         if gen != self._openmw_gen:
+            # The pulse this probe started must not outlive its revocation:
+            # with no catalog job running, nothing else would stop it.
+            if mine and not getattr(self, "_catalog_busy", False):
+                self._finish_progress()
             return False
-        if self._openmw_deadline_src is not None:
-            GLib.source_remove(self._openmw_deadline_src)
-            self._openmw_deadline_src = None
         self._catalog_say("")
         self._openmw_probe = {
             "version": version, "raw": raw, "error": error, "path": path,
         }
+        if not getattr(self, "_catalog_busy", False):
+            if error:
+                self._finish_progress("OpenMW check failed: " + error, "warn")
+            else:
+                self._finish_progress(
+                    "OpenMW version: %d.%d" % version
+                    if version
+                    else "OpenMW version: unknown"
+                )
         self._refresh_openmw_gate()
         return False
 
@@ -1144,6 +1364,9 @@ class App:
 
     def pull_rules(self, group):
         """Download one rule group in a worker thread, driving the progress bar."""
+        if not getattr(self, "_net_available", True):
+            self.say(OFF_TIP, "warn")
+            return
         if self.is_busy():
             self.say("Busy - wait for the current task to finish.")
             return
@@ -1158,13 +1381,13 @@ class App:
         self._gate_nav(False)
         self.busy(True)
         label = rules_updater.LABELS.get(group, group)
-        self._set_progress(0.0, "Pulling " + label)
+        self._job_note("Pulling " + label, 0.0)
 
         def report(done, total, name):
             GLib.idle_add(
-                self._set_progress,
-                done / max(1, total),
+                self._job_note,
                 "Pulling %s (%d/%d)" % (name, done, total),
+                done / max(1, total),
             )
 
         def work():
@@ -1234,7 +1457,15 @@ class App:
         self._pulling = False
         self._gate_nav(True)
         self.busy(False)
-        failed = ["%s (%s)" % (n, d) for n, good, d in results if not good]
+        self._catalog_say("")
+        failed = {}
+        for n, good, d in results:
+            if not good:
+                failed.setdefault(d, []).append(n)
+        phrases = [
+            "%s (%s)" % (reason, ", ".join(names))
+            for reason, names in failed.items()
+        ]
         if ok:
             self._finish_progress(
                 "Pulled %s: %s"
@@ -1243,8 +1474,12 @@ class App:
                     ", ".join(n for n, _g, _d in results),
                 )
             )
+        elif any(good for _n, good, _d in results):
+            self._finish_progress(
+                "Pull partially failed: " + "; ".join(phrases), "warn"
+            )
         else:
-            self._finish_progress("Pull failed: " + "; ".join(failed))
+            self._finish_progress("Pull failed: " + "; ".join(phrases), "error")
         self.screens["paths"].refresh_rule_state()
         self.refresh_rules_status()
         return False

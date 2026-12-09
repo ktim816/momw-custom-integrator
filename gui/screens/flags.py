@@ -4,15 +4,17 @@ import threading
 
 from gi.repository import GLib, Gtk
 
+from gui.netwatch import OFF_TIP
 from gui.widgets import bold, button, dim, vbox
+from momw_integrator import momw_api
 from momw_integrator.settings import (
     DEFAULT_FLAGS,
     UMO_DEFAULT_FLAGS,
     UMO_DEFAULT_VALUES,
 )
 
-_FETCH_DEADLINE_S = 45
 _TOOL_LABELS = {"umo": "umo", "configurator": "momw-configurator"}
+_RETRY_TIP = "Fetch the flag catalog again"
 
 # Presentation only (brief 33, owner-approved usefulness order): membership
 # comes from the upstream catalog, these lists just rank the known keys.
@@ -59,7 +61,6 @@ class _SwitchDialog(Gtk.Dialog):
         self._updating = False
         self._filled = False
         self._pending = False
-        self._deadline_id = 0
         self.body = vbox(spacing=10)
 
         area = self.get_content_area()
@@ -86,7 +87,7 @@ class _SwitchDialog(Gtk.Dialog):
         self._note.set_halign(Gtk.Align.CENTER)
         loading.pack_start(self._note, False, False, 0)
         self._retry = button(
-            "Retry", self._on_retry, tip="Fetch the flag catalog again"
+            "Retry", self._on_retry, tip=_RETRY_TIP
         )
         self._retry.set_halign(Gtk.Align.CENTER)
         self._retry.set_no_show_all(True)
@@ -114,7 +115,7 @@ class _SwitchDialog(Gtk.Dialog):
         self.body.pack_start(self.preview, False, False, 0)
         self._preview()
 
-    # ---------- catalog resolution: loader, fetch, deadline ----------
+    # ---------- catalog resolution: loader, fetch ----------
 
     def _resolve(self, tool):
         """A resolved cache fills before show_all (no loader flash); a cold
@@ -133,25 +134,23 @@ class _SwitchDialog(Gtk.Dialog):
         self.app._flags_gen += 1
         gen = self.app._flags_gen
         self._pending = True
-        self._note.set_text(
-            "Reading the %s flag catalog..." % _TOOL_LABELS[self._tool]
-        )
+        text = "Reading the %s flag catalog..." % _TOOL_LABELS[self._tool]
+        self._note.set_text(text)
+        if self.app.flag_note_free():
+            self.app._job_note(text, None)
         self._retry.hide()
         self._spin.show()
         self._spin.start()
         self._stack.set_visible_child_name("loading")
         self._reset_btn.set_sensitive(False)
         self._run_btn.set_sensitive(False)
-        self._deadline_id = GLib.timeout_add_seconds(
-            _FETCH_DEADLINE_S, self._on_deadline, gen
-        )
 
         def work():
             error = ""
             try:
                 tool_flags.read(self._tool)
             except Exception as exc:
-                error = str(exc)
+                error = momw_api.brief_error(exc)
             finally:
                 GLib.idle_add(self._fetch_done, gen, error)
 
@@ -160,7 +159,14 @@ class _SwitchDialog(Gtk.Dialog):
     def _fetch_done(self, gen, error):
         if gen != self.app._flags_gen:
             return False
-        self._clear_deadline()
+        if self.app.flag_note_free():
+            self.app._catalog_say("")
+            if error:
+                self.app._finish_progress(
+                    "Flag catalog failed: " + error, "error"
+                )
+            else:
+                self.app._finish_progress("Flag catalog ready.")
         if error:
             self._fail(error)
         else:
@@ -168,25 +174,24 @@ class _SwitchDialog(Gtk.Dialog):
             self._end_pending()
         return False
 
-    def _on_deadline(self, gen):
-        self._deadline_id = 0
-        if gen != self.app._flags_gen or not self._pending:
-            return False
-        # A late answer after the timeout must not fill the dialog either.
-        self.app._flags_gen += 1
-        self._fail(
-            "Timed out reading the %s flag catalog." % _TOOL_LABELS[self._tool]
-        )
-        return False
-
     def _on_retry(self, *_):
         from momw_integrator import tool_flags
 
+        if not getattr(self.app, "_net_available", True):
+            self.app.say(OFF_TIP, "warn")
+            return
         if tool_flags.cached(self._tool) is not None:
             self._fill()
             self._end_pending()
         else:
             self._start_fetch()
+
+    def refresh_network_gate(self):
+        """Retry needs the internet; the reason rides in the tooltip while
+        the network is down. App.on_network_change calls this on open dialogs."""
+        net = bool(getattr(self.app, "_net_available", True))
+        self._retry.set_sensitive(net)
+        self._retry.set_tooltip_text(_RETRY_TIP if net else OFF_TIP)
 
     def _end_pending(self):
         self._pending = False
@@ -203,16 +208,11 @@ class _SwitchDialog(Gtk.Dialog):
         self._spin.hide()
         self._note.set_text(reason)
         self._retry.show()
+        self.refresh_network_gate()
         self._stack.set_visible_child_name("loading")
-
-    def _clear_deadline(self):
-        if self._deadline_id:
-            GLib.source_remove(self._deadline_id)
-            self._deadline_id = 0
 
     def _on_destroy(self, *_):
         self.app._flags_gen += 1
-        self._clear_deadline()
 
     def _fill(self):
         if self._filled:

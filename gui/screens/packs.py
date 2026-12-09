@@ -3,6 +3,7 @@
 
 from gi.repository import Gdk, GLib, Gtk
 
+from gui.netwatch import OFF_TIP
 from gui.widgets import (
     SECTION_GAP,
     bold,
@@ -40,6 +41,11 @@ VERSION_UNKNOWN_TIP = (
 CHECKING_VERSION_TIP = "Checking version..."
 OPENMW_BLOCK_TIP = "The beta site requires a newer OpenMW - see the bar above."
 OPENMW_PENDING_TIP = "Checking the OpenMW version required by the beta site..."
+CHECK_TIP = (
+    "Fetch list names, descriptions, mod counts and the shared list "
+    "version from Modding-OpenMW.com now, ignoring the cache"
+)
+RETRY_TIP = "Fetch the list index from Modding-OpenMW.com again"
 
 
 def unknown_reason(app, pack):
@@ -178,8 +184,7 @@ class PacksScreen(Gtk.Box):
         self.check_btn = button(
             "Check for updates",
             lambda *_: app.refresh_catalog_now(),
-            tip="Fetch list names, descriptions, mod counts and the shared list "
-            "version from Modding-OpenMW.com now, ignoring the cache",
+            tip=CHECK_TIP,
         )
         nav.pack_start(spacer(), True, True, 0)
         self.prev_btn = button(
@@ -332,7 +337,7 @@ class PacksScreen(Gtk.Box):
         retry = button(
             "Retry",
             lambda *_: self.app.refresh_catalog_now(),
-            tip="Fetch the list index from Modding-OpenMW.com again",
+            tip=RETRY_TIP,
         )
         retry.set_halign(Gtk.Align.CENTER)
         retry.set_no_show_all(True)
@@ -402,13 +407,25 @@ class PacksScreen(Gtk.Box):
         _gate_nav(True) from a scan or a model load re-enables every screen, so a
         one-shot disable was undone while the fetch was still running. The action
         stays locked as long as the catalog is busy, whatever else happens.
+        A down network locks it too, with the reason in the tooltip.
         """
         busy = bool(getattr(self.app, "_catalog_busy", False))
-        allowed = bool(enabled) and not busy
+        net = bool(getattr(self.app, "_net_available", True))
+        allowed = bool(enabled) and not busy and net
+        tip = CHECK_TIP if net else OFF_TIP
         self.check_btn.set_sensitive(allowed)
+        self.check_btn.set_tooltip_text(tip)
         item = getattr(self, "check_item", None)
         if item is not None:
             item.set_sensitive(allowed)
+            item.set_tooltip_text(tip)
+
+    def set_network_enabled(self, enabled):
+        self.set_check_sensitive(self._nav_enabled)
+        retry = getattr(self, "_loader_retry", None)
+        if retry is not None:
+            retry.set_sensitive(enabled)
+            retry.set_tooltip_text(RETRY_TIP if enabled else OFF_TIP)
 
     def set_nav_enabled(self, enabled):
         self._nav_enabled = enabled

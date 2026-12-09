@@ -106,6 +106,14 @@ class _SwitchDialog(Gtk.Dialog):
         area.pack_start(self._reset_btn, False, False, 0)
         self.connect("destroy", self._on_destroy)
 
+    def _pack_preview(self):
+        """The shared 'Resulting command' footer; _preview is per-subclass."""
+        self.body.pack_start(Gtk.Separator(), False, False, 4)
+        self.body.pack_start(bold("Resulting command"), False, False, 0)
+        self.preview = dim("", wrap=True)
+        self.body.pack_start(self.preview, False, False, 0)
+        self._preview()
+
     # ---------- catalog resolution: loader, fetch, deadline ----------
 
     def _resolve(self, tool):
@@ -331,12 +339,7 @@ class UmoFlagsDialog(_SwitchDialog):
             self.entries[key] = entry
             vgrid.attach(entry, 1, i, 1, 1)
         self.body.pack_start(vgrid, False, False, 0)
-
-        self.body.pack_start(Gtk.Separator(), False, False, 4)
-        self.body.pack_start(bold("Resulting command"), False, False, 0)
-        self.preview = dim("", wrap=True)
-        self.body.pack_start(self.preview, False, False, 0)
-        self._preview()
+        self._pack_preview()
 
     def _changed(self, *_):
         if self._updating:
@@ -436,11 +439,7 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
             locked=self._locked,
         )
         self.body.pack_start(grid, False, False, 0)
-        self.body.pack_start(Gtk.Separator(), False, False, 4)
-        self.body.pack_start(bold("Resulting command"), False, False, 0)
-        self.preview = dim("", wrap=True)
-        self.body.pack_start(self.preview, False, False, 0)
-        self._preview()
+        self._pack_preview()
 
     def _changed(self, *_):
         store = (

@@ -1321,6 +1321,16 @@ class App:
     def custom_summary(self):
         return custom_scan.custom_summary(self.custom_lists)
 
+    def _require_mods_dir(self):
+        """False (with a message) when a job is running or step 1 is unset."""
+        if self.is_busy():
+            self.say("Busy - wait for the current task to finish.")
+            return False
+        if not self.mods_dir:
+            self.say("Set the mods folder on step 1 first.")
+            return False
+        return True
+
     def scan_custom_mods(self):
         """Update the custom list through umo, then walk it and re-snapshot.
 
@@ -1328,11 +1338,7 @@ class App:
         the folder scan. The custom list lives in mods_dir/custom, which umo fills
         as custom/umo.
         """
-        if self.is_busy():
-            self.say("Busy - wait for the current task to finish.")
-            return
-        if not self.mods_dir:
-            self.say("Set the mods folder on step 1 first.")
+        if not self._require_mods_dir():
             return
         if not self._require("umo", "umo"):
             return
@@ -1357,11 +1363,7 @@ class App:
         the explicit checkbox allow permanent deletion of the mod folder and
         its cached archive, under the guarded two-root plan.
         """
-        if self.is_busy():
-            self.say("Busy - wait for the current task to finish.")
-            return
-        if not self.mods_dir:
-            self.say("Set the mods folder on step 1 first.")
+        if not self._require_mods_dir():
             return
         if not self._require("umo", "umo"):
             return
@@ -1487,11 +1489,7 @@ class App:
 
     def _run_custom_scan(self):
         """Incremental walk: only mod folders whose signature changed."""
-        if self.is_busy():
-            self.say("Busy - wait for the current task to finish.")
-            return
-        if not self.mods_dir:
-            self.say("Set the mods folder on step 1 first.")
+        if not self._require_mods_dir():
             return
         self._scanning = True
         self.index_scope = "custom"
@@ -1787,6 +1785,29 @@ class App:
         if callable(hook):
             hook()
 
+    def _umo_job(self, pack, title, note=""):
+        """Stamp pair + baseline mark BEFORE umo runs, then the terminal job.
+
+        The stamp pair is captured before the run: a successful Update records
+        the version it started from, not whatever the site shows when the job
+        finishes (brief 27). The baseline is taken before umo touches anything,
+        so the delta afterwards is exactly what this update brought in.
+        """
+        from momw_integrator import freshness, momw_api
+
+        pair = momw_api.current_pair(pack)
+        freshness.tracker().mark(pack, self._pack_root(pack))
+        self._run_terminal(
+            title + " " + pack,
+            self.umo_command("install", pack),
+            lambda: self._after_umo(pack, pair),
+            on_partial=lambda: freshness.tracker().poll(pack, self._pack_root(pack)),
+            capture_log=True,
+            log_check=run_log.umo_current,
+            verdict_alone=True,
+            note=note,
+        )
+
     def update_pack(self, pack):
         if not pack or not self._require("umo", "umo"):
             return
@@ -1794,38 +1815,12 @@ class App:
             self.say("Update cancelled.")
             return
         self.session.select(pack)
-        from momw_integrator import freshness, momw_api
-
-        # The stamp pair is captured BEFORE umo runs: a successful Update
-        # records the version it started from, not whatever the site shows
-        # when the job finishes (brief 27).
-        pair = momw_api.current_pair(pack)
-        # Baseline taken before umo touches anything, so the delta afterwards is
-        # exactly what this update brought in.
-        freshness.tracker().mark(pack, self._pack_root(pack))
-        self._run_terminal(
-            "Update " + pack,
-            self.umo_command("install", pack),
-            lambda: self._after_umo(pack, pair),
-            on_partial=lambda: freshness.tracker().poll(pack, self._pack_root(pack)),
-            capture_log=True,
-            log_check=run_log.umo_current,
-            verdict_alone=True,
-        )
+        self._umo_job(pack, "Update")
 
     def _umo_install(self, pack):
-        from momw_integrator import freshness, momw_api
-
-        pair = momw_api.current_pair(pack)
-        freshness.tracker().mark(pack, self._pack_root(pack))
-        self._run_terminal(
-            "Install " + pack,
-            self.umo_command("install", pack),
-            lambda: self._after_umo(pack, pair),
-            on_partial=lambda: freshness.tracker().poll(pack, self._pack_root(pack)),
-            capture_log=True,
-            log_check=run_log.umo_current,
-            verdict_alone=True,
+        self._umo_job(
+            pack,
+            "Install",
             note="Without Nexus Premium, click Slow Download in every "
             "browser tab that opens.",
         )
@@ -1889,6 +1884,14 @@ class App:
         self.say("Rebuild blocked: duplicate content entry in the TOML.")
         return False
 
+    def _pack_gate_ok(self, pack):
+        """False when no pack is selected (naming step 2) or the veto blocks."""
+        if not pack:
+            self.say("Select a mod pack on step 2 first.")
+            self.goto("packs")
+            return False
+        return self._openmw_veto_ok()
+
     def refresh_baseline(self, pack, confirm=True):
         """Capture the clean pack order with --no-customizations, exactly once.
 
@@ -1902,11 +1905,7 @@ class App:
         must actually have been produced. A rewritten cfg alone does not prove
         the run was sound, because the tooling runs after the write.
         """
-        if not pack:
-            self.say("Select a mod pack on step 2 first.")
-            self.goto("packs")
-            return
-        if not self._openmw_veto_ok():
+        if not self._pack_gate_ok(pack):
             return
         if not self._version_gate_ok(pack, "Refresh Baseline"):
             return
@@ -1934,6 +1933,16 @@ class App:
             on_bad=lambda: freshness.tracker().reopen(pack),
         )
 
+    def _reload_packs(self):
+        """Drop the caches and refresh the packs screen; returns its hook."""
+        self._packs_loaded = False
+        self.invalidate_mods()
+        screen = self.screens.get("packs")
+        hook = getattr(screen, "refresh_rebuild_state", None)
+        if callable(hook):
+            hook()
+        return hook
+
     def _after_baseline(self, pack):
         snap = baseline_store.capture(pack, self.mods_dir)
         if snap is None:
@@ -1950,12 +1959,7 @@ class App:
         # Only the baseline run promotes the card order (owner decision, brief 03).
         self.settings.mark_built(pack)
         self.index_scope = "custom"
-        self._packs_loaded = False
-        self.invalidate_mods()
-        screen = self.screens.get("packs")
-        hook = getattr(screen, "refresh_rebuild_state", None)
-        if callable(hook):
-            hook()
+        hook = self._reload_packs()
         # Owner decision, brief 06: owe the rebuild and move on only on a clean
         # ok; a warn stays on step 2 with its warning and leaves debt untouched.
         if self._last_outcome != "ok":
@@ -1981,12 +1985,7 @@ class App:
         # keeps the chip and the Refresh Baseline button in place.
         freshness.tracker().acknowledge(pack, self._pack_root(pack))
         self.session.select(pack)
-        self._packs_loaded = False
-        self.invalidate_mods()
-        screen = self.screens.get("packs")
-        hook = getattr(screen, "refresh_rebuild_state", None)
-        if callable(hook):
-            hook()
+        self._reload_packs()
         self.goto("mods")
         # Auto-landing on step 3 after the final chain job: focus the main window.
         # Never between runs (the next terminal must stay frontmost) or on Next.
@@ -1994,11 +1993,7 @@ class App:
 
     def run_configurator(self, pack):
         """Reapply the TOML only, without recapturing the baseline."""
-        if not pack:
-            self.say("Select a mod pack on step 2 first.")
-            self.goto("packs")
-            return
-        if not self._openmw_veto_ok():
+        if not self._pack_gate_ok(pack):
             return
         if not self._version_gate_ok(pack, "Rebuild Config"):
             return

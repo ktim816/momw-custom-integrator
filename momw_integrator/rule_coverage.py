@@ -28,13 +28,18 @@ def isdir(path, caches):
     return hit
 
 
-def base_rel_keys(base_paths, root, caches):
-    key = (
+def _base_key(base_paths, root):
+    """Cheap identity of a base-path list: root, count, first and last."""
+    return (
         root,
         len(base_paths),
         base_paths[0] if base_paths else "",
         base_paths[-1] if base_paths else "",
     )
+
+
+def base_rel_keys(base_paths, root, caches):
+    key = _base_key(base_paths, root)
     cache = caches.rel
     if cache is not None and cache[0] == key:
         return cache[1]
@@ -45,12 +50,7 @@ def base_rel_keys(base_paths, root, caches):
 
 def base_rule_index(base_paths, root, caches):
     """Covering-key index, cached alongside the relative keys."""
-    key = (
-        root,
-        len(base_paths),
-        base_paths[0] if base_paths else "",
-        base_paths[-1] if base_paths else "",
-    )
+    key = _base_key(base_paths, root)
     cache = caches.rule_index
     if cache is not None and cache[0] == key:
         return cache[1]

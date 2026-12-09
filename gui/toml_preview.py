@@ -52,6 +52,25 @@ _LITERAL = re.compile(r"'[^']*'")
 _SCAN = re.compile(r'"(?:[^"\\]|\\.)*"|\'[^\']*\'|[\[\],=]|#')
 
 
+def _pack_spans(lines):
+    """(listName, lo, hi) per [[Customizations]] block, in file order. hi is
+    the next plain heading (or len); a block without a listName yields None.
+    The single span source for the generation marks and the pack selector."""
+    heads = [i for i, l in enumerate(lines)
+             if re.match(r"^\[\[Customizations\]\][ \t]*$", l)]
+    out = []
+    for k, lo in enumerate(heads):
+        hi = heads[k + 1] if k + 1 < len(heads) else len(lines)
+        name = None
+        for j in range(lo + 1, hi):
+            m = re.match(r"\s*listName\s*=\s*[\"']([^\"']+)", lines[j])
+            if m:
+                name = m.group(1)
+                break
+        out.append((name, lo, hi))
+    return out
+
+
 def _hex(r, g, b):
     return "#%02x%02x%02x" % (
         max(0, min(255, round(r * 255))),
@@ -259,24 +278,27 @@ class TomlPreview(Gtk.Box):
 
     # ---- rendering ----
     def _generated_lines(self):
-        """Line indices the generation writes: the auto insert section (up to
-        the next pack's plain heading) plus the removal-array items it adds.
-        Structural, not diff-vs-base: an idempotent re-sort keeps the marks."""
+        """Line indices the generation writes: the active pack's auto insert
+        section (up to the next pack's plain heading) plus the removal-array
+        items it adds. Structural, not diff-vs-base: an idempotent re-sort keeps
+        the marks. Scoped to the selected pack's span: the file holds one block
+        per pack, each with its own AUTO marker, and the first marker in the
+        file belongs to whichever pack sorts first, not the selected one."""
         lines = self.result.toml.splitlines()
         marked = set()
-        start = next((i for i, l in enumerate(lines)
-                      if l.strip() == AUTO_MARKER), None)
+        span = next(((lo, hi) for name, lo, hi in _pack_spans(lines)
+                     if name == self.result.list_name), None)
+        if span is None:
+            return marked
+        lo, hi = span
+        start = next((i for i in range(lo, hi)
+                      if lines[i].strip() == AUTO_MARKER), None)
         if start is not None:
-            end = len(lines)
-            for j in range(start + 1, len(lines)):
-                if re.match(r"^\[\[Customizations\]\][ \t]*$", lines[j]):
-                    end = j
-                    break
-            marked.update(range(start, end))
+            marked.update(range(start, hi))
         removals = set(self.result.remove_data) | set(self.result.remove_content)
         in_array = False
-        for i, l in enumerate(lines):
-            s = l.strip()
+        for i in range(lo, hi):
+            s = lines[i].strip()
             if re.match(r"^(removeData|removeContent)\s*=\s*\[", s):
                 in_array = not s.endswith("]")
                 continue

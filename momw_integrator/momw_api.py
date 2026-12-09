@@ -33,6 +33,8 @@ import hashlib
 import html
 import json
 import re
+import socket
+import ssl
 import threading
 import time
 import urllib.error
@@ -90,6 +92,29 @@ class ApiError(RuntimeError):
     pass
 
 
+def brief_error(exc):
+    """Short human reason for a failed request: no errno, no urlopen wrapper,
+    no URL (owner 12-09). Unknown exceptions keep their own message."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return "HTTP %s" % exc.code
+    reason = getattr(exc, "reason", None)
+    if isinstance(reason, socket.gaierror) or isinstance(exc, socket.gaierror):
+        return "DNS lookup failed"
+    if isinstance(reason, ConnectionRefusedError):
+        return "connection refused"
+    if isinstance(reason, ssl.SSLError):
+        return "TLS handshake failed"
+    if isinstance(reason, (socket.timeout, TimeoutError)) or isinstance(
+        exc, (socket.timeout, TimeoutError)
+    ):
+        return "timed out"
+    if isinstance(reason, OSError):
+        return reason.strerror or "network error"
+    if isinstance(exc, urllib.error.URLError):
+        return str(reason) if reason is not None else "network error"
+    return str(exc)
+
+
 def current_base():
     """The one site switch: Settings > Use beta site drives every default base.
 
@@ -124,7 +149,92 @@ def _write_cache(raw):
     tmp.replace(CACHE_FILE)
 
 
-def _get(url, timeout=25, accept="application/json"):
+# getaddrinfo ignores the socket timeout, so the open (DNS + connect + TLS +
+# response headers) runs in a daemon thread joined for CONNECT_DEADLINE_S.
+# Once it returns, the transfer is bounded only by the per-recv socket timeout:
+# a slow download is never cut mid-stream (owner 12-09).
+CONNECT_DEADLINE_S = 30
+
+
+def open_url(req, timeout, connect_s=None):
+    """urlopen with a connect-phase deadline; URLError on connect timeout so
+    every existing OSError/URLError handler and stale fallback keeps working."""
+    if connect_s is None:
+        connect_s = CONNECT_DEADLINE_S
+    if _ABORT.is_set():
+        raise urllib.error.URLError("network connection lost")
+    box = []
+
+    def work():
+        try:
+            box.append(urllib.request.urlopen(req, timeout=timeout))
+        except Exception as exc:
+            box.append(exc)
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + connect_s
+    while not box:
+        thread.join(0.2)
+        if _ABORT.is_set():
+            raise urllib.error.URLError("network connection lost")
+        if time.monotonic() >= deadline:
+            raise urllib.error.URLError("connect timed out after %d s" % connect_s)
+    result = box[0]
+    if isinstance(result, Exception):
+        raise result
+    return result
+
+
+_ABORT = threading.Event()
+_LIVE = set()
+_LIVE_LOCK = threading.Lock()
+
+
+def abort_requests():
+    """Network lost: interrupt every in-flight connect and read at once.
+
+    shutdown() is what wakes a blocked recv; close() alone leaves the reading
+    thread parked until its socket timeout (owner 12-09).
+    """
+    _ABORT.set()
+    with _LIVE_LOCK:
+        live = list(_LIVE)
+    for resp in live:
+        raw = getattr(getattr(resp, "fp", None), "raw", None)
+        sock = getattr(raw, "_sock", None)
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+def reset_abort():
+    """Network restored: new requests fail on their own merits again."""
+    _ABORT.clear()
+
+
+def read_body(resp, size=None):
+    """resp.read() registered for abort_requests, so a lost network surfaces
+    as one short reason instead of an EOF or errno surprise mid-transfer."""
+    with _LIVE_LOCK:
+        _LIVE.add(resp)
+    try:
+        raw = resp.read() if size is None else resp.read(size)
+    except Exception as exc:
+        if _ABORT.is_set():
+            raise urllib.error.URLError("network connection lost") from exc
+        raise
+    finally:
+        with _LIVE_LOCK:
+            _LIVE.discard(resp)
+    if _ABORT.is_set():
+        raise urllib.error.URLError("network connection lost")
+    return raw
+
+
+def _get(url, timeout=10, accept="application/json"):
     req = urllib.request.Request(
         url,
         headers={
@@ -132,11 +242,11 @@ def _get(url, timeout=25, accept="application/json"):
             "Accept": accept,
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", "replace")
+    with open_url(req, timeout) as resp:
+        return read_body(resp).decode("utf-8", "replace")
 
 
-def _get_json(url, timeout=25):
+def _get_json(url, timeout=10):
     return json.loads(_get(url, timeout=timeout))
 
 
@@ -145,6 +255,28 @@ _FORCE = threading.local()
 
 def _force_active():
     return getattr(_FORCE, "on", False)
+
+
+_STALE = threading.local()
+
+
+def reset_stale():
+    """Clear this thread's failed-fetch marker before a network job."""
+    _STALE.on = False
+
+
+def note_stale():
+    """Record that a fetch failed and cached or partial data was served."""
+    _STALE.on = True
+
+
+def stale_fallback():
+    """True when this thread served cached or partial data after a failed fetch.
+
+    The GUI reads it at the end of a job so a silent cache fallback reads as
+    a warning instead of a clean refresh.
+    """
+    return getattr(_STALE, "on", False)
 
 
 @contextlib.contextmanager
@@ -182,8 +314,8 @@ def _fetch_text(url):
             "Accept-Encoding": "gzip",
         },
     )
-    with urllib.request.urlopen(request, timeout=30) as reply:
-        payload = reply.read()
+    with open_url(request, timeout=10) as reply:
+        payload = read_body(reply)
         if reply.headers.get("Content-Encoding") == "gzip":
             payload = gzip.decompress(payload)
         return payload.decode("utf-8", "replace")
@@ -224,8 +356,9 @@ def fetch(path, base=None, force=False, ttl=TTL):
         data = _get_json(url)
     except (urllib.error.URLError, urllib.error.HTTPError, ValueError, OSError) as exc:
         if valid:
+            note_stale()
             return entry["data"]
-        raise ApiError("%s: %s" % (url, exc)) from exc
+        raise ApiError(brief_error(exc)) from exc
     raw[url] = {"schema": SCHEMA, "at": time.time(), "data": data}
     _write_cache(raw)
     return data
@@ -323,9 +456,9 @@ def _read_changelog(url, limit=CHANGELOG_LIMIT):
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     text = ""
     read = 0
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with open_url(req, timeout=10) as resp:
         while read < limit:
-            chunk = resp.read(min(16384, limit - read))
+            chunk = read_body(resp, min(16384, limit - read))
             if not chunk:
                 break
             read += len(chunk)
@@ -357,7 +490,7 @@ def list_version(slug, force=False, cached_only=False, base=None):
     try:
         body = _read_changelog(url)
     except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
-        return {"version": "", "items": None, "date": "", "error": "%s: %s" % (url, exc)}
+        return {"version": "", "items": None, "date": "", "error": brief_error(exc)}
     version, items, date, parse_error = _parse_first_release(body)
     if parse_error:
         # No body is kept, so an unparseable page is never cached: the next
@@ -527,6 +660,7 @@ def descriptors(slug, base=None, force=False):
     try:
         body = fetch(LIST_PATH.format(slug=slug), base=_base(base), force=force)
     except ApiError:
+        note_stale()
         return []
     if isinstance(body, dict):
         return body.get("mods") or []
@@ -587,8 +721,9 @@ def _lists_page(base=None, force=False, ttl=CATALOG_TTL):
         body = _fetch_text(url)
     except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
         if valid:
+            note_stale()
             return entry["meta"], entry.get("required_openmw") or ""
-        raise ApiError("%s: %s" % (url, exc)) from exc
+        raise ApiError(brief_error(exc)) from exc
     meta = _meta_from_body(body)
     required = parse_required(body) or ""
     raw[url] = {

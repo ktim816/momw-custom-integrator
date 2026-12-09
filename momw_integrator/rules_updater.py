@@ -4,11 +4,12 @@ Two independent groups so the UI can pull mlox rules and MOMW seeds separately.
 Progress is reported through a callback; nothing is printed here.
 """
 
+import threading
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from . import momw_api
 from .config import GITLAB_DATA
 
 MLOX_SOURCES = (
@@ -36,8 +37,8 @@ def _fetch(name, url, dest):
         req = urllib.request.Request(
             url, headers={"User-Agent": "momw-custom-integrator"}
         )
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            raw = resp.read()
+        with momw_api.open_url(req, timeout=20) as resp:
+            raw = momw_api.read_body(resp)
         text = raw.decode("utf-8")
         if not text.strip():
             raise ValueError("empty file received")
@@ -52,7 +53,7 @@ def _fetch(name, url, dest):
                 tmp.unlink()
             except OSError:
                 pass
-        return (name, False, str(exc))
+        return (name, False, momw_api.brief_error(exc))
 
 
 def pull(group, dest_dir, progress=None):
@@ -66,16 +67,23 @@ def pull(group, dest_dir, progress=None):
     except OSError as exc:
         return False, [(dest.name, False, str(exc))]
 
-    results = []
     total = len(sources)
+    results = [None] * total
     # Downloads overlap; progress and results stay in source order so the
     # caller sees the same message sequence as a sequential pull.
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(_fetch, name, url, dest) for name, url in sources]
-        for index, (name, _url) in enumerate(sources):
-            if progress:
-                progress(index, total, name)
-            results.append(futures[index].result())
-            if progress:
-                progress(index + 1, total, name)
+    def run(index, name, url):
+        results[index] = _fetch(name, url, dest)
+
+    threads = [
+        threading.Thread(target=run, args=(i, n, u), daemon=True)
+        for i, (n, u) in enumerate(sources)
+    ]
+    for thread in threads:
+        thread.start()
+    for index, (name, _url) in enumerate(sources):
+        if progress:
+            progress(index, total, name)
+        threads[index].join()
+        if progress:
+            progress(index + 1, total, name)
     return all(r[1] for r in results), results

@@ -5,6 +5,7 @@ from pathlib import Path
 from gi.repository import Gtk
 
 from gui.fields import FIELDS, TIPS
+from gui.netwatch import OFF_TIP
 from gui.widgets import (
     PathRow,
     button,
@@ -46,6 +47,7 @@ class PathsScreen(Gtk.Box):
         self.set_valign(Gtk.Align.FILL)
         self.set_border_width(12)
         self._nav_enabled = True
+        self._net_enabled = True
 
         fields = vbox(spacing=10)
         self.rows = {}
@@ -126,13 +128,24 @@ class PathsScreen(Gtk.Box):
         self._nav_enabled = enabled
         self.detect_btn.set_sensitive(enabled)
         self.reload_btn.set_sensitive(enabled)
-        self.pull_mlox_btn.set_sensitive(enabled)
-        self.pull_seeds_btn.set_sensitive(enabled)
+        self.pull_mlox_btn.set_sensitive(enabled and self._net_enabled)
+        self.pull_seeds_btn.set_sensitive(enabled and self._net_enabled)
         self.order_btn.set_sensitive(enabled)
         for row in self.rows.values():
             row.entry.set_sensitive(enabled)
             row.browse_btn.set_sensitive(enabled)
         self._validate()
+
+    def set_network_enabled(self, enabled):
+        """The two pull actions need the internet; the reason rides in the
+        tooltip while the network is down."""
+        self._net_enabled = enabled
+        for btn, tip in (
+            (self.pull_mlox_btn, PULL_MLOX_TIP),
+            (self.pull_seeds_btn, PULL_SEEDS_TIP),
+        ):
+            btn.set_sensitive(enabled and self._nav_enabled)
+            btn.set_tooltip_text(tip if enabled else OFF_TIP)
 
     def _ensure_dir(self, value):
         try:

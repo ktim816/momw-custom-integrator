@@ -13,6 +13,8 @@ import shlex
 import urllib.error
 import urllib.parse
 
+from . import momw_api
+
 API = "https://gitlab.com/api/v4/projects/%d/repository/files/%s/raw?ref=%s"
 
 SOURCES = {
@@ -57,8 +59,6 @@ def _raw(tool, force=False, ref="master"):
     The cache holds the parse result, so a modal open never re-parses a body
     and a stale (body-bearing) entry is refetched once and rewritten small.
     """
-    from momw_integrator import momw_api
-
     spec = SOURCES[tool]
     url = API % (spec["project"], urllib.parse.quote(spec["path"], safe=""), ref)
     raw = momw_api._read_cache()
@@ -70,8 +70,9 @@ def _raw(tool, force=False, ref="master"):
         body = momw_api._fetch_text(url)
     except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
         if valid:
+            momw_api.note_stale()
             return entry["flags"]
-        raise RuntimeError("%s: %s" % (url, exc)) from exc
+        raise RuntimeError(momw_api.brief_error(exc)) from exc
     flags = parse_fish(body) if tool == "configurator" else parse_typer(body)
     raw[url] = {"schema": momw_api.SCHEMA, "flags": flags}
     momw_api._write_cache(raw)
@@ -214,7 +215,7 @@ def refresh(force=True, progress=None):
         try:
             result[tool] = read(tool, force=force)
         except RuntimeError as exc:
-            result[tool] = {"error": str(exc)}
+            result[tool] = {"error": momw_api.brief_error(exc)}
     return result
 
 
@@ -235,8 +236,6 @@ def cached(tool):
     flags already stored. None means absent or stale (the dialog shows its
     loader and fetches); a valid entry returns its flags dict, possibly empty.
     """
-    from momw_integrator import momw_api
-
     spec = SOURCES[tool]
     url = API % (spec["project"], urllib.parse.quote(spec["path"], safe=""), "master")
     entry = momw_api._read_cache().get(url) or {}

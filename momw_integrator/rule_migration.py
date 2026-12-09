@@ -79,6 +79,19 @@ def _dir_is_empty(path):
     return True
 
 
+def _display_path(text):
+    """Trim a rule path to the part under umo/ or custom/ for display."""
+    parts = [p for p in str(text).split(os.sep) if p]
+    display = str(text)
+    for marker in ("umo", "custom"):
+        if marker in parts:
+            rest = parts[parts.index(marker) + 1 :]
+            if rest:
+                display = os.path.join(*rest)
+            break
+    return display
+
+
 def analyze_paths(custom_paths):
     """Validate custom data= directories: existence and non-emptiness.
 
@@ -101,14 +114,7 @@ def analyze_paths(custom_paths):
             status = "empty"
         else:
             status = "moved" if repair else "missing"
-        parts = [p for p in str(path).split(os.sep) if p]
-        display = str(path)
-        for marker in ("umo", "custom"):
-            if marker in parts:
-                rest = parts[parts.index(marker) + 1 :]
-                if rest:
-                    display = os.path.join(*rest)
-                break
+        display = _display_path(path)
         out.append(
             {
                 "field": PATH_FIELD,
@@ -144,14 +150,7 @@ def analyze_inserts(inserts, index):
                     continue
             elif line.lower() in index:
                 continue
-            display = line
-            parts = [p for p in line.split(os.sep) if p]
-            for marker in ("umo", "custom"):
-                if marker in parts:
-                    rest = parts[parts.index(marker) + 1 :]
-                    if rest:
-                        display = os.path.join(*rest)
-                    break
+            display = _display_path(line)
             out.append(
                 {
                     "field": INSERT_FIELD,

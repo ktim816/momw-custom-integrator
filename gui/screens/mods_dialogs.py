@@ -24,21 +24,12 @@ from gui.widgets import (
     short_path,
     vbox,
 )
-from momw_integrator.theme import C
+from momw_integrator.theme import C, mix
 
 def _color(spec):
     rgba = Gdk.RGBA()
     rgba.parse(spec)
     return rgba
-
-
-def _blend(a, b, t):
-    out = Gdk.RGBA()
-    out.red = a.red + (b.red - a.red) * t
-    out.green = a.green + (b.green - a.green) * t
-    out.blue = a.blue + (b.blue - a.blue) * t
-    out.alpha = 1.0
-    return out
 
 
 def _rounded_rect(cr, x, y, w, h, r):
@@ -124,9 +115,9 @@ class DropCellRenderer(Gtk.CellRenderer):
 
         surface = _color(C["panel"])
         ink = _color(C["text"])
-        fill = _blend(surface, ink, 0.16 if hovered else 0.06)
-        edge = _blend(surface, ink, 0.40 if hovered else 0.22)
-        glyph = _blend(surface, ink, 0.95 if hovered else 0.68)
+        fill = mix(surface, ink, 0.16 if hovered else 0.06)
+        edge = mix(surface, ink, 0.40 if hovered else 0.22)
+        glyph = mix(surface, ink, 0.95 if hovered else 0.68)
 
         radius = max(3.0, side * 0.22)
         _rounded_rect(cr, x + 0.5, y + 0.5, side - 1, side - 1, radius)

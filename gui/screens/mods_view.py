@@ -52,7 +52,7 @@ from gui.widgets import (
     smart_match,
     vbox,
 )
-from momw_integrator.theme import C
+from momw_integrator.theme import C, mix
 
 if TYPE_CHECKING:
     pass
@@ -80,16 +80,6 @@ def _dim_hex(tree, fg, bg, amount):
     for x, y in ((a.red, b.red), (a.green, b.green), (a.blue, b.blue)):
         parts.append(max(0, min(255, int(round((x + (y - x) * amount) * 255)))))
     return "#%02x%02x%02x" % tuple(parts)
-
-
-def _blend_rgba(a, b, t):
-    """Mix two Gdk.RGBA colours; t is the share of b. Result is opaque."""
-    out = Gdk.RGBA()
-    out.red = a.red + (b.red - a.red) * t
-    out.green = a.green + (b.green - a.green) * t
-    out.blue = a.blue + (b.blue - a.blue) * t
-    out.alpha = 1.0
-    return out
 
 
 def _rgba_hex(rgba):
@@ -563,9 +553,9 @@ class ModsView(ModsState):
         base = ctx.lookup_color("theme_base_color")[1]
         fore = ctx.lookup_color("theme_fg_color")[1]
         sel = ctx.lookup_color("theme_selected_bg_color")[1]
-        plain = _blend_rgba(base, fore, 0.07)
-        fresh = _blend_rgba(base, sel, 0.16)
-        label = _blend_rgba(fore, base, 0.28)
+        plain = mix(base, fore, 0.07)
+        fresh = mix(base, sel, 0.16)
+        label = mix(fore, base, 0.28)
         return (_rgba_hex(label), _rgba_hex(fresh), _rgba_hex(plain))
 
     def _render_tree(self, key, page):

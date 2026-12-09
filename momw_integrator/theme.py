@@ -105,7 +105,9 @@ def _parse(spec):
     return out
 
 
-def _mix(a, b, t):
+def mix(a, b, t):
+    """Mix two Gdk.RGBA colours; t is the share of b. Result is opaque.
+    Single owner of colour blending (brief 47): gui imports this."""
     out = Gdk.RGBA()
     out.red = a.red + (b.red - a.red) * t
     out.green = a.green + (b.green - a.green) * t
@@ -158,14 +160,14 @@ def init(widget=None):
     pending = _parse(PENDING_COLOR)
 
     def tint(color):
-        return _hex(_mix(base, color, ROW_TINT))
+        return _hex(mix(base, color, ROW_TINT))
 
     palette = {
         "panel": _hex(base),
         "border": _hex(resolved["borders"]),
         "text": _hex(fg),
-        "muted": _hex(_mix(bg, fg, 0.58)),
-        "card_hover": _hex(_mix(bg, fg, 0.06)),
+        "muted": _hex(mix(bg, fg, 0.58)),
+        "card_hover": _hex(mix(bg, fg, 0.06)),
         "ok": _hex(success),
         "warn": _hex(warning),
         "bad": _hex(error),
@@ -229,9 +231,9 @@ def hover_band(ctx, tint_hex, hue_hex, tinted):
     readable); neutral rows mix theme_base_color toward theme_selected_bg_color.
     Tokens / owner state constants only."""
     if tinted and tint_hex and hue_hex:
-        return _hex(_mix(_parse(tint_hex), _parse(hue_hex), HOVER_MIX))
+        return _hex(mix(_parse(tint_hex), _parse(hue_hex), HOVER_MIX))
     found, base = ctx.lookup_color("theme_base_color")
     found2, sel = ctx.lookup_color("theme_selected_bg_color")
     if found and found2:
-        return _hex(_mix(base, sel, HOVER_MIX))
+        return _hex(mix(base, sel, HOVER_MIX))
     raise RuntimeError("hover tokens undefined: theme_base_color/theme_selected_bg_color")

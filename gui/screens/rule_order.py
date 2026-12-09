@@ -10,11 +10,12 @@ is (pack, file name). Per-pack order persists as sections in the shared yml.
 
 from gi.repository import Gtk
 
-from gui.screens.mods_view import _blend_rgba, _rgba_hex
+from gui.screens.mods_view import _rgba_hex
 from gui.screens.rule_migration import ARROW_OPEN, ARROW_SHUT, MARKER_WIDTH
 from gui.strike import StrikeCellRenderer
 from gui.widgets import bold, button, dim, hbox, scrolled, spacer
 from momw_integrator import rule_paths
+from momw_integrator.theme import mix
 
 C_NUM, C_NAME, C_HEADER, C_PACK, C_FG, C_BG, C_TIP = range(7)
 TABLE_HEIGHT = 110
@@ -97,8 +98,8 @@ class _OrderBlock(Gtk.Box):
         ok_fore, fore = ctx.lookup_color("theme_fg_color")
         if not (ok_base and ok_fore):
             return "", ""
-        band = _rgba_hex(_blend_rgba(base, fore, 0.07))
-        label = _rgba_hex(_blend_rgba(fore, base, 0.28))
+        band = _rgba_hex(mix(base, fore, 0.07))
+        label = _rgba_hex(mix(fore, base, 0.28))
         return label, band
 
     def render(self):

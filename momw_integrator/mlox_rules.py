@@ -12,6 +12,16 @@ def resolve_pattern(pattern, available):
     return [p for p in available if regex.match(p)]
 
 
+def _rule_lines(file_path):
+    """Stripped non-blank, non-comment lines; directive markers kept."""
+    with open(file_path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith(";") or line.startswith("@"):
+                continue
+            yield line
+
+
 def parse_mlox_rules(rule_files):
     """Return (order_blocks, standard_near_end, my_near_end).
 
@@ -29,24 +39,20 @@ def parse_mlox_rules(rule_files):
         if not file_path.exists():
             continue
         is_individual = file_path.name not in SHARED_RULE_NAMES
-        with open(file_path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith(";") or line.startswith("@"):
-                    continue
-                if line.startswith("["):
-                    if current_block:
-                        order_blocks.append(current_block)
-                    current_block = []
-                    current_directive = line[1:].split("]")[0].strip().lower()
-                    continue
-                if current_directive == "order":
-                    current_block.append(line)
-                elif current_directive == "nearend":
-                    if is_individual:
-                        my_near_end.append(line)
-                    else:
-                        standard_near_end.append(line)
+        for line in _rule_lines(file_path):
+            if line.startswith("["):
+                if current_block:
+                    order_blocks.append(current_block)
+                current_block = []
+                current_directive = line[1:].split("]")[0].strip().lower()
+                continue
+            if current_directive == "order":
+                current_block.append(line)
+            elif current_directive == "nearend":
+                if is_individual:
+                    my_near_end.append(line)
+                else:
+                    standard_near_end.append(line)
     if current_block:
         order_blocks.append(current_block)
     return order_blocks, standard_near_end, my_near_end
@@ -61,26 +67,22 @@ def parse_data_path_order_blocks(file_path):
     if not file_path.exists():
         return order_blocks, near_end_patterns
 
-    with open(file_path, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith(";") or line.startswith("@"):
-                continue
-            if line.startswith("["):
-                if current_block and current_directive == "order":
-                    order_blocks.append(current_block)
-                current_block = []
-                current_directive = line[1:].split("]")[0].strip().lower()
-                continue
-            if current_directive in ("order", "nearend"):
-                path = line.strip('"').strip("'")
-                if path.startswith("data="):
-                    path = path[5:].strip().strip('"').strip("'")
-                path = expand_home(path)
-                if current_directive == "order":
-                    current_block.append(path)
-                else:
-                    near_end_patterns.append(path)
+    for line in _rule_lines(file_path):
+        if line.startswith("["):
+            if current_block and current_directive == "order":
+                order_blocks.append(current_block)
+            current_block = []
+            current_directive = line[1:].split("]")[0].strip().lower()
+            continue
+        if current_directive in ("order", "nearend"):
+            path = line.strip('"').strip("'")
+            if path.startswith("data="):
+                path = path[5:].strip().strip('"').strip("'")
+            path = expand_home(path)
+            if current_directive == "order":
+                current_block.append(path)
+            else:
+                near_end_patterns.append(path)
     if current_block and current_directive == "order":
         order_blocks.append(current_block)
     return order_blocks, near_end_patterns

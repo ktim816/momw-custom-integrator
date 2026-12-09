@@ -49,6 +49,16 @@ IGNORE_DIRS = {"__macosx", ".git", ".svn", ".hg", "dump", "ww"}
 MAX_DEPTH = 7
 
 
+def _subdirs(it):
+    """scandir entries that are real directories; a stat failure drops one."""
+    for entry in it:
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                yield entry
+        except OSError:
+            continue
+
+
 def mod_dirs(mods_dir):
     """Mod folders live at custom/<Mod> and custom/umo/<Mod>."""
     base = Path(mods_dir) / "custom"
@@ -58,12 +68,7 @@ def mod_dirs(mods_dir):
             continue
         try:
             with os.scandir(parent) as it:
-                for entry in it:
-                    try:
-                        if not entry.is_dir(follow_symlinks=False):
-                            continue
-                    except OSError:
-                        continue
+                for entry in _subdirs(it):
                     if entry.name.lower() in IGNORE_DIRS or entry.name == "umo":
                         continue
                     real = os.path.realpath(entry.path)
@@ -157,12 +162,7 @@ def scan_mod(mod_root):
             continue
         try:
             with os.scandir(current) as it:
-                for entry in it:
-                    try:
-                        if not entry.is_dir(follow_symlinks=False):
-                            continue
-                    except OSError:
-                        continue
+                for entry in _subdirs(it):
                     low = entry.name.lower()
                     if low in IGNORE_DIRS or low in RESOURCE_DIRS:
                         continue

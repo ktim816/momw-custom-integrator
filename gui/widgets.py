@@ -20,6 +20,33 @@ SECTION_GAP = 20  # action row kept clear of the wrapped body text
 DIALOG_PAD = 8  # dialog content border and the empty gap above the button row
 DIALOG_SPACING = 4  # dialog content spacing
 
+
+def fixed_dialog(dialog):
+    """The brief-11 fixed footprint: 420x260, non-resizable, centred on the
+    parent. resizable=False sizes to the content's NATURAL request, ignoring
+    the default, so the size is pinned as well. Returns the content area with
+    the standard spacing/border applied."""
+    dialog.set_default_size(420, 260)
+    dialog.set_resizable(False)
+    dialog.set_size_request(420, 260)
+    dialog.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
+    area = dialog.get_content_area()
+    area.set_spacing(DIALOG_SPACING)
+    area.set_border_width(DIALOG_PAD)
+    return area
+
+
+def pack_dialog_body(area, body):
+    """Capped wrapped body, expanding filler, then the fixed gap above the
+    button row (a small fixed gap, not border padding)."""
+    body.set_max_width_chars(46)
+    area.pack_start(body, False, False, 0)
+    area.pack_start(Gtk.Box(), True, True, 0)
+    gap = Gtk.Box()
+    gap.set_size_request(-1, DIALOG_PAD)
+    area.pack_start(gap, False, False, 0)
+
+
 _CARD_STYLE_DONE = False
 
 

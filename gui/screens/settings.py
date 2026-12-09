@@ -2,7 +2,7 @@
 
 from gi.repository import Gtk
 
-from gui.widgets import DIALOG_PAD, DIALOG_SPACING, bold, button, dim, vbox
+from gui.widgets import bold, button, dim, fixed_dialog, vbox
 from momw_integrator import momw_api
 
 
@@ -15,10 +15,6 @@ class SettingsDialog(Gtk.Dialog):
             destroy_with_parent=True,
         )
         self.app = app
-        self.set_default_size(420, 260)
-        self.set_resizable(False)
-        self.set_size_request(420, 260)
-        self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         close = button(
             "Close",
             tip="Close List Source; a flipped switch is already applied",
@@ -27,9 +23,7 @@ class SettingsDialog(Gtk.Dialog):
         close.set_can_default(True)
         self.add_action_widget(close, Gtk.ResponseType.CLOSE)
 
-        area = self.get_content_area()
-        area.set_spacing(DIALOG_SPACING)
-        area.set_border_width(DIALOG_PAD)
+        area = fixed_dialog(self)
         row = Gtk.Grid(row_spacing=8, column_spacing=12)
         col = vbox(spacing=0)
         col.pack_start(bold("Use beta site"), False, False, 0)

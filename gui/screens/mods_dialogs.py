@@ -15,11 +15,12 @@ from gui.strike import StrikeCellRenderer
 from gui.toml_preview import TomlPreview
 from gui.widgets import (
     DIALOG_PAD,
-    DIALOG_SPACING,
     bold,
     button,
     dim,
+    fixed_dialog,
     hbox,
+    pack_dialog_body,
     scrolled,
     short_path,
     vbox,
@@ -166,12 +167,6 @@ class RebuildPromptDialog(Gtk.Dialog):
             title="Rebuild Config?", transient_for=app.win, modal=True,
             destroy_with_parent=True,
         )
-        self.set_default_size(420, 260)
-        self.set_resizable(False)
-        # resizable=False sizes to the content's NATURAL request, ignoring the
-        # default; cap the body's natural width and pin the size so it is 420x260.
-        self.set_size_request(420, 260)
-        self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         later = button(
             "Later",
             tip="Postpone the rebuild; run Rebuild Config on step 3 later",
@@ -192,11 +187,9 @@ class RebuildPromptDialog(Gtk.Dialog):
             run.set_sensitive(False)
             run.set_tooltip_text("The beta site requires a newer OpenMW - see step 2.")
 
-        area = self.get_content_area()
         # Tight padding keeps the content min-height under the 260 px default;
         # a taller default would be clamped up to the wrapped body's minimum.
-        area.set_spacing(DIALOG_SPACING)
-        area.set_border_width(DIALOG_PAD)
+        area = fixed_dialog(self)
         body = dim(
             "Apply rewrote momw-customizations.toml, but openmw.cfg still "
             "describes the previous order. Rebuild Config runs "
@@ -206,14 +199,7 @@ class RebuildPromptDialog(Gtk.Dialog):
             "on step 3 when ready." % pack,
             wrap=True,
         )
-        body.set_max_width_chars(46)
-        area.pack_start(body, False, False, 0)
-        # Empty filler gives the box its height; a small fixed gap (not border
-        # padding) separates the description from the button row.
-        area.pack_start(Gtk.Box(), True, True, 0)
-        gap = Gtk.Box()
-        gap.set_size_request(-1, DIALOG_PAD)
-        area.pack_start(gap, False, False, 0)
+        pack_dialog_body(area, body)
         decorate_dialog(self)
         # add_action_widget and the content row are not shown by run(); without
         # show_all the modal opens as an empty title bar (buttons and body hidden).
@@ -239,10 +225,6 @@ class UmoRemoveDialog(Gtk.Dialog):
             title="Remove with umo?", transient_for=app.win, modal=True,
             destroy_with_parent=True,
         )
-        self.set_default_size(420, 260)
-        self.set_resizable(False)
-        self.set_size_request(420, 260)
-        self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         cancel = button(
             "Cancel",
             tip="Keep the mods; nothing is deleted",
@@ -272,9 +254,7 @@ class UmoRemoveDialog(Gtk.Dialog):
         )
         self.delete_check.connect("notify::active", self._save_preference)
 
-        area = self.get_content_area()
-        area.set_spacing(DIALOG_SPACING)
-        area.set_border_width(DIALOG_PAD)
+        area = fixed_dialog(self)
         self._targets = targets
         self._cache_dir = app.settings["momw_cache_dir"]
         body = dim("", wrap=True)
@@ -356,11 +336,6 @@ class NoCustomModsDialog(Gtk.Dialog):
             title=self.TITLES[kind], transient_for=app.win, modal=True,
             destroy_with_parent=True,
         )
-        # Same fixed footprint as RebuildPromptDialog (brief 11 contract).
-        self.set_default_size(420, 260)
-        self.set_resizable(False)
-        self.set_size_request(420, 260)
-        self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         close = button(
             "Close",
             tip=(
@@ -383,16 +358,9 @@ class NoCustomModsDialog(Gtk.Dialog):
             update.set_can_default(True)
             self.add_action_widget(update, Gtk.ResponseType.OK)
 
-        area = self.get_content_area()
-        area.set_spacing(DIALOG_SPACING)
-        area.set_border_width(DIALOG_PAD)
+        area = fixed_dialog(self)
         body = dim(self._body(kind, detail, offer), wrap=True)
-        body.set_max_width_chars(46)
-        area.pack_start(body, False, False, 0)
-        area.pack_start(Gtk.Box(), True, True, 0)
-        gap = Gtk.Box()
-        gap.set_size_request(-1, DIALOG_PAD)
-        area.pack_start(gap, False, False, 0)
+        pack_dialog_body(area, body)
         decorate_dialog(self)
         self.show_all()
         self.set_default_response(Gtk.ResponseType.CANCEL)

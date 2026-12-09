@@ -165,6 +165,17 @@ class TomlPreview(Gtk.Box):
         row.set_margin_top(4)
         row.set_margin_end(4)
         row.pack_start(Gtk.Box(), True, True, 0)
+        row.pack_start(dim("Pack"), False, False, 0)
+        self.pack_combo = Gtk.ComboBoxText()
+        for name, _lo, _hi in _pack_spans(self.result.toml.splitlines()):
+            if name:
+                self.pack_combo.append(name, name)
+        self.pack_combo.set_active_id(self.result.list_name)
+        self.pack_combo.set_tooltip_text(
+            "Jump to a pack's [[Customizations]] section in the preview."
+        )
+        self.pack_combo.connect("changed", self._on_pack)
+        row.pack_start(self.pack_combo, False, False, 0)
         row.pack_start(dim("Indent"), False, False, 0)
         self.indent_combo = Gtk.ComboBoxText()
         for key, label in _INDENT_LABELS:
@@ -465,11 +476,15 @@ class TomlPreview(Gtk.Box):
 
     def _on_map(self, view):
         view.disconnect(self._map_handler)
-        GLib.idle_add(self._scroll_to_active)
+        GLib.idle_add(self._scroll_to_pack, self.result.list_name)
 
-    def _scroll_to_active(self):
+    def _on_pack(self, combo):
+        name = combo.get_active_id()
+        if name is not None:
+            self._scroll_to_pack(name)
+
+    def _scroll_to_pack(self, name):
         buf = self.view.get_buffer()
-        name = self.result.list_name
         for i in range(buf.get_line_count() - 1):
             it = buf.get_iter_at_line(i)
             en = it.copy()

@@ -52,6 +52,16 @@ def _parse_rgba(spec):
     return out
 
 
+def _selection_band(hue_hex, ctx):
+    """(band, grad) for a selected row: gradient first, flat band fallback."""
+    grad = theme.selection_gradient(hue_hex, ctx)
+    if grad is None:
+        selhex = theme.selection_band(hue_hex)
+        if selhex is not None:
+            return _parse_rgba(selhex), None
+    return None, grad
+
+
 def _paint_band(cr, x, y, w, h, band, grad):
     """Fill a row band: a vertical value gradient (selection, mirroring the
     theme's neutral-selection transition) or a flat colour (rest / hover)."""
@@ -184,11 +194,7 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         grad = None
         if selected:
             if tinted:
-                grad = theme.selection_gradient(hue_hex, ctx)
-                if grad is None:
-                    selhex = theme.selection_band(hue_hex)
-                    if selhex is not None:
-                        band = _parse_rgba(selhex)
+                band, grad = _selection_band(hue_hex, ctx)
         elif prelit:
             band = _parse_rgba(theme.hover_band(ctx, tint_hex, hue_hex, tinted))
         elif tinted:
@@ -290,11 +296,7 @@ class StateToggle(Gtk.CellRendererToggle):
         grad = None
         if selected:
             if tinted and hue_hex:
-                grad = theme.selection_gradient(hue_hex, ctx)
-                if grad is None:
-                    selhex = theme.selection_band(hue_hex)
-                    if selhex is not None:
-                        band = _parse_rgba(selhex)
+                band, grad = _selection_band(hue_hex, ctx)
         elif prelit:
             band = _parse_rgba(theme.hover_band(ctx, tint_hex, hue_hex, tinted))
         _paint_band(cr, bg_area.x, bg_area.y, bg_area.width, bg_area.height, band, grad)

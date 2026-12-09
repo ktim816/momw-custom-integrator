@@ -94,6 +94,15 @@ HINTS = {
 }
 
 
+def scope_inputs(app, m):
+    """(full_scope, index_ready, blocked_set, prepared) for row-state reads."""
+    full_scope = getattr(app, "index_scope", "custom") == "full"
+    index_ready = app.custom_index_ready()
+    blocked_set = {normalize_path_part(r) for r in m["remove_content"]}
+    prepared = prepare(m["remove_data"]) if full_scope else []
+    return full_scope, index_ready, blocked_set, prepared
+
+
 class ModsState:
     app: "App"
     pages: dict
@@ -416,10 +425,7 @@ class ModsState:
     def _plugins(self, key, names, custom, extra=()):
         m = self.app.model
         assert m is not None
-        full_scope = getattr(self.app, "index_scope", "custom") == "full"
-        index_ready = self.app.custom_index_ready()
-        blocked_set = {normalize_path_part(r) for r in m["remove_content"]}
-        prepared = prepare(m["remove_data"]) if full_scope else []
+        full_scope, index_ready, blocked_set, prepared = scope_inputs(self.app, m)
         staged = self._staged_keys(key)
         dates = self._custom_dates() if custom else {}
         ordered = list(names)

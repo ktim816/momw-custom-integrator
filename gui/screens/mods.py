@@ -19,6 +19,7 @@ Performance notes:
 
 import os
 import subprocess
+from functools import partial
 
 import gi
 
@@ -50,6 +51,7 @@ from gui.screens.mods_state import (
     T_ON,
     T_STATE,
     TABS,
+    scope_inputs,
 )
 from gui.screens.mods_view import ModsView
 from gui.screens.packs import (
@@ -72,7 +74,7 @@ from gui.widgets import (
 )
 from momw_integrator.blacklist import prepare
 from momw_integrator.display_tree import label_chain
-from momw_integrator.text import norm_key, normalize_path_part
+from momw_integrator.text import norm_key
 from momw_integrator.toml_edit import commit_toml
 
 BASELINE_TIP = (
@@ -94,6 +96,24 @@ def path_at_event(tree, event):
     # Button/motion events arrive on the bin window: x/y are already bin
     # coordinates; converting them would apply the scroll offset twice.
     return tree.get_path_at_pos(int(event.x), int(event.y))
+
+
+def _menu_item(menu, text, cb, sensitive=True, tip=None):
+    mi = Gtk.MenuItem(label=text)
+    mi.set_sensitive(sensitive)
+    if tip:
+        mi.set_tooltip_text(tip)
+    mi.connect("activate", lambda *_: cb())
+    menu.append(mi)
+
+
+def _popup_menu(menu, sel, event):
+    """The shared context-menu tail: selection commands, then popup."""
+    menu.append(Gtk.SeparatorMenuItem())
+    _menu_item(menu, "Select all", lambda: sel.select_all())
+    _menu_item(menu, "Clear selection", lambda: sel.unselect_all())
+    menu.show_all()
+    menu.popup_at_pointer(event)
 
 
 class ModsScreen(ModsView, Gtk.Box):
@@ -408,14 +428,7 @@ class ModsScreen(ModsView, Gtk.Box):
             row = self._row(key, tree.get_model().get_iter(found[0]))
         rows = self._selected(key) or ([row] if row else [])
         menu = Gtk.Menu()
-
-        def item(text, cb, sensitive=True, tip=None):
-            mi = Gtk.MenuItem(label=text)
-            mi.set_sensitive(sensitive)
-            if tip:
-                mi.set_tooltip_text(tip)
-            mi.connect("activate", lambda *_: cb())
-            menu.append(mi)
+        item = partial(_menu_item, menu)
 
         if rows:
             suffix = " (%d)" % len(rows) if len(rows) > 1 else ""
@@ -502,11 +515,7 @@ class ModsScreen(ModsView, Gtk.Box):
                 bool(targets) and not reason,
                 reason or "Remove the mod via umo; optionally move its folders to the trash",
             )
-        menu.append(Gtk.SeparatorMenuItem())
-        item("Select all", lambda: sel.select_all())
-        item("Clear selection", lambda: sel.unselect_all())
-        menu.show_all()
-        menu.popup_at_pointer(event)
+        _popup_menu(menu, sel, event)
         return True
 
     @staticmethod
@@ -790,10 +799,7 @@ class ModsScreen(ModsView, Gtk.Box):
                     if node.is_root and node.key in roots and node not in changed:
                         changed.append(node)
         else:
-            full_scope = getattr(self.app, "index_scope", "custom") == "full"
-            index_ready = self.app.custom_index_ready()
-            blocked_set = {normalize_path_part(r) for r in m["remove_content"]}
-            prepared = prepare(m["remove_data"]) if full_scope else []
+            full_scope, index_ready, blocked_set, prepared = scope_inputs(self.app, m)
             for i, row in enumerate(self.rows.get(tab, [])):
                 if keys and norm_key(row["name"]) not in keys:
                     continue
@@ -1068,14 +1074,7 @@ class ModsScreen(ModsView, Gtk.Box):
         full_value = rows[0][4] if rows else ""
 
         menu = Gtk.Menu()
-
-        def item(text, cb, sensitive=True, tip=None):
-            mi = Gtk.MenuItem(label=text)
-            mi.set_sensitive(sensitive)
-            if tip:
-                mi.set_tooltip_text(tip)
-            mi.connect("activate", lambda *_: cb())
-            menu.append(mi)
+        item = partial(_menu_item, menu)
 
         if items:
             suffix = " (%d)" % len(items) if len(items) > 1 else ""
@@ -1096,11 +1095,7 @@ class ModsScreen(ModsView, Gtk.Box):
             )
         else:
             item("Nothing under the cursor", lambda: None, False)
-        menu.append(Gtk.SeparatorMenuItem())
-        item("Select all", lambda: sel.select_all())
-        item("Clear selection", lambda: sel.unselect_all())
-        menu.show_all()
-        menu.popup_at_pointer(event)
+        _popup_menu(menu, sel, event)
         return True
 
     def _pending_tip(self, tree, x, y, _kb, tip):

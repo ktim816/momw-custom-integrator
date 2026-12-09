@@ -64,6 +64,18 @@ _CSS_ACCENTS = """
     margin: 0;
     padding: 0;
 }
+
+/* Status line severity (network reporting): state colors resolved at init
+   from the theme tokens - hue kept, value lowered on light backgrounds so
+   the line reads there; dark themes keep the token untouched (owner 12-10).
+   One selector set, no theme-name branching, default font weight: a fg-tinted
+   shadow read dirty, 500/600 weights and a fg-mix (rust/brown) were rejected. */
+statusbar.momw-status-warn label {
+    color: %s;
+}
+statusbar.momw-status-error label {
+    color: %s;
+}
 """
 
 C = {}
@@ -126,6 +138,19 @@ def _shade(color, k):
     return out
 
 
+def _severity(color, light):
+    """State color readable on the bar background: on light themes lower the
+    HSV value and lift saturation (a plain RGB multiply or a fg-mix reads
+    rust/brown); dark themes keep the token, which already reads there."""
+    if not light:
+        return color
+    h, s, v = colorsys.rgb_to_hsv(color.red, color.green, color.blue)
+    r, g, b = colorsys.hsv_to_rgb(h, min(1.0, s + 0.15), min(v, 0.62))
+    out = Gdk.RGBA()
+    out.red, out.green, out.blue, out.alpha = r, g, b, 1.0
+    return out
+
+
 def _token(ctx, name):
     found, color = ctx.lookup_color(name)
     if found and color.alpha > 0.01:
@@ -158,6 +183,7 @@ def init(widget=None):
     error = resolved["error_color"]
     info = _parse(INFO_COLOR)
     pending = _parse(PENDING_COLOR)
+    light = (0.2126 * bg.red + 0.7152 * bg.green + 0.0722 * bg.blue) > 0.5
 
     def tint(color):
         return _hex(mix(base, color, ROW_TINT))
@@ -193,7 +219,11 @@ def init(widget=None):
         _SEL_K_BY_HUE[C[key]] = SEL_SHADE[key]
 
     provider = Gtk.CssProvider()
-    provider.load_from_data(_CSS_ACCENTS.encode("utf-8"))
+    provider.load_from_data(
+        (_CSS_ACCENTS % (
+            _hex(_severity(warning, light)), _hex(_severity(error, light)),
+        )).encode("utf-8")
+    )
     screen = Gdk.Screen.get_default()
     assert screen is not None
     Gtk.StyleContext.add_provider_for_screen(

@@ -163,6 +163,51 @@ def forced():
         _FORCE.on = previous
 
 
+def _cache_fresh(entry, valid, ttl, force):
+    """The shared cache-hit test: schema-valid, young enough, not forced."""
+    return (
+        not force
+        and not _force_active()
+        and valid
+        and entry.get("at", 0) + ttl > time.time()
+    )
+
+
+def _fetch_text(url):
+    """GET one document as text, transparently decompressing gzip."""
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "momw-custom-integrator",
+            "Accept-Encoding": "gzip",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=30) as reply:
+        payload = reply.read()
+        if reply.headers.get("Content-Encoding") == "gzip":
+            payload = gzip.decompress(payload)
+        return payload.decode("utf-8", "replace")
+
+
+def _pair_result(entry):
+    """A cached changelog pair as the list_version result shape."""
+    return {
+        "version": entry["version"],
+        "items": entry["items"],
+        "date": entry.get("date", ""),
+        "error": "",
+    }
+
+
+def pair_known(info):
+    """A usable remote pair: version present, item count parsed, no error."""
+    return (
+        bool(info.get("remote"))
+        and info.get("items") is not None
+        and not info.get("error")
+    )
+
+
 def fetch(path, base=None, force=False, ttl=TTL):
     """Read through the cache; entries no longer expire on a timer.
 
@@ -173,12 +218,7 @@ def fetch(path, base=None, force=False, ttl=TTL):
     raw = _read_cache()
     entry = raw.get(url) or {}
     valid = entry.get("schema") == SCHEMA and "data" in entry
-    if (
-        not force
-        and not _force_active()
-        and valid
-        and entry.get("at", 0) + ttl > time.time()
-    ):
+    if _cache_fresh(entry, valid, ttl, force):
         return entry["data"]
     try:
         data = _get_json(url)
@@ -310,20 +350,10 @@ def list_version(slug, force=False, cached_only=False, base=None):
     fresh = entry.get("at", 0) + VERSION_TTL > time.time()
     if cached_only:
         if valid:
-            return {
-                "version": entry["version"],
-                "items": entry["items"],
-                "date": entry.get("date", ""),
-                "error": "",
-            }
+            return _pair_result(entry)
         return {"version": "", "items": None, "date": "", "error": "changelog not cached"}
     if not force and not _force_active() and valid and fresh:
-        return {
-            "version": entry["version"],
-            "items": entry["items"],
-            "date": entry.get("date", ""),
-            "error": "",
-        }
+        return _pair_result(entry)
     try:
         body = _read_changelog(url)
     except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
@@ -485,11 +515,7 @@ def version_verdict(pack):
     if not mods_dir or not (Path(mods_dir) / pack).is_dir():
         return "clean"
     info = update_status(pack, cached_only=True)
-    known = (
-        bool(info.get("remote"))
-        and info.get("items") is not None
-        and not info.get("error")
-    )
+    known = pair_known(info)
     if not known:
         return "unknown"
     return "debt" if info.get("available") else "clean"
@@ -555,26 +581,10 @@ def _lists_page(base=None, force=False, ttl=CATALOG_TTL):
     raw = _read_cache()
     entry = raw.get(url) or {}
     valid = entry.get("schema") == SCHEMA and "meta" in entry
-    if (
-        not force
-        and not _force_active()
-        and valid
-        and entry.get("at", 0) + ttl > time.time()
-    ):
+    if _cache_fresh(entry, valid, ttl, force):
         return entry["meta"], entry.get("required_openmw") or ""
-    request = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "momw-custom-integrator",
-            "Accept-Encoding": "gzip",
-        },
-    )
     try:
-        with urllib.request.urlopen(request, timeout=30) as reply:
-            payload = reply.read()
-            if reply.headers.get("Content-Encoding") == "gzip":
-                payload = gzip.decompress(payload)
-            body = payload.decode("utf-8", "replace")
+        body = _fetch_text(url)
     except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
         if valid:
             return entry["meta"], entry.get("required_openmw") or ""

@@ -553,11 +553,7 @@ class PacksScreen(Gtk.Box):
         info = momw_api.update_status(pack, cached_only=True)
         ctx = label.get_style_context()
         ctx.remove_class("pack-badge-warn")
-        known = (
-            bool(info.get("remote"))
-            and info.get("items") is not None
-            and not info.get("error")
-        )
+        known = momw_api.pair_known(info)
         if not known:
             reason = self._version_failure(pack, info)
             if reason:

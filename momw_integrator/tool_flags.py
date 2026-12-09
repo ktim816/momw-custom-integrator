@@ -8,12 +8,10 @@ the README never lists, and one short form differs).
 """
 
 import ast
-import gzip
 import json
 import shlex
 import urllib.error
 import urllib.parse
-import urllib.request
 
 API = "https://gitlab.com/api/v4/projects/%d/repository/files/%s/raw?ref=%s"
 
@@ -68,19 +66,8 @@ def _raw(tool, force=False, ref="master"):
     valid = entry.get("schema") == momw_api.SCHEMA and "flags" in entry
     if not force and valid:
         return entry["flags"]
-    request = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "momw-custom-integrator",
-            "Accept-Encoding": "gzip",
-        },
-    )
     try:
-        with urllib.request.urlopen(request, timeout=30) as reply:
-            payload = reply.read()
-            if reply.headers.get("Content-Encoding") == "gzip":
-                payload = gzip.decompress(payload)
-            body = payload.decode("utf-8", "replace")
+        body = momw_api._fetch_text(url)
     except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
         if valid:
             return entry["flags"]

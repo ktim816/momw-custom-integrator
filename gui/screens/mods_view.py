@@ -48,6 +48,7 @@ from gui.widgets import (
     bold,
     dim,
     hbox,
+    popover_separator,
     scrolled,
     smart_match,
     vbox,
@@ -381,7 +382,7 @@ class ModsView(ModsState):
             first = Gtk.RadioButton.new_with_label(None, "All states")
             radios[None] = first
             page["filter_box"].pack_start(first, False, False, 0)
-            page["filter_box"].pack_start(Gtk.Separator(), False, False, 0)
+            page["filter_box"].pack_start(popover_separator(), False, False, 0)
             for state in states:
                 radio = Gtk.RadioButton.new_with_label_from_widget(first, state)
                 radios[state] = radio

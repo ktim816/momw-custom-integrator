@@ -37,6 +37,7 @@ MODS_TAB_WIDTH = 150  # custom mods tab labels
 PENDING_TAB_WIDTH = 104  # Pending tab label
 SEPARATOR_GAP = 4  # flags dialog footer separator padding
 SEPARATOR_GAP_NONE = 0  # step-body separator padding (packs, paths)
+POPOVER_SEPARATOR_MARGIN = 3  # Mint-X reference breathing room (owner 12-11)
 
 
 def fixed_dialog(dialog):
@@ -219,6 +220,80 @@ def popover_row(label, cb=None, args=(), tip=None, sensitive=True, icon=None):
     row.add(box)
     box.show_all()
     return row
+
+
+def _separator_probes():
+    """Fresh unshown widgets carrying the theme's RAW popover and menu
+    separator colours: a standalone Gtk.StyleContext resolves no theme, the
+    live separator's own context would include our correction, and a cached
+    probe menu keeps stale colours across theme switches (probed)."""
+    pop = Gtk.Popover()
+    psep = Gtk.Separator()
+    pop.add(psep)
+    menu = Gtk.Menu()
+    msep = Gtk.SeparatorMenuItem()
+    menu.append(msep)
+    # The menu must outlive the call: dropping it unparents the probe item
+    # and its style path loses the menu ancestor (probed).
+    return pop, psep, msep, menu
+
+
+def _separator_rule():
+    """Uniform Mint-X reference margin on every theme (owner 12-11), plus a
+    colour fix where the theme paints `popover separator` with the popover
+    background itself (Mint-L/Mint-Y, light and dark): an invisible line.
+    Borrow the theme's own menu separator colour there. Themes drawing a
+    visible line - background or borders, as Mint-X does - keep their colour."""
+    pop, psep, msep, _menu = _separator_probes()
+    state = Gtk.StateFlags.NORMAL
+    bg = pop.get_style_context().get_background_color(state)
+    ctx = psep.get_style_context()
+    invisible = ctx.get_background_color(state).to_string() == bg.to_string()
+    if invisible:
+        for side in ("top", "bottom"):
+            # border-*-color defaults to opaque currentColor even at zero width.
+            if ctx.get_property("border-%s-width" % side, state) == 0:
+                continue
+            border = ctx.get_property("border-%s-color" % side, state)
+            if border.alpha > 0 and border.to_string() != bg.to_string():
+                invisible = False
+    rule = "separator { margin: %dpx 0;" % POPOVER_SEPARATOR_MARGIN
+    if invisible:
+        color = msep.get_style_context().get_background_color(state)
+        rule += " background-color: %s;" % color.to_string()
+    return rule + " }"
+
+
+def popover_separator():
+    """The single Gtk.Separator creation point for popover content (owner
+    12-11): a per-widget provider applies _separator_rule(), re-decided on
+    gtk-theme-name changes so theme switches re-evaluate. Healthy themes
+    keep the theme's own line colour; the vertical margin follows the Mint-X
+    reference on every theme."""
+    sep = Gtk.Separator()
+    provider = Gtk.CssProvider()
+    sep.get_style_context().add_provider(
+        provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
+    applied = {"rule": ""}
+
+    def sync(*_):
+        rule = _separator_rule()
+        if rule != applied["rule"]:
+            applied["rule"] = rule
+            provider.load_from_data(rule.encode("utf-8"))
+
+    settings = gtk_settings()
+    if settings is not None:
+        # Idle: the screen's theme provider reloads after the notify, and a
+        # hidden popover's separator gets no style-updated of its own.
+        handler = settings.connect(
+            "notify::gtk-theme-name",
+            lambda *_: GLib.idle_add(lambda: (sync(), False)[1]),
+        )
+        sep.connect("destroy", lambda *_: settings.disconnect(handler))
+    sync()
+    return sep
 
 
 def nav_pair(*buttons, spacing=6):

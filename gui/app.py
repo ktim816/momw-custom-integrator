@@ -21,7 +21,13 @@ from gui.screens.mods_dialogs import NoCustomModsDialog
 from gui.screens.packs import CHECK_TIP, PacksScreen, RemoveDialog
 from gui.screens.paths import PathsScreen
 from gui.netwatch import OFF_TIP, NetWatch
-from gui.widgets import TerminalProgressDialog, ensure_card_style, popover_row, vbox
+from gui.widgets import (
+    TerminalProgressDialog,
+    ensure_card_style,
+    popover_row,
+    popover_separator,
+    vbox,
+)
 from momw_integrator import baseline as baseline_store
 from momw_integrator import (
     commands,
@@ -750,9 +756,9 @@ class App:
         )
         box.pack_start(item, False, False, 0)
         box.pack_start(custom_item, False, False, 0)
-        box.pack_start(Gtk.Separator(), False, False, 0)
+        box.pack_start(popover_separator(), False, False, 0)
         box.pack_start(config_item, False, False, 0)
-        box.pack_start(Gtk.Separator(), False, False, 0)
+        box.pack_start(popover_separator(), False, False, 0)
         box.pack_start(about_item, False, False, 0)
         box.show_all()
         pop.add(box)

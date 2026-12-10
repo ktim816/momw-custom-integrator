@@ -21,7 +21,7 @@ from gui.screens.mods_dialogs import NoCustomModsDialog
 from gui.screens.packs import CHECK_TIP, PacksScreen, RemoveDialog
 from gui.screens.paths import PathsScreen
 from gui.netwatch import OFF_TIP, NetWatch
-from gui.widgets import TerminalProgressDialog, ensure_card_style, vbox
+from gui.widgets import TerminalProgressDialog, ensure_card_style, menu_item, vbox
 from momw_integrator import baseline as baseline_store
 from momw_integrator import (
     commands,
@@ -713,31 +713,27 @@ class App:
             self._check_placed = True
             return
 
-        from gui.icons import ICON_PIXELS, decorate_menu_item
+        from gui.icons import ICON_PIXELS
 
-        item = Gtk.MenuItem(label="Check for updates")
-        item.set_tooltip_text(CHECK_TIP)
-        item.connect("activate", lambda *_: self.refresh_catalog_now())
-        decorate_menu_item(item)
-        custom_item = Gtk.MenuItem(label="Update custom mods")
-        custom_item.set_tooltip_text(
-            "Run umo install for the custom list, then walk custom/umo again "
-            "and group newly appeared mods as New"
+        item = menu_item(
+            "Check for updates", lambda *_: self.refresh_catalog_now(), tip=CHECK_TIP
         )
-        custom_item.connect("activate", lambda *_: self.scan_custom_mods())
-        decorate_menu_item(custom_item)
-        config_item = Gtk.MenuItem(label="Open Config Folder")
-        config_item.set_tooltip_text(
-            "Open the app's settings folder in the file manager"
+        custom_item = menu_item(
+            "Update custom mods",
+            lambda *_: self.scan_custom_mods(),
+            tip="Run umo install for the custom list, then walk custom/umo again "
+            "and group newly appeared mods as New",
         )
-        config_item.connect("activate", lambda *_: self.open_config_folder())
-        decorate_menu_item(config_item)
-        about_item = Gtk.MenuItem(label="About")
-        about_item.set_tooltip_text(
-            "Application name, version and the GitHub repository link"
+        config_item = menu_item(
+            "Open Config Folder",
+            lambda *_: self.open_config_folder(),
+            tip="Open the app's settings folder in the file manager",
         )
-        about_item.connect("activate", lambda *_: self.open_about())
-        decorate_menu_item(about_item)
+        about_item = menu_item(
+            "About",
+            lambda *_: self.open_about(),
+            tip="Application name, version and the GitHub repository link",
+        )
         menu = Gtk.Menu()
         menu.get_style_context().add_class("header-menu")
         menu.append(item)

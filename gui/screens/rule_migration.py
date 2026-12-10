@@ -6,7 +6,7 @@ import cairo
 from gi.repository import Gdk, GLib, Gtk, Pango
 
 from gui.strike import StrikeCellRenderer
-from gui.widgets import dim, vbox
+from gui.widgets import dim, menu_item, vbox
 
 DATA_PROBLEMS = {
     "needs_prefix": "will get their category folder",
@@ -487,9 +487,7 @@ class RuleAdaptDialog(Gtk.Dialog):
         def add(label, payload):
             if not payload:
                 return
-            item = Gtk.MenuItem(label=label)
-            item.connect("activate", self._copy, str(payload))
-            menu.append(item)
+            menu.append(menu_item(label, self._copy, args=(str(payload),)))
 
         if record is None:
             add("Copy group name", row["key"])

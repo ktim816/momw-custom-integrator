@@ -9,7 +9,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
-from gui.icons import decorate
+from gui.icons import decorate, decorate_menu_item
 from momw_integrator.text import expand_home, normalize_path_part
 
 STEP_LABELS = ("Paths", "Mod Packs", "Mods")
@@ -147,6 +147,20 @@ def button(text, cb=None, tip=None, style=None, icon=None):
         b.set_tooltip_text(tip)
     decorate(b, icon)
     return b
+
+
+def menu_item(label, cb=None, args=(), tip=None, sensitive=True, icon=None):
+    """The single Gtk.MenuItem creation point (brief 49). icon=None resolves
+    by label through decorate_menu_item, so labels without a mapping stay
+    iconless; args ride the activate signal as user data."""
+    item = Gtk.MenuItem(label=label)
+    item.set_sensitive(sensitive)
+    if tip:
+        item.set_tooltip_text(tip)
+    if cb is not None:
+        item.connect("activate", cb, *args)
+    decorate_menu_item(item, icon)
+    return item
 
 
 def nav_pair(*buttons, spacing=6):

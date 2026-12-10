@@ -66,6 +66,7 @@ from gui.widgets import (
     dim,
     frame,
     hbox,
+    menu_item,
     nav_pair,
     scrolled,
     spacer,
@@ -99,12 +100,7 @@ def path_at_event(tree, event):
 
 
 def _menu_item(menu, text, cb, sensitive=True, tip=None):
-    mi = Gtk.MenuItem(label=text)
-    mi.set_sensitive(sensitive)
-    if tip:
-        mi.set_tooltip_text(tip)
-    mi.connect("activate", lambda *_: cb())
-    menu.append(mi)
+    menu.append(menu_item(text, lambda *_: cb(), tip=tip, sensitive=sensitive))
 
 
 def _popup_menu(menu, sel, event):

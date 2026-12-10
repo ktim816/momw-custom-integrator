@@ -108,9 +108,14 @@ ICON_GAP = 2
 MENU_GAP = 6
 
 
+def gtk_settings():
+    """The single Gtk.Settings read point (brief 49)."""
+    return Gtk.Settings.get_default()
+
+
 def enabled():
     """Current button-icon setting, for code that needs to branch explicitly."""
-    settings = Gtk.Settings.get_default()
+    settings = gtk_settings()
     if settings is None:
         return False
     return bool(settings.get_property("gtk-button-images"))
@@ -188,7 +193,7 @@ def decorate_menu_item(item, icon_name=None):
     image = Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.MENU)
     image.set_pixel_size(_pixels(text))
     image.set_no_show_all(True)
-    settings = Gtk.Settings.get_default()
+    settings = gtk_settings()
     if settings is not None:
         settings.bind_property(
             "gtk-menu-images", image, "visible", GObject.BindingFlags.SYNC_CREATE

@@ -38,6 +38,7 @@ gi.require_version("GtkSource", "3.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GLib, Gtk, GtkSource, PangoCairo  # noqa: E402
 
+from gui.icons import gtk_settings  # noqa: E402
 from gui.widgets import dim, scrolled  # noqa: E402
 from momw_integrator import syntax_schemes as syn  # noqa: E402
 from momw_integrator.config import TOML_PATH  # noqa: E402
@@ -231,9 +232,9 @@ class TomlPreview(Gtk.Box):
         self.indent_combo.connect("changed", self._on_indent)
         self._scheme_handler = self.scheme_combo.connect(
             "changed", self._on_scheme)
-        gtk_settings = Gtk.Settings.get_default()
-        if gtk_settings is not None:
-            self._theme_handler = gtk_settings.connect(
+        settings = gtk_settings()
+        if settings is not None:
+            self._theme_handler = settings.connect(
                 "notify::gtk-theme-name", self._on_theme)
         self.connect("destroy", self._on_destroy)
 
@@ -641,7 +642,7 @@ class TomlPreview(Gtk.Box):
         self._restyle()
 
     def _on_destroy(self, _widget):
-        gtk_settings = Gtk.Settings.get_default()
-        if gtk_settings is not None and self._theme_handler is not None:
-            gtk_settings.disconnect(self._theme_handler)
+        settings = gtk_settings()
+        if settings is not None and self._theme_handler is not None:
+            settings.disconnect(self._theme_handler)
             self._theme_handler = None

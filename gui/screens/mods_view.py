@@ -381,15 +381,7 @@ class ModsView(ModsState):
             first = Gtk.RadioButton.new_with_label(None, "All states")
             radios[None] = first
             page["filter_box"].pack_start(first, False, False, 0)
-            # A bare GtkSeparator is invisible under several Cinnamon themes,
-            # so the rule is painted directly with the theme's border colour.
-            rule = Gtk.DrawingArea()
-            rule.set_size_request(-1, 1)
-            rule.set_hexpand(True)
-            rule.set_margin_top(4)
-            rule.set_margin_bottom(4)
-            rule.connect("draw", self._draw_rule)
-            page["filter_box"].pack_start(rule, False, False, 0)
+            page["filter_box"].pack_start(Gtk.Separator(), False, False, 0)
             for state in states:
                 radio = Gtk.RadioButton.new_with_label_from_widget(first, state)
                 radios[state] = radio
@@ -404,23 +396,6 @@ class ModsView(ModsState):
             page["states_seen"] = states
         finally:
             page["building"] = False
-
-    @staticmethod
-    def _draw_rule(widget, cr):
-        """Paint a 1px horizontal line using the live theme border colour."""
-        ctx = widget.get_style_context()
-        found, color = ctx.lookup_color("borders")
-        if not found or color.alpha <= 0.01:
-            found, color = ctx.lookup_color("theme_fg_color")
-            if found:
-                color.alpha = 0.28
-        if not found:
-            color = Gdk.RGBA()
-            color.parse(C["border"])
-        cr.set_source_rgba(color.red, color.green, color.blue, color.alpha)
-        cr.rectangle(0, 0, widget.get_allocation().width, 1)
-        cr.fill()
-        return False
 
     def _on_state_radio(self, widget, key):
         if widget.get_active():

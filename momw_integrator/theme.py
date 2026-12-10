@@ -65,15 +65,6 @@ FOCUS_RING_ALPHA = 0.55
 DISABLED_LABEL_ALPHA = 0.55
 
 _CSS_ACCENTS = """
-.header-menu separator {
-    background-color: alpha(@theme_fg_color, 0.28);
-    min-height: 1px;
-    /* Owner exception (brief 41): the theme's menu-separator margin is the gap
-       around the rule; zero it here. Other menu items keep their theme padding. */
-    margin: 0;
-    padding: 0;
-}
-
 /* Status line severity (network reporting): state colors resolved at init
    from the theme tokens - hue kept, value lowered on light backgrounds so
    the line reads there; dark themes keep the token untouched (owner 12-10).
@@ -90,6 +81,11 @@ statusbar.momw-status-error label {
 C = {}
 _SEL_BY_HUE = {}
 _SEL_K_BY_HUE = {}
+# Live accent provider and its loaded CSS: the separator gates compare a
+# measurement against the same CSS with any separator rule stripped, so they
+# need the exact provider handle, not a second copy of the rules.
+_provider = None
+_css = ""
 def _selection_is_gradient(ctx):
     """Measure whether the live theme paints its neutral row selection as a
     vertical gradient or flat: render the treeview selection background and
@@ -227,16 +223,18 @@ def init(widget=None):
         _SEL_BY_HUE[C[key]] = C["sel_" + key]
         _SEL_K_BY_HUE[C[key]] = SEL_SHADE[key]
 
-    provider = Gtk.CssProvider()
-    provider.load_from_data(
-        (_CSS_ACCENTS % (
-            _hex(_severity(warning, light)), _hex(_severity(error, light)),
-        )).encode("utf-8")
-    )
+    global _provider, _css
     screen = Gdk.Screen.get_default()
     assert screen is not None
+    if _provider is not None:
+        Gtk.StyleContext.remove_provider_for_screen(screen, _provider)
+    _css = _CSS_ACCENTS % (
+        _hex(_severity(warning, light)), _hex(_severity(error, light)),
+    )
+    _provider = Gtk.CssProvider()
+    _provider.load_from_data(_css.encode("utf-8"))
     Gtk.StyleContext.add_provider_for_screen(
-        screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        screen, _provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
     )
 
 

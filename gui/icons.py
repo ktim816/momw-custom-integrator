@@ -27,6 +27,8 @@ ICON_BY_LABEL = {
     "List Source: Release": "network-server-symbolic",
     "Check for updates": "view-refresh-symbolic",
     "Update": "software-update-available-symbolic",
+    "Open Config Folder": "folder-symbolic",
+    "About": "help-about-symbolic",
     "Download & Install": "folder-download-symbolic",
     "Fetch & Install": "folder-download-symbolic",
     "Install": "folder-download-symbolic",
@@ -75,6 +77,8 @@ ICON_FALLBACKS = {
         "emblem-synchronizing-symbolic",
         "software-update-available-symbolic",
     ),
+    "Open Config Folder": ("folder-open-symbolic",),
+    "About": ("dialog-information-symbolic",),
     "Update": ("view-refresh-symbolic",),
     "Download & Install": ("document-save-symbolic", "emblem-downloads-symbolic"),
     "Fetch & Install": ("document-save-symbolic", "emblem-downloads-symbolic"),
@@ -142,6 +146,14 @@ def _resolve(label, theme):
 
 def _pixels(label):
     return LABEL_PIXELS.get(label, ICON_PIXELS)
+
+
+def menu_icon(label):
+    """Resolved icon name for a menu-like row (brief 50), or None."""
+    theme = Gtk.IconTheme.get_default()
+    if theme is None:
+        return None
+    return _resolve(_normalise(label), theme)
 
 
 def _icon_image(name, icon_size, pixels=None):

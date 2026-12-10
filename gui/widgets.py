@@ -9,7 +9,15 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
-from gui.icons import decorate, decorate_menu_item
+from gui.icons import (
+    ICON_PIXELS,
+    MENU_GAP,
+    _icon_image,
+    decorate,
+    decorate_menu_item,
+    gtk_settings,
+    menu_icon,
+)
 from momw_integrator.text import expand_home, normalize_path_part
 
 STEP_LABELS = ("Paths", "Mod Packs", "Mods")
@@ -171,6 +179,46 @@ def menu_item(label, cb=None, args=(), tip=None, sensitive=True, icon=None):
         item.connect("activate", cb, *args)
     decorate_menu_item(item, icon)
     return item
+
+
+def popover_row(label, cb=None, args=(), tip=None, sensitive=True, icon=None):
+    """The single Gtk.ModelButton creation point (brief 50): a row for a
+    hand-composed popover. ModelButton's own icon property never shows beside
+    text (update_visibility: iconic || !has_text), so the row carries its own
+    icon+label box; gtk-menu-images visibility is a settings notify handler,
+    disconnected on destroy."""
+    row = Gtk.ModelButton()
+    row.set_property("centered", False)
+    row.set_sensitive(sensitive)
+    if tip:
+        row.set_tooltip_text(tip)
+    if cb is not None:
+        row.connect("clicked", cb, *args)
+    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=MENU_GAP)
+    name = icon or menu_icon(label)
+    theme = Gtk.IconTheme.get_default()
+    if name and theme is not None and theme.has_icon(name):
+        image = _icon_image(name, Gtk.IconSize.MENU, ICON_PIXELS)
+        image.set_no_show_all(True)
+        settings = gtk_settings()
+        if settings is None:
+            image.show()
+        else:
+            def sync(*_):
+                image.set_visible(bool(settings.get_property("gtk-menu-images")))
+
+            handler = settings.connect("notify::gtk-menu-images", sync)
+            row.connect("destroy", lambda *_: settings.disconnect(handler))
+            sync()
+        box.pack_start(image, False, False, 0)
+    box.pack_start(Gtk.Label(label=label, xalign=0.0), True, True, 0)
+    # GtkBin.add refuses a second child: drop ModelButton's internal box first.
+    inner = row.get_child()
+    if inner is not None:
+        row.remove(inner)
+    row.add(box)
+    box.show_all()
+    return row
 
 
 def nav_pair(*buttons, spacing=6):

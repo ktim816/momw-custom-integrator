@@ -21,7 +21,7 @@ from gui.screens.mods_dialogs import NoCustomModsDialog
 from gui.screens.packs import CHECK_TIP, PacksScreen, RemoveDialog
 from gui.screens.paths import PathsScreen
 from gui.netwatch import OFF_TIP, NetWatch
-from gui.widgets import TerminalProgressDialog, ensure_card_style, menu_item, vbox
+from gui.widgets import TerminalProgressDialog, ensure_card_style, popover_row, vbox
 from momw_integrator import baseline as baseline_store
 from momw_integrator import (
     commands,
@@ -695,12 +695,12 @@ class App:
         return False
 
     def _place_check_button(self):
-        """Host the catalog action in a header menu beside the window controls.
+        """Host the catalog action in a header popover beside the window controls.
 
         pack_end keeps the left side of the HeaderBar untouched, so the busy
-        spinner is never displaced. A plain MenuItem is used because
-        ImageMenuItem resets its icon to 16px; decorate_menu_item builds the
-        icon and label itself and honours gtk-menu-images through a binding.
+        spinner is never displaced. The rows are ModelButtons (brief 50): a
+        MenuItem only activates inside a MenuShell, so the popover is composed
+        by hand like the State popover, with native theme separators.
         """
         if getattr(self, "_check_placed", False):
             return
@@ -715,43 +715,48 @@ class App:
 
         from gui.icons import ICON_PIXELS, button_image
 
-        item = menu_item(
-            "Check for updates", lambda *_: self.refresh_catalog_now(), tip=CHECK_TIP
-        )
-        custom_item = menu_item(
-            "Update custom mods",
-            lambda *_: self.scan_custom_mods(),
-            tip="Run umo install for the custom list, then walk custom/umo again "
-            "and group newly appeared mods as New",
-        )
-        config_item = menu_item(
-            "Open Config Folder",
-            lambda *_: self.open_config_folder(),
-            tip="Open the app's settings folder in the file manager",
-        )
-        about_item = menu_item(
-            "About",
-            lambda *_: self.open_about(),
-            tip="Application name, version and the GitHub repository link",
-        )
-        menu = Gtk.Menu()
-        menu.get_style_context().add_class("header-menu")
-        menu.append(item)
-        menu.append(custom_item)
-        menu.append(Gtk.SeparatorMenuItem())
-        menu.append(config_item)
-        menu.append(Gtk.SeparatorMenuItem())
-        menu.append(about_item)
-        menu.show_all()
-
         burger = Gtk.MenuButton()
-        burger.set_popup(menu)
         burger.set_tooltip_text("More actions")
         theme = Gtk.IconTheme.get_default()
         if theme is not None and theme.has_icon("open-menu-symbolic"):
             button_image(burger, "open-menu-symbolic", pixels=ICON_PIXELS)
         else:
             burger.set_label("\u22ee")
+
+        pop = Gtk.Popover.new(burger)
+        pop.set_position(Gtk.PositionType.BOTTOM)
+        box = vbox(spacing=0)
+        box.set_border_width(6)
+
+        def row(label, action, tip):
+            return popover_row(label, lambda *_: (pop.popdown(), action()), tip=tip)
+
+        item = row("Check for updates", self.refresh_catalog_now, CHECK_TIP)
+        custom_item = row(
+            "Update custom mods",
+            self.scan_custom_mods,
+            "Run umo install for the custom list, then walk custom/umo again "
+            "and group newly appeared mods as New",
+        )
+        config_item = row(
+            "Open Config Folder",
+            self.open_config_folder,
+            "Open the app's settings folder in the file manager",
+        )
+        about_item = row(
+            "About",
+            self.open_about,
+            "Application name, version and the GitHub repository link",
+        )
+        box.pack_start(item, False, False, 0)
+        box.pack_start(custom_item, False, False, 0)
+        box.pack_start(Gtk.Separator(), False, False, 0)
+        box.pack_start(config_item, False, False, 0)
+        box.pack_start(Gtk.Separator(), False, False, 0)
+        box.pack_start(about_item, False, False, 0)
+        box.show_all()
+        pop.add(box)
+        burger.set_popover(pop)
         bar.pack_end(burger)
         burger.show_all()
 
@@ -774,11 +779,9 @@ class App:
             self.say("Could not open folder: %s" % folder)
 
     def open_about(self):
-        from gui.screens.about import AboutDialog
+        from gui.screens.about import show_about
 
-        dlg = AboutDialog(self)
-        dlg.run()
-        dlg.destroy()
+        show_about(self)
 
     def open_settings(self):
         from gui.screens.settings import SettingsDialog

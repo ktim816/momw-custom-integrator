@@ -42,6 +42,7 @@ from gui.icons import gtk_settings  # noqa: E402
 from gui.widgets import dim, scrolled  # noqa: E402
 from momw_integrator import syntax_schemes as syn  # noqa: E402
 from momw_integrator.config import TOML_PATH  # noqa: E402
+from momw_integrator.theme import FOLD_MARK_ALPHA  # noqa: E402
 from momw_integrator.toml_writer import AUTO_MARKER, build_toml  # noqa: E402
 
 _INDENT_LABELS = (("2", "2 spaces"), ("4", "4 spaces"), ("8", "8 spaces"),
@@ -455,7 +456,7 @@ class TomlPreview(Gtk.Box):
         found, fg = ctx.lookup_color("theme_fg_color")
         if not found:
             return
-        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.7)
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, FOLD_MARK_ALPHA)
         cr.select_font_face("Monospace", 0, 0)
         cr.set_font_size(12)
         ascent = cr.font_extents()[0]

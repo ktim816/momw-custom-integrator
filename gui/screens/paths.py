@@ -8,6 +8,7 @@ from gui.fields import FIELDS, TIPS
 from gui.netwatch import OFF_TIP
 from gui.widgets import (
     PathRow,
+    SEPARATOR_GAP_NONE,
     button,
     dim,
     frame,
@@ -72,7 +73,7 @@ class PathsScreen(Gtk.Box):
         body.pack_start(scrolled(fields), True, True, 0)
         self.hint = dim("", wrap=True)
         body.pack_start(self.hint, False, False, 0)
-        body.pack_start(Gtk.Separator(), False, False, 0)
+        body.pack_start(Gtk.Separator(), False, False, SEPARATOR_GAP_NONE)
 
         nav = hbox()
         self.detect_btn = button(

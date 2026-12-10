@@ -6,6 +6,7 @@ from gi.repository import Gdk, GLib, Gtk
 from gui.netwatch import OFF_TIP
 from gui.widgets import (
     SECTION_GAP,
+    SEPARATOR_GAP_NONE,
     bold,
     button,
     dim,
@@ -18,6 +19,7 @@ from gui.widgets import (
     vbox,
 )
 from momw_integrator import discovery, momw_api
+from momw_integrator.theme import DIM_FG_ALPHA, DISABLED_LABEL_ALPHA
 
 REBUILD_TIP = (
     "With the flags you choose: capture the clean pack order using "
@@ -162,7 +164,7 @@ class PacksScreen(Gtk.Box):
 
         self.index_info = dim("")
         body.pack_start(self.index_info, False, False, 0)
-        body.pack_start(Gtk.Separator(), False, False, 0)
+        body.pack_start(Gtk.Separator(), False, False, SEPARATOR_GAP_NONE)
 
         nav = hbox()
         self.nav_row = nav
@@ -461,7 +463,7 @@ class PacksScreen(Gtk.Box):
         """
         if getattr(self, "_card_theme_done", False):
             return
-        css = b"""
+        css = """
         .pack-list,
         .pack-list row {
             background-color: transparent;
@@ -502,7 +504,7 @@ class PacksScreen(Gtk.Box):
             color: @theme_fg_color;
         }
         .pack-list row .pack-card .dim-label {
-            color: alpha(@theme_fg_color, 0.62);
+            color: alpha(@theme_fg_color, %s);
             opacity: 1;
         }
         .pack-list row .pack-card button label {
@@ -523,11 +525,13 @@ class PacksScreen(Gtk.Box):
         }
         .pack-list row .pack-card button.suggested-action:disabled label,
         .pack-list row .pack-card button.destructive-action:disabled label {
-            color: alpha(@theme_selected_fg_color, 0.55);
+            color: alpha(@theme_selected_fg_color, %s);
         }
         """
         provider = Gtk.CssProvider()
-        provider.load_from_data(css)
+        provider.load_from_data(
+            (css % (DIM_FG_ALPHA, DISABLED_LABEL_ALPHA)).encode("utf-8")
+        )
         Gtk.StyleContext.add_provider_for_screen(
             self.get_screen(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
         )

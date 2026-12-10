@@ -25,7 +25,7 @@ from gui.widgets import (
     short_path,
     vbox,
 )
-from momw_integrator.theme import C, mix
+from momw_integrator.theme import C, FOCUS_RING_ALPHA, mix
 
 def _color(spec):
     rgba = Gdk.RGBA()
@@ -133,7 +133,7 @@ class DropCellRenderer(Gtk.CellRenderer):
                 cr, x + 2.5, y + 2.5, side - 5, side - 5, max(2.0, radius - 2)
             )
             cr.set_line_width(1.0)
-            cr.set_source_rgba(glyph.red, glyph.green, glyph.blue, 0.55)
+            cr.set_source_rgba(glyph.red, glyph.green, glyph.blue, FOCUS_RING_ALPHA)
             cr.stroke()
 
         # The cross occupies what is left after the glyph padding is reserved.

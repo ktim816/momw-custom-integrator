@@ -20,6 +20,16 @@ SECTION_GAP = 20  # action row kept clear of the wrapped body text
 DIALOG_PAD = 8  # dialog content border and the empty gap above the button row
 DIALOG_SPACING = 4  # dialog content spacing
 
+# Size tokens (brief 49): current values named, NOT unified (owner pixels).
+MODS_LOADING_WIDTH = 520  # step-3 loading page
+MODS_STATE_WIDTH = 560  # step-3 notice and failed pages
+ADAPT_BODY_WIDTH = 568  # RuleAdaptDialog content box
+ADAPT_TABLE_WIDTH = 536  # RuleAdaptDialog table scroll
+MODS_TAB_WIDTH = 150  # custom mods tab labels
+PENDING_TAB_WIDTH = 104  # Pending tab label
+SEPARATOR_GAP = 4  # flags dialog footer separator padding
+SEPARATOR_GAP_NONE = 0  # step-body separator padding (packs, paths)
+
 
 def fixed_dialog(dialog):
     """The brief-11 fixed footprint: 420x260, non-resizable, centred on the

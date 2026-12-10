@@ -55,6 +55,15 @@ SEL_GRAD_BOT = 0.85
 # frame in the state hue. Flat themes get no frame.
 SEL_BORDER = 0.80
 
+# Alpha tokens (brief 49): current values named, NOT unified. DIM_FG_ALPHA is
+# the dim foreground share (pack-card dim labels, disclosure arrows); the two
+# 0.55 alphas serve different roles (focus ring vs disabled label) and stay
+# separate constants.
+DIM_FG_ALPHA = 0.62
+FOLD_MARK_ALPHA = 0.7
+FOCUS_RING_ALPHA = 0.55
+DISABLED_LABEL_ALPHA = 0.55
+
 _CSS_ACCENTS = """
 .header-menu separator {
     background-color: alpha(@theme_fg_color, 0.28);

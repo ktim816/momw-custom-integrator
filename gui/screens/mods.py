@@ -62,6 +62,10 @@ from gui.screens.packs import (
 )
 from gui.screens.rule_migration import MARKER_WIDTH
 from gui.widgets import (
+    MODS_LOADING_WIDTH,
+    MODS_STATE_WIDTH,
+    MODS_TAB_WIDTH,
+    PENDING_TAB_WIDTH,
     button,
     dim,
     frame,
@@ -146,7 +150,7 @@ class ModsScreen(ModsView, Gtk.Box):
         loading.set_halign(Gtk.Align.CENTER)
         loading.set_valign(Gtk.Align.CENTER)
         loading.set_hexpand(False)
-        loading.set_size_request(520, -1)
+        loading.set_size_request(MODS_LOADING_WIDTH, -1)
         self.loading_spinner = Gtk.Spinner()
         self.loading_spinner.set_size_request(32, 32)
         self.loading_spinner.set_halign(Gtk.Align.CENTER)
@@ -169,7 +173,7 @@ class ModsScreen(ModsView, Gtk.Box):
         notice.set_halign(Gtk.Align.CENTER)
         notice.set_valign(Gtk.Align.CENTER)
         notice.set_hexpand(False)
-        notice.set_size_request(560, -1)
+        notice.set_size_request(MODS_STATE_WIDTH, -1)
         self.notice_head = Gtk.Label(xalign=0.0)
         self.notice_head.set_line_wrap(True)
         self.notice_head.set_max_width_chars(46)
@@ -206,7 +210,7 @@ class ModsScreen(ModsView, Gtk.Box):
         failed.set_halign(Gtk.Align.CENTER)
         failed.set_valign(Gtk.Align.CENTER)
         failed.set_hexpand(False)
-        failed.set_size_request(560, -1)
+        failed.set_size_request(MODS_STATE_WIDTH, -1)
         head = Gtk.Label(xalign=0.5)
         head.set_markup('<span size="x-large" weight="bold">Could not read configuration</span>')
         failed.pack_start(head, False, False, 0)
@@ -632,7 +636,7 @@ class ModsScreen(ModsView, Gtk.Box):
             label = "%s (%d new)" % (title, count) if count else title
             tab = self.nb.get_tab_label(self.pages[key]["root"])
             if isinstance(tab, Gtk.Label) and tab.get_text() != label:
-                tab.set_size_request(150, -1)
+                tab.set_size_request(MODS_TAB_WIDTH, -1)
                 tab.set_xalign(0.5)
                 tab.set_text(label)
         self._update_info()
@@ -1141,7 +1145,7 @@ class ModsScreen(ModsView, Gtk.Box):
             self._pending_label = label
             tab = self.nb.get_tab_label(self.pending_page)
             if isinstance(tab, Gtk.Label):
-                tab.set_size_request(104, -1)
+                tab.set_size_request(PENDING_TAB_WIDTH, -1)
                 tab.set_xalign(0.5)
                 tab.set_text(label)
             else:

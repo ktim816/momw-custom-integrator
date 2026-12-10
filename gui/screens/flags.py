@@ -5,7 +5,7 @@ import threading
 from gi.repository import GLib, Gtk
 
 from gui.netwatch import OFF_TIP
-from gui.widgets import bold, button, dim, vbox
+from gui.widgets import SEPARATOR_GAP, bold, button, dim, vbox
 from momw_integrator import momw_api
 from momw_integrator.settings import (
     DEFAULT_FLAGS,
@@ -109,7 +109,7 @@ class _SwitchDialog(Gtk.Dialog):
 
     def _pack_preview(self):
         """The shared 'Resulting command' footer; _preview is per-subclass."""
-        self.body.pack_start(Gtk.Separator(), False, False, 4)
+        self.body.pack_start(Gtk.Separator(), False, False, SEPARATOR_GAP)
         self.body.pack_start(bold("Resulting command"), False, False, 0)
         self.preview = dim("", wrap=True)
         self.body.pack_start(self.preview, False, False, 0)
@@ -308,7 +308,7 @@ class UmoFlagsDialog(_SwitchDialog):
             locked=self._locked,
         )
         self.body.pack_start(grid, False, False, 0)
-        self.body.pack_start(Gtk.Separator(), False, False, 4)
+        self.body.pack_start(Gtk.Separator(), False, False, SEPARATOR_GAP)
         self.body.pack_start(bold("Value options"), False, False, 0)
 
         from momw_integrator import tool_flags

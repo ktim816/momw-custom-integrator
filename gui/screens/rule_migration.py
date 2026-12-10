@@ -7,7 +7,8 @@ from gi.repository import Gdk, GLib, Gtk, Pango
 
 from gui.icons import button_image
 from gui.strike import StrikeCellRenderer
-from gui.widgets import dim, menu_item, vbox
+from gui.widgets import ADAPT_BODY_WIDTH, ADAPT_TABLE_WIDTH, dim, menu_item, vbox
+from momw_integrator.theme import DIM_FG_ALPHA
 
 DATA_PROBLEMS = {
     "needs_prefix": "will get their category folder",
@@ -112,7 +113,7 @@ def _theme_color(name, alpha=1.0):
 def _arrow(down):
     surface = _surface()
     cr = cairo.Context(surface)
-    cr.set_source_rgba(*_theme_color("theme_fg_color", 0.62))
+    cr.set_source_rgba(*_theme_color("theme_fg_color", DIM_FG_ALPHA))
     if down:
         cr.move_to(3, 6)
         cr.line_to(13, 6)
@@ -267,7 +268,7 @@ class RuleAdaptDialog(Gtk.Dialog):
         area = self.get_content_area()
         box = vbox(spacing=10)
         box.set_border_width(16)
-        box.set_size_request(568, -1)
+        box.set_size_request(ADAPT_BODY_WIDTH, -1)
 
         head = Gtk.Label(xalign=0.0)
         head.set_line_wrap(True)
@@ -335,7 +336,7 @@ class RuleAdaptDialog(Gtk.Dialog):
         scroll.set_propagate_natural_height(False)
         scroll.set_min_content_height(TABLE_HEIGHT)
         scroll.set_max_content_height(TABLE_HEIGHT)
-        scroll.set_size_request(536, TABLE_HEIGHT)
+        scroll.set_size_request(ADAPT_TABLE_WIDTH, TABLE_HEIGHT)
         scroll.add(self.tree)
         box.pack_start(scroll, False, False, 0)
 

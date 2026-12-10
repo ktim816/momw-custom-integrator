@@ -5,6 +5,7 @@ import os
 import cairo
 from gi.repository import Gdk, GLib, Gtk, Pango
 
+from gui.icons import button_image
 from gui.strike import StrikeCellRenderer
 from gui.widgets import dim, menu_item, vbox
 
@@ -163,8 +164,7 @@ def _set_button_icon(button, names):
     theme = Gtk.IconTheme.get_default()
     for name in names:
         if theme.has_icon(name):
-            button.set_image(Gtk.Image.new_from_icon_name(name, Gtk.IconSize.BUTTON))
-            button.set_image_position(Gtk.PositionType.LEFT)
+            button_image(button, name, position=Gtk.PositionType.LEFT)
             return
 
 

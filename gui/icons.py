@@ -144,6 +144,26 @@ def _pixels(label):
     return LABEL_PIXELS.get(label, ICON_PIXELS)
 
 
+def _icon_image(name, icon_size, pixels=None):
+    """The single Gtk.Image.new_from_icon_name creation point (brief 49)."""
+    image = Gtk.Image.new_from_icon_name(name, icon_size)
+    if pixels is not None:
+        image.set_pixel_size(pixels)
+    return image
+
+
+def button_image(button, name, icon_size=Gtk.IconSize.BUTTON, pixels=None,
+                 position=None):
+    """Attach a named icon to a button-like widget, with side and size
+    (brief 49). position=None leaves the widget's default image side; pixels
+    None keeps the stock icon-size render."""
+    image = _icon_image(name, icon_size, pixels)
+    button.set_image(image)
+    if position is not None:
+        button.set_image_position(position)
+    return image
+
+
 def decorate(btn, icon_name=None):
     """Attach a downscaled icon, leaving visibility to gtk-button-images.
 
@@ -160,8 +180,7 @@ def decorate(btn, icon_name=None):
         return btn
     if not icon_name:
         return btn
-    image = Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.BUTTON)
-    image.set_pixel_size(_pixels(label))
+    image = _icon_image(icon_name, Gtk.IconSize.BUTTON, _pixels(label))
     trailing = label in TRAILING
     if trailing:
         image.set_margin_start(ICON_GAP)
@@ -190,8 +209,7 @@ def decorate_menu_item(item, icon_name=None):
         icon_name = _resolve(text, theme)
     if not icon_name or not theme.has_icon(icon_name):
         return item
-    image = Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.MENU)
-    image.set_pixel_size(_pixels(text))
+    image = _icon_image(icon_name, Gtk.IconSize.MENU, _pixels(text))
     image.set_no_show_all(True)
     settings = gtk_settings()
     if settings is not None:

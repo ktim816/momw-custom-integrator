@@ -713,7 +713,7 @@ class App:
             self._check_placed = True
             return
 
-        from gui.icons import ICON_PIXELS
+        from gui.icons import ICON_PIXELS, button_image
 
         item = menu_item(
             "Check for updates", lambda *_: self.refresh_catalog_now(), tip=CHECK_TIP
@@ -749,11 +749,7 @@ class App:
         burger.set_tooltip_text("More actions")
         theme = Gtk.IconTheme.get_default()
         if theme is not None and theme.has_icon("open-menu-symbolic"):
-            glyph = Gtk.Image.new_from_icon_name(
-                "open-menu-symbolic", Gtk.IconSize.BUTTON
-            )
-            glyph.set_pixel_size(ICON_PIXELS)
-            burger.set_image(glyph)
+            button_image(burger, "open-menu-symbolic", pixels=ICON_PIXELS)
         else:
             burger.set_label("\u22ee")
         bar.pack_end(burger)

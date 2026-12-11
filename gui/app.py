@@ -2401,10 +2401,16 @@ class App:
         toml = [
             d
             for d in decisions
-            if d[0] not in (rule_migration.PATH_FIELD, rule_migration.INSERT_FIELD)
+            if d[0]
+            not in (
+                rule_migration.PATH_FIELD,
+                rule_migration.INSERT_FIELD,
+                rule_migration.BASE_FIELD,
+            )
         ]
         paths = [d for d in decisions if d[0] == rule_migration.PATH_FIELD]
         inserts = [d for d in decisions if d[0] == rule_migration.INSERT_FIELD]
+        base = [d for d in decisions if d[0] == rule_migration.BASE_FIELD]
         if toml:
             rule_migration.apply(
                 self.settings["customizations"], toml, self.current_list()
@@ -2415,6 +2421,14 @@ class App:
             )
         if paths:
             rule_migration.apply_paths(self.custom_lists, paths)
+        if base:
+            rule_migration.apply_base_remap(
+                self.settings["customizations"],
+                [(d[1], d[2]) for d in base],
+                self.current_list(),
+                self.model["base_paths"],
+                self.root_dir,
+            )
         self.say("Adapted %d entry(ies)." % len(decisions))
         # Stay quiet about whatever is left until the pack itself changes again.
         self._migration_silence = True

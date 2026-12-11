@@ -140,5 +140,8 @@ def rule_report(model, root, caches, force=False):
     report += rule_migration.analyze_paths(custom, walk_cache=walks)
     if base:
         report += rule_migration.analyze_inserts(inserts, index)
+        report += rule_migration.analyze_base(
+            base, root, m["disk_remove_data"], walk_cache=walks
+        )
     caches.rule_report = (key, report)
     return report

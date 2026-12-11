@@ -1,5 +1,6 @@
 """Read data= and content= entries from openmw.cfg, preserving order."""
 
+import os
 from pathlib import Path
 
 from .text import expand_home, unquote
@@ -18,3 +19,51 @@ def read_cfg(path):
         elif line.startswith("content="):
             content.append(unquote(line[8:]))
     return data, content
+
+
+def _format_like(old_value, new):
+    """Render new in the quoting and ~ style of the data= value it replaces."""
+    quote = old_value[:1] if old_value[:1] in ('"', "'") else ""
+    raw = unquote(old_value)
+    disp = os.path.normpath(new)
+    if raw.startswith("~"):
+        home = str(Path.home())
+        if disp.startswith(home + os.sep):
+            disp = "~" + disp[len(home):]
+    return quote + disp + quote if quote else disp
+
+
+def replace_data(path, old, new):
+    """Point-edit the data= line naming old to new, in place (brief 56).
+
+    Matches the expanded, unquoted path; every other byte of the file is
+    preserved. The replacement keeps the replaced line's quoting and ~ style.
+    Returns the number of data lines rewritten. The configurator owns the file
+    at Rebuild Config, which reproduces this remap from the TOML, so the edit is
+    immediate consistency, not the durable record.
+    """
+    p = Path(path)
+    if not p.is_file():
+        return 0
+
+    def _abs(value):
+        return os.path.normpath(os.path.expanduser(expand_home(value)))
+
+    target = _abs(old)
+    lines = p.read_text("utf-8", errors="replace").splitlines(keepends=True)
+    changed = 0
+    for i, raw in enumerate(lines):
+        body = raw.rstrip("\r\n")
+        newline = raw[len(body):]
+        stripped = body.lstrip()
+        if not stripped.startswith("data="):
+            continue
+        indent = body[: len(body) - len(stripped)]
+        value = stripped[5:].strip()
+        if _abs(unquote(value)) != target:
+            continue
+        lines[i] = indent + "data=" + _format_like(value, new) + newline
+        changed += 1
+    if changed:
+        p.write_text("".join(lines), "utf-8")
+    return changed

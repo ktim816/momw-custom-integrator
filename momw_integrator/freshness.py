@@ -11,15 +11,32 @@ import json
 from pathlib import Path
 
 
-def _debt_file():
-    """Debt lives beside the state file, not inside the API cache.
+SITES = ("release", "beta")
 
-    Keeping it separate means clearing the catalog cache for a cold-start test
-    cannot silently forgive an outstanding rebuild.
+DEBT_SCHEMA = 1
+
+
+def _site():
+    from .momw_api import site_mode
+
+    return site_mode()
+
+
+def _debt_dir():
+    from momw_integrator.config import APP_STATE_DIR
+
+    return APP_STATE_DIR / "rebuild-debt"
+
+
+def _debt_file(pack, site=None):
+    """Per-(pack, site) debt file; the active site when none is given.
+
+    Debt lives beside the state file, not inside the API cache: clearing the
+    catalog cache for a cold-start test cannot silently forgive an outstanding
+    rebuild. One file per (pack, site) (brief 54) keeps a pack's writes inside
+    its own files.
     """
-    from momw_integrator.config import STATE_FILE
-
-    return Path(STATE_FILE).parent / "rebuild-debt.json"
+    return _debt_dir() / (site or _site()) / ("%s.json" % pack)
 
 
 def _walk(base):
@@ -81,15 +98,6 @@ def folders(root):
     return out
 
 
-SITES = ("release", "beta")
-
-
-def _site():
-    from .momw_api import site_mode
-
-    return site_mode()
-
-
 class Freshness:
     """Baselines in memory, rebuild debt on disk keyed by (pack, site).
 
@@ -97,6 +105,10 @@ class Freshness:
     both sites. The rebuild OBLIGATION (_pending) is per (pack, site), so a site
     switch selects that site's debt and a failed run on one site never owes the
     other (brief 35). A content change invalidates every site at once.
+
+    Badge rule (brief 54): is_pending reads the ACTIVE site's record only -
+    the two sites are never aggregated into one verdict; a site switch selects
+    the other site's own debt. acknowledge settles only the active site.
     """
 
     def __init__(self):
@@ -113,31 +125,68 @@ class Freshness:
             "attempted": bool(delta.get("attempted")),
         }
 
-    def _load(self):
+    def _migrate_monolith(self):
+        """One-time split of rebuild-debt.json into per-(pack, site) files.
+
+        A legacy flat per-pack entry (no site) is attributed to release, like
+        the stamp book. An existing per-pack file wins over the monolith, so an
+        interruption between writes loses nothing: the next run completes the
+        remaining records and removes the monolith once (write-new-then-remove).
+        """
+        monolith = _debt_dir().parent / "rebuild-debt.json"
         try:
-            raw = json.loads(_debt_file().read_text(encoding="utf-8"))
+            raw = json.loads(monolith.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {}
-        out = {}
+            return
         if not isinstance(raw, dict):
-            return out
+            return
         for name, entry in raw.items():
             if not isinstance(entry, dict):
                 continue
             name = str(name)
             if "attempted" in entry or "added" in entry or "removed" in entry:
-                # Legacy flat per-pack debt: attribute it to release, like the
-                # stamp book. The site-scoped baseline still owes a re-capture,
-                # so this never falsely opens Next on the other site.
-                out[name] = {"release": self._record(entry)}
+                sites = {"release": entry}
             else:
                 sites = {
-                    str(s): self._record(rec)
+                    str(s): rec
                     for s, rec in entry.items()
-                    if isinstance(rec, dict)
+                    if isinstance(rec, dict) and s in SITES
                 }
-                if sites:
-                    out[name] = sites
+            for site, rec in sites.items():
+                target = _debt_file(name, site)
+                if target.exists():
+                    continue
+                self._write_record(target, rec)
+        try:
+            monolith.unlink()
+        except OSError:
+            pass
+
+    @staticmethod
+    def _write_record(path, record):
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = Path(str(path) + ".tmp")
+            tmp.write_text(
+                json.dumps(dict(record, schema=DEBT_SCHEMA), indent=2, sort_keys=True),
+                encoding="utf-8",
+            )
+            tmp.replace(path)
+        except OSError:
+            pass
+
+    def _load(self):
+        self._migrate_monolith()
+        out = {}
+        for site in SITES:
+            for path in sorted((_debt_dir() / site).glob("*.json")):
+                try:
+                    raw = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(raw, dict) or raw.get("schema") != DEBT_SCHEMA:
+                    continue
+                out.setdefault(path.stem, {})[site] = self._record(raw)
         return out
 
     def _active(self, name):
@@ -168,7 +217,7 @@ class Freshness:
         sites = self._pending.setdefault(name, {})
         for site in SITES:
             sites[site] = dict(record)
-        self._save()
+        self._save(name)
         return True
 
     def mark_attempted(self, name):
@@ -182,7 +231,7 @@ class Freshness:
         record = self._active(name)
         if record and not record.get("attempted"):
             record["attempted"] = True
-            self._save()
+            self._save(name)
 
     def reopen(self, name):
         """A configurator run ended without success: owe the rebuild again.
@@ -200,7 +249,7 @@ class Freshness:
             sites[_site()] = {"added": [], "removed": [], "attempted": False}
         else:
             record["attempted"] = False
-        self._save()
+        self._save(name)
 
     def owe(self, name):
         """Record a rebuild obligation without a tree delta.
@@ -215,7 +264,7 @@ class Freshness:
         sites = self._pending.setdefault(name, {})
         if _site() not in sites:
             sites[_site()] = {"added": [], "removed": [], "attempted": True}
-            self._save()
+            self._save(name)
 
     def invalidate(self, name):
         """Content changed: owe an unattempted rebuild on EVERY site (brief 35).
@@ -232,22 +281,32 @@ class Freshness:
                 sites[site] = {"added": [], "removed": [], "attempted": False}
             else:
                 record["attempted"] = False
-        self._save()
+        self._save(name)
 
     def is_pending(self, name):
         """True while a rebuild is owed and no run has succeeded yet (brief 05)."""
         record = self._active(name)
         return bool(record) and not record.get("attempted")
 
-    def _save(self):
-        path = _debt_file()
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
-                json.dumps(self._pending, indent=2, sort_keys=True), encoding="utf-8"
-            )
-        except OSError:
-            pass
+    def _save(self, pack):
+        """Write only this pack's site files; every other pack stays untouched.
+
+        A site whose record is gone (acknowledge) loses its file; a pack with
+        no records left leaves no empty files behind.
+        """
+        sites = self._pending.get(pack) or {}
+        for site in SITES:
+            path = _debt_file(pack, site)
+            record = sites.get(site)
+            if record is None:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+            else:
+                self._write_record(path, record)
+        if not sites:
+            self._pending.pop(pack, None)
 
     def mark(self, name, root):
         """Record the current tree as the baseline; the debt is left alone.
@@ -269,7 +328,7 @@ class Freshness:
         if sites and sites.pop(_site(), None) is not None:
             if not sites:
                 self._pending.pop(name, None)
-            self._save()
+            self._save(name)
 
     def pending(self):
         return dict(self._pending)

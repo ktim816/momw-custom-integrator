@@ -1,4 +1,9 @@
-"""Flag dialogs shown right before running umo or momw-configurator."""
+"""Flag dialogs shown right before running umo or momw-configurator.
+
+Flags are session-only and lazy (brief 54): a cold open fetches once, the
+header Refresh button forces one fetch, and nothing is persisted to disk.
+The umo grid offers only the usage whitelist (settings owns the constants).
+"""
 
 import threading
 
@@ -16,9 +21,10 @@ from momw_integrator.settings import (
 _TOOL_LABELS = {"umo": "umo", "configurator": "momw-configurator"}
 _RETRY_TIP = "Fetch the flag catalog again"
 
-# Presentation only (brief 33, owner-approved usefulness order): membership
-# comes from the upstream catalog, these lists just rank the known keys.
-# Unknown upstream keys follow the known ones in upstream order.
+# Presentation only (brief 33, owner-approved usefulness order): these lists
+# rank the known keys; unknown upstream keys follow in upstream order. For umo
+# the membership itself is the usage whitelist (brief 54, owner 12-11), so a
+# ranked key outside the whitelist simply never appears.
 CONFIGURATOR_FLAG_ORDER = (
     "verbose", "run-validator", "run-navmeshtool", "no-delta-plugin",
     "no-lightfixes", "no-gocoverify", "no-settings-cfg", "no-shaders-yaml",
@@ -63,10 +69,22 @@ class _SwitchDialog(Gtk.Dialog):
         self._pending = False
         self.body = vbox(spacing=10)
 
+        # Window header (brief 54, owner 12-11): the refresh icon lives in the
+        # titlebar left, the close cross right - not in the content header.
+        hb = Gtk.HeaderBar()
+        hb.set_show_close_button(True)
+        hb.set_title(title)
+        hb.set_subtitle(pack)
+        self._refresh_btn = button(
+            "", self._on_refresh, tip="Refresh tool flags",
+            icon="view-refresh-symbolic",
+        )
+        hb.pack_start(self._refresh_btn)
+        self.set_titlebar(hb)
+
         area = self.get_content_area()
         area.set_spacing(8)
         area.set_border_width(14)
-        area.pack_start(bold(title), False, False, 0)
         area.pack_start(dim(hint, wrap=True), False, False, 0)
         sw = Gtk.ScrolledWindow()
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -118,27 +136,36 @@ class _SwitchDialog(Gtk.Dialog):
     # ---------- catalog resolution: loader, fetch ----------
 
     def _resolve(self, tool):
-        """A resolved cache fills before show_all (no loader flash); a cold
-        one shows the centered loader and fetches with the existing reader."""
+        """A warm session fills before show_all (no loader flash, no request);
+        a cold one shows the centered loader and fetches exactly once."""
         from momw_integrator import tool_flags
 
         self._tool = tool
+        self._forced = False
         if tool_flags.cached(tool) is None:
             self._start_fetch()
         else:
             self._fill()
 
-    def _start_fetch(self):
+    def _on_refresh(self, *_):
+        """Header refresh: one forced fetch; a click during a fetch is ignored."""
+        if self._pending:
+            return
+        self._start_fetch(force=True)
+
+    def _start_fetch(self, force=False):
         from momw_integrator import tool_flags
 
         self.app._flags_gen += 1
         gen = self.app._flags_gen
         self._pending = True
+        self._forced = force
         text = "Reading the %s flag catalog..." % _TOOL_LABELS[self._tool]
         self._note.set_text(text)
         if self.app.flag_note_free():
             self.app._job_note(text, None)
         self._retry.hide()
+        self._refresh_btn.set_sensitive(False)
         self._spin.show()
         self._spin.start()
         self._stack.set_visible_child_name("loading")
@@ -148,7 +175,7 @@ class _SwitchDialog(Gtk.Dialog):
         def work():
             error = ""
             try:
-                tool_flags.read(self._tool)
+                tool_flags.read(self._tool, force=force)
             except Exception as exc:
                 error = momw_api.brief_error(exc)
             finally:
@@ -170,21 +197,21 @@ class _SwitchDialog(Gtk.Dialog):
         if error:
             self._fail(error)
         else:
+            if self._forced and self._filled:
+                # A forced refresh may bring a changed catalog: rebuild the
+                # rows from the new session flags, keeping the stored choices.
+                for child in self.body.get_children():
+                    child.destroy()
+                self._filled = False
             self._fill()
             self._end_pending()
         return False
 
     def _on_retry(self, *_):
-        from momw_integrator import tool_flags
-
         if not getattr(self.app, "_net_available", True):
             self.app.say(OFF_TIP, "warn")
             return
-        if tool_flags.cached(self._tool) is not None:
-            self._fill()
-            self._end_pending()
-        else:
-            self._start_fetch()
+        self._on_refresh()
 
     def refresh_network_gate(self):
         """Retry needs the internet; the reason rides in the tooltip while
@@ -199,6 +226,7 @@ class _SwitchDialog(Gtk.Dialog):
         self._stack.set_visible_child_name("content")
         self._reset_btn.set_sensitive(True)
         self._run_btn.set_sensitive(True)
+        self._refresh_btn.set_sensitive(True)
 
     def _fail(self, reason):
         """Stay on the loading page with a reason and Retry, never an empty
@@ -208,6 +236,7 @@ class _SwitchDialog(Gtk.Dialog):
         self._spin.hide()
         self._note.set_text(reason)
         self._retry.show()
+        self._refresh_btn.set_sensitive(True)
         self.refresh_network_gate()
         self._stack.set_visible_child_name("loading")
 
@@ -219,21 +248,28 @@ class _SwitchDialog(Gtk.Dialog):
             return
         self._filled = True
         self._build_body()
+        # Rows packed after the dialog's show_all (cold fetch, forced refresh)
+        # are unmapped until shown explicitly.
+        self.body.show_all()
 
     def _build_body(self):
         raise NotImplementedError
 
     # ---------- rows ----------
 
-    def _switch_grid(self, tool, command, current, on_change, order, locked=None):
-        """Switch rows: membership from the upstream catalog, order from the
-        UI usefulness list (locked first, unknown upstream keys last).
-        Descriptions ONLY from the catalog; no help -> no description line.
+    def _switch_grid(self, tool, command, current, on_change, order, locked=None,
+                     allowed=None):
+        """Switch rows: membership from the upstream catalog, intersected with
+        the usage whitelist when one is given (brief 54: umo offers only the
+        flags the command builder actually passes, superseding brief 33's
+        full-catalog membership for umo). Order from the UI usefulness list
+        (locked first, unknown upstream keys last). Descriptions ONLY from the
+        catalog; no help -> no description line.
 
         Locked flags (owned by a global setting) are ordinary rows of this
         grid at the front: insensitive, "Controlled by List Source" tooltip,
         value from the global setting, never the per-pack store. Only a
-        resolved cache is read, so the grid never touches the network.
+        resolved session is read, so the grid never touches the network.
         """
         locked = locked or {}
         from momw_integrator import tool_flags
@@ -244,6 +280,7 @@ class _SwitchDialog(Gtk.Dialog):
         names = [
             f for f, info in live.items()
             if info.get("switch") and f not in hidden
+            and (allowed is None or f in allowed)
         ]
         names = _order_flags(names, order, locked)
         grid = Gtk.Grid(row_spacing=8, column_spacing=12)
@@ -306,6 +343,7 @@ class UmoFlagsDialog(_SwitchDialog):
             self._changed,
             UMO_FLAG_ORDER,
             locked=self._locked,
+            allowed=set(UMO_DEFAULT_FLAGS),
         )
         self.body.pack_start(grid, False, False, 0)
         self.body.pack_start(Gtk.Separator(), False, False, SEPARATOR_GAP)
@@ -318,7 +356,8 @@ class UmoFlagsDialog(_SwitchDialog):
         vgrid = Gtk.Grid(row_spacing=8, column_spacing=12)
         current = self.app.settings.umo_values(self.pack)
         value_names = _order_flags(
-            [k for k, info in live.items() if not info.get("switch")],
+            [k for k, info in live.items()
+             if not info.get("switch") and k in UMO_DEFAULT_VALUES],
             UMO_VALUE_ORDER,
             {},
         )

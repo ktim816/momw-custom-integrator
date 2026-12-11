@@ -47,7 +47,8 @@ def homes_from_cache(custom_cache, base_cache, base_paths):
 
     Custom mods contribute their homes (the plugins map keyed by raw name); base
     dirs contribute only when in this pack's base_paths (the baseline-derived
-    membership set), so the shared base cache never leaks another pack's folders.
+    membership set), so the per-pack base cache (brief 54) never leaks another
+    pack's folders even through a shared dir.
     Stored keys are relative to each cache's root and reconstructed here. Reading
     just the custom side once left base plugins without homes, so blocking a base
     path could not find the plugins living inside it.
@@ -118,7 +119,7 @@ def build_model(name, packs, mods_dir, settings_data, cfg_data, cfg_content,
     )
     if not homes:
         homes = homes_from_cache(
-            custom_lists.cache, blacklist.read_base_cache(), base_paths
+            custom_lists.cache, blacklist.read_base_cache(name), base_paths
         )
     custom_names = {n.lower() for n in custom_lists.all(False)}
     for plugin, dirs in homes.items():

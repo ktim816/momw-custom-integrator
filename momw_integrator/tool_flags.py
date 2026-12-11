@@ -5,22 +5,39 @@ declaration in the tree: the configurator checks in a generated fish completions
 file, and umo declares every option as a typer.Option in src/args.py. The READMEs
 are deliberately not used - they lag behind the source (umo's install has options
 the README never lists, and one short form differs).
+
+Storage (brief 54): session-only, never on disk. The parsed flags live in a
+process-level dict; opening a flags dialog fetches once when the session is
+cold, the refresh button forces one fetch. Startup and the catalog auto-check
+never fetch flags. Transport is the unified GraphQL client (one query per
+fetch, its own FLAGS_BUDGET) with the REST raw endpoint as fallback; a failure
+is an explicit error, never a silent stale.
+
+The umo dialog offers only the flags the app actually passes (the usage
+whitelist owned by settings: UMO_DEFAULT_FLAGS + UMO_DEFAULT_VALUES); every
+whitelisted name must exist in the fetched upstream schema, a missing one is
+an explicit upstream-drift error.
 """
 
 import ast
-import json
 import shlex
 import urllib.error
 import urllib.parse
 
 from . import momw_api
-
-API = "https://gitlab.com/api/v4/projects/%d/repository/files/%s/raw?ref=%s"
+from .settings import UMO_DEFAULT_FLAGS, UMO_DEFAULT_VALUES
 
 SOURCES = {
-    "configurator": {"project": 62352802, "path": "cli/momw-configurator.fish"},
-    "umo": {"project": 59048515, "path": "src/args.py"},
+    "configurator": {
+        "project": "modding-openmw/momw-configurator",
+        "path": "cli/momw-configurator.fish",
+    },
+    "umo": {"project": "modding-openmw/umo", "path": "src/args.py"},
 }
+
+# Session-only parse results, keyed by tool. Nothing here survives a restart
+# and nothing is written to momw_api.json (brief 54).
+_SESSION = {}
 
 # Fish marks value-taking options inconsistently, so the shape is decided by name.
 _VALUE_NAMES = {
@@ -53,30 +70,54 @@ def _is_switch(name):
     return not (name in _VALUE_NAMES or name.endswith(_VALUE_SUFFIXES))
 
 
-def _raw(tool, force=False, ref="master"):
-    """Fetch one source file, parse it, cache the parsed flags - not the source.
+def _rest_url(tool, ref="master"):
+    spec = SOURCES[tool]
+    return "https://gitlab.com/api/v4/projects/%s/repository/files/%s/raw?ref=%s" % (
+        urllib.parse.quote(spec["project"], safe=""),
+        urllib.parse.quote(spec["path"], safe=""),
+        ref,
+    )
 
-    The cache holds the parse result, so a modal open never re-parses a body
-    and a stale (body-bearing) entry is refetched once and rewritten small.
+
+def _fetch_body(tool, ref="master"):
+    """One source file: ONE GraphQL query on the flags budget, REST fallback.
+
+    The unified client addresses the tool's repository by fullPath; a GraphQL
+    refusal or a missing node falls back to the raw REST endpoint. A failed
+    fetch raises RuntimeError with the short reason - never a cached stale.
     """
     spec = SOURCES[tool]
-    url = API % (spec["project"], urllib.parse.quote(spec["path"], safe=""), ref)
-    raw = momw_api._read_cache()
-    entry = raw.get(url) or {}
-    valid = entry.get("schema") == momw_api.SCHEMA and "flags" in entry
-    if not force and valid:
-        return entry["flags"]
     try:
-        body = momw_api._fetch_text(url)
-    except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
-        if valid:
-            momw_api.note_stale()
-            return entry["flags"]
-        raise RuntimeError(momw_api.brief_error(exc)) from exc
-    flags = parse_fish(body) if tool == "configurator" else parse_typer(body)
-    raw[url] = {"schema": momw_api.SCHEMA, "flags": flags}
-    momw_api._write_cache(raw)
-    return flags
+        with momw_api.flags_budget():
+            repo = momw_api._repo(
+                ref, [("src", [spec["path"]], True)], project=spec["project"]
+            )
+        nodes = (repo.get("src") or {}).get("nodes") or []
+        body = nodes[0].get("rawTextBlob") if nodes else None
+        if body is None:
+            raise momw_api.ApiError("flags source absent: %s" % spec["path"])
+        return body
+    except (momw_api.ApiError, urllib.error.URLError, OSError):
+        try:
+            return momw_api._fetch_text(_rest_url(tool, ref))
+        except (urllib.error.URLError, urllib.error.HTTPError, OSError) as rest_exc:
+            raise RuntimeError(momw_api.brief_error(rest_exc)) from rest_exc
+
+
+def validate_whitelist(flags):
+    """Every flag the app passes must exist in the fetched umo schema.
+
+    The whitelist is the usage set owned by settings (the install command
+    builders filter through the same constants); a name missing upstream is
+    an explicit drift error, never a silently dropped toggle.
+    """
+    install = flags.get("install") or {}
+    missing = sorted((set(UMO_DEFAULT_FLAGS) | set(UMO_DEFAULT_VALUES)) - set(install))
+    if missing:
+        raise RuntimeError(
+            "upstream umo schema lacks flag(s): "
+            + ", ".join("--" + name for name in missing)
+        )
 
 
 def _fish_options(line):
@@ -201,48 +242,25 @@ def parse_typer(text):
 
 
 def read(tool, force=False):
-    """Flags of one tool, grouped by subcommand."""
-    return _raw(tool, force=force)
+    """Flags of one tool, grouped by subcommand; session-cached.
 
-
-def refresh(force=True, progress=None):
-    """Both tools at once; failures are reported, not raised, so one bad source
-    does not cancel the other."""
-    result = {}
-    for index, tool in enumerate(SOURCES, 1):
-        if progress:
-            progress(index, len(SOURCES), tool)
-        try:
-            result[tool] = read(tool, force=force)
-        except RuntimeError as exc:
-            result[tool] = {"error": momw_api.brief_error(exc)}
-    return result
-
-
-def switches(tool, command, force=False):
-    """Only the on/off flags of one subcommand, in source order."""
-    data = read(tool, force=force)
-    return {
-        name: info["help"]
-        for name, info in (data.get(command) or {}).items()
-        if info["switch"]
-    }
+    A warm session answers without a request; a cold one (or force) issues
+    exactly one fetch. Failures raise RuntimeError with the short reason.
+    """
+    if not force and tool in _SESSION:
+        return _SESSION[tool]
+    body = _fetch_body(tool)
+    flags = parse_fish(body) if tool == "configurator" else parse_typer(body)
+    if tool == "umo":
+        validate_whitelist(flags)
+    _SESSION[tool] = flags
+    return flags
 
 
 def cached(tool):
-    """Flags from the cache only; None until a fetch has stored them.
+    """Session flags only; None until a fetch has stored them.
 
-    Opening a modal must never touch the network, so this reads the parsed
-    flags already stored. None means absent or stale (the dialog shows its
-    loader and fetches); a valid entry returns its flags dict, possibly empty.
+    Opening a modal on a warm session never touches the network; None means
+    absent (the dialog shows its loader and fetches once).
     """
-    spec = SOURCES[tool]
-    url = API % (spec["project"], urllib.parse.quote(spec["path"], safe=""), "master")
-    entry = momw_api._read_cache().get(url) or {}
-    if entry.get("schema") != momw_api.SCHEMA or "flags" not in entry:
-        return None
-    return entry["flags"]
-
-
-if __name__ == "__main__":
-    print(json.dumps(refresh(), indent=2, ensure_ascii=False)[:4000])
+    return _SESSION.get(tool)

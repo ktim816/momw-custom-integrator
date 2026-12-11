@@ -49,7 +49,9 @@ Cache keys: catalog:<branch>:<build>, list:<branch>:<build>:<stem>,
 cl:<branch>:<version>, idx:<branch>, pair:<branch>:<slug>, tree:<branch>:<path>,
 oid:<branch>:<path> (the sha-ledger; the changelog dir holds its tree oid).
 A Release cache is never served for Beta; one build's cache is not another's.
-The cache holds parse results, never page bodies. Stamps are keyed by site
+The cache holds parse results, never page bodies. Tool flags are NOT stored
+here (brief 54): they live in a session-only store in tool_flags, fetched
+lazily when a flags dialog opens. Stamps are keyed by site
 and hold the pair plus count_rule="raw"; legacy stamps (bare string, flat
 map, pair without count_rule) stay readable and rebase once at equal version
 so the raw-count switch raises no phantom Update badge.
@@ -100,8 +102,10 @@ USER_AGENT = "momw-custom-integrator/1.0 (+https://gitlab.com/modding-openmw)"
 
 # Bump when the cached parse shape changes: entries without this key (or with
 # an older one) are stale, refetched once and rewritten small. The cache holds
-# the parse result, never a page body.
-SCHEMA = 4
+# the parse result, never a page body. Schema 5 (brief 54): tool flags left
+# this file for a session-only store; legacy https-keyed body entries are
+# dropped once on the first read.
+SCHEMA = 5
 
 # Changelog descent transport (brief 53): the two newest files are fetched as
 # one batch; a cold run may top up to the cap in a second batch query.
@@ -118,6 +122,9 @@ TREE_PAGE = 100
 TREE_PAGES = 4
 COLD_BUDGET = 3
 WARM_BUDGET = 2
+# Tool-flags fetch (brief 54): one query per open/refresh, on its OWN budget,
+# never borrowed from the catalog run's.
+FLAGS_BUDGET = 1
 
 CHANGELOG_NAME = re.compile(r"\d+(\.\d+)*\.toml")
 # Only the requirement callout may match, never the pack descriptions.
@@ -188,9 +195,20 @@ def slugify(text):
 
 def _read_cache():
     try:
-        return json.loads(CACHE_FILE.read_text("utf-8"))
+        raw = json.loads(CACHE_FILE.read_text("utf-8"))
     except (OSError, ValueError):
         return {}
+    if not isinstance(raw, dict):
+        return {}
+    # One-time schema-5 migration (brief 54): the legacy https-keyed entries
+    # (tool-flag sources and the dead tags listing) carried page bodies and
+    # have no reader left. Drop them and rewrite once; later reads are clean.
+    legacy = [k for k in raw if k.startswith("https:")]
+    if legacy:
+        for k in legacy:
+            raw.pop(k)
+        _write_cache(raw)
+    return raw
 
 
 def _write_cache(raw):
@@ -324,11 +342,6 @@ def reset_stale():
     _RUN.state = None
 
 
-def note_stale():
-    """Record that a fetch failed and cached or partial data was served."""
-    _STALE.on = True
-
-
 def stale_fallback():
     """True when this thread served cached or partial data after a failed fetch.
 
@@ -349,6 +362,22 @@ def forced():
         yield
     finally:
         _FORCE.on = previous
+
+
+@contextlib.contextmanager
+def flags_budget():
+    """The flags fetch runs on a separate one-query budget (brief 54): it
+    never spends the catalog run's COLD/WARM allowance, and a catalog job in
+    flight on this thread keeps its own state across the fetch."""
+    previous = getattr(_RUN, "state", None)
+    _RUN.state = {
+        "req": 0, "budget": FLAGS_BUDGET, "cold": False, "degraded": False,
+        "cl": {}, "cl_fetched": {}, "cl_errors": {},
+    }
+    try:
+        yield
+    finally:
+        _RUN.state = previous
 
 
 def _cache_fresh(entry, valid, ttl, force):
@@ -473,12 +502,13 @@ def _offset_cursor(offset):
     return base64.b64encode(str(offset).encode("ascii")).decode("ascii")
 
 
-def _repo_query(ref, groups, tree_path=None):
+def _repo_query(ref, groups, tree_path=None, project=PROJECT):
     """The flat query shape: aliased blobs groups + aliased tree pages at one
     repository level. groups = [(alias, paths, content)]; paths travel as
-    variables named after their alias."""
+    variables named after their alias. project selects the repository
+    (fullPath); the catalog default is the momw.com data repo."""
     var_defs = ["$fullPath: ID!", "$ref: String!"]
-    variables = {"fullPath": PROJECT, "ref": ref}
+    variables = {"fullPath": project, "ref": ref}
     fields = []
     for alias, paths, content in groups:
         if not paths:
@@ -507,8 +537,8 @@ def _repo_query(ref, groups, tree_path=None):
     return query, variables
 
 
-def _repo(ref, groups, tree_path=None):
-    query, variables = _repo_query(ref, groups, tree_path)
+def _repo(ref, groups, tree_path=None, project=PROJECT):
+    query, variables = _repo_query(ref, groups, tree_path, project=project)
     data = _graphql(query, variables)
     repo = (data.get("project") or {}).get("repository")
     if not isinstance(repo, dict):

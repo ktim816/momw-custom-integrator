@@ -63,7 +63,7 @@ def state_pre(key, prepared):
     return None, None
 
 
-def scan_plugin_homes(paths, progress=None, cache=None, root=None):
+def scan_plugin_homes(paths, pack, progress=None, cache=None, root=None):
     """plugin lower-name -> [data dirs containing it]. Root-level scandir only.
 
     A folder is enumerated only when its mtime moved since the cached entry, so a
@@ -72,22 +72,25 @@ def scan_plugin_homes(paths, progress=None, cache=None, root=None):
     file in place leaves the name set unchanged, while adding, removing or renaming
     one moves the mtime.
 
-    The cache is the shared base-dir store base-cache.json (dir -> {mtime, plugins})
-    with keys relative to root; there is no per-pack file and no prune-to-live,
-    because one pack's scan must not drop another pack's dirs. Pack membership is
-    decided at read time by homes_from_cache(base_paths). A dir that cannot be
-    stat'd or read is dropped. Written only here (a scan), never on a toggle.
+    The cache is the per-(pack, site) store base-cache/<site>/<pack>.json
+    (dir -> {mtime, plugins}) with keys relative to root (brief 54). A pack's
+    scan writes only its own file; shared dirs (vanilla Data Files) are cached
+    per pack, so two packs may hold different mtimes for one shared dir between
+    their scans - each pack's next scan refreshes its own entry (owner 12-11).
+    Pack membership is decided at read time by homes_from_cache(base_paths).
+    A dir that cannot be stat'd or read is dropped. Written only here (a scan),
+    never on a toggle.
 
     Returns (index, cache, changed).
     """
     import json
     from pathlib import Path
 
-    from . import config
     from .custom_scan import RULES_VERSION
     from .text import rel_to_root
 
-    store = Path(config.STATE_FILE).parent / "base-cache.json"
+    _migrate_monolith()
+    store = _base_cache_file(pack)
     if cache is None:
         cache = {}
         try:
@@ -96,6 +99,7 @@ def scan_plugin_homes(paths, progress=None, cache=None, root=None):
             raw = {}
         if (
             isinstance(raw, dict)
+            and raw.get("schema") == BASE_CACHE_SCHEMA
             and raw.get("rules_version") == RULES_VERSION
             and raw.get("root") == root
         ):
@@ -144,7 +148,12 @@ def scan_plugin_homes(paths, progress=None, cache=None, root=None):
         tmp = Path(str(store) + ".tmp")
         tmp.write_text(
             json.dumps(
-                {"rules_version": RULES_VERSION, "root": root, "dirs": cache},
+                {
+                    "schema": BASE_CACHE_SCHEMA,
+                    "rules_version": RULES_VERSION,
+                    "root": root,
+                    "dirs": cache,
+                },
                 sort_keys=True,
             ),
             encoding="utf-8",
@@ -155,19 +164,114 @@ def scan_plugin_homes(paths, progress=None, cache=None, root=None):
     return dict(index), cache, changed
 
 
-def read_base_cache():
-    """The shared base-dir scan cache for homes_from_cache, or {} when stale/absent."""
+def read_base_cache(pack):
+    """The pack's base-dir scan cache for homes_from_cache, or {} when stale/absent."""
     import json
-    from pathlib import Path
 
-    from . import config
     from .custom_scan import RULES_VERSION
 
-    store = Path(config.STATE_FILE).parent / "base-cache.json"
+    _migrate_monolith()
     try:
-        raw = json.loads(store.read_text(encoding="utf-8"))
+        raw = json.loads(_base_cache_file(pack).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    if isinstance(raw, dict) and raw.get("rules_version") == RULES_VERSION:
+    if (
+        isinstance(raw, dict)
+        and raw.get("schema") == BASE_CACHE_SCHEMA
+        and raw.get("rules_version") == RULES_VERSION
+    ):
         return raw
     return {}
+
+
+BASE_CACHE_SCHEMA = 1
+
+
+def _base_cache_dir():
+    from . import config
+
+    return Path(config.STATE_FILE).parent / "base-cache"
+
+
+def _base_cache_file(pack, site=None):
+    """Per-(pack, site) scan store; the active site when none is given.
+
+    The site rides in the path because base_paths membership is derived from
+    the baseline, and baselines are per (pack, site) (brief 54).
+    """
+    from .momw_api import site_mode
+
+    return _base_cache_dir() / (site or site_mode()) / ("%s.json" % pack)
+
+
+def _migrate_monolith():
+    """One-time split of the shared base-cache.json into per-(pack, site) files.
+
+    Membership comes from each pack's STORED baseline (never the live cfg):
+    base_lists yields the pack's base paths, and the monolith dirs matching
+    them are adopted. An existing per-pack file wins over the monolith, so an
+    interruption between writes loses nothing - the next run completes the
+    remaining packs and removes the monolith once (write-new-then-remove).
+    Packs without a baseline get no file; their first scan rebuilds cold.
+    """
+    import json
+
+    from . import baseline, config
+    from .settings import Settings
+    from .text import abs_from_root
+
+    monolith = Path(config.STATE_FILE).parent / "base-cache.json"
+    if not monolith.is_file():
+        return
+    try:
+        raw = json.loads(monolith.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    dirs = raw.get("dirs") or {}
+    mono_root = raw.get("root") or ""
+    rules_version = raw.get("rules_version")
+    mods_dir = Settings()["mods_dir"] or ""
+    complete = True
+    for site in baseline.SITES:
+        bdir = Path(config.APP_STATE_DIR) / "baseline" / site
+        for path in sorted(bdir.glob("*.json")):
+            pack = path.stem
+            target = _base_cache_file(pack, site)
+            if target.exists():
+                continue
+            try:
+                snap = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            base_paths, _content = baseline.base_lists(snap, mods_dir)
+            allowed = {os.path.normpath(p) for p in base_paths}
+            extracted = {
+                key: entry
+                for key, entry in dirs.items()
+                if os.path.normpath(abs_from_root(key, mono_root)) in allowed
+            }
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                tmp = Path(str(target) + ".tmp")
+                tmp.write_text(
+                    json.dumps(
+                        {
+                            "schema": BASE_CACHE_SCHEMA,
+                            "rules_version": rules_version,
+                            "root": mono_root,
+                            "dirs": extracted,
+                        },
+                        sort_keys=True,
+                    ),
+                    encoding="utf-8",
+                )
+                tmp.replace(target)
+            except OSError:
+                complete = False
+    if complete:
+        try:
+            monolith.unlink()
+        except OSError:
+            pass

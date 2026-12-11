@@ -67,7 +67,6 @@ CATALOG_STAGE_TEXT = {
     "check": "Checking the MOMW GitLab repository...",
     "fetch": "Fetching list data%s",
     "versions": "Fetching versions%s",
-    "flags": "Reading tool flags...",
     "engine": "Checking OpenMW version...",
 }
 
@@ -447,7 +446,6 @@ class App:
             error = ""
             versions = {}
             version_errors = []
-            flag_errors = []
             momw_api.reset_stale()
             try:
                 versions = pack_versions(self.settings["tools_pack"])
@@ -486,29 +484,17 @@ class App:
             def finish():
                 GLib.idle_add(
                     self._catalog_done, error, versions, version_errors,
-                    gen, momw_api.stale_fallback(), flag_errors,
+                    gen, momw_api.stale_fallback(),
                     momw_api.degraded_fallback(),
                 )
 
-            # A fetch that brought no data ends the job: the flag and engine
-            # stages depend on it (owner 12-09). The fence still works the
-            # other way: a broken flag source cannot cancel a good catalog.
+            # A fetch that brought no data ends the job: the engine stage
+            # depends on it (owner 12-09). Tool flags are lazy (brief 54):
+            # only a flags dialog fetches them, never the catalog job.
             if error or not result:
                 GLib.idle_add(self._catalog_phase, "failed", 1.0, "", gen)
                 finish()
                 return
-            try:
-                from momw_integrator import tool_flags
-
-                GLib.idle_add(self._catalog_phase, "flags", None)
-                flags = tool_flags.refresh(force=force)
-                flag_errors = [
-                    "%s: %s" % (tool, info["error"])
-                    for tool, info in flags.items()
-                    if isinstance(info, dict) and set(info) == {"error"}
-                ]
-            except Exception as exc:
-                flag_errors = ["tool flags: %s" % momw_api.brief_error(exc)]
             if base == momw_api.BETA:
                 GLib.idle_add(self._catalog_phase, "engine", None, "", gen)
                 GLib.idle_add(self._openmw_begin, ogen)
@@ -555,7 +541,7 @@ class App:
         return missing
 
     def _catalog_done(self, error="", versions=None, version_errors=None,
-                      gen=None, stale=False, flag_errors=None, degraded=False):
+                      gen=None, stale=False, degraded=False):
         auto = getattr(self, "_catalog_auto", False)
         self._catalog_auto = False
         self._catalog_busy = False
@@ -593,9 +579,6 @@ class App:
                 summary += " Version unknown - %s" % version_errors[0]
                 if len(version_errors) > 1:
                     summary += " (+%d more)" % (len(version_errors) - 1)
-                level = "warn"
-            if flag_errors:
-                summary += " Tool flags failed - %s" % "; ".join(flag_errors)
                 level = "warn"
             if stale:
                 summary += " Network failed - cached data shown."
@@ -1098,6 +1081,7 @@ class App:
                 )
                 scan_plugin_homes(
                     base_paths,
+                    pack,
                     progress=lambda i, t: GLib.idle_add(
                         self._set_progress,
                         0.5 + 0.4 * i / max(1, t),

@@ -77,7 +77,7 @@ def build_model(name, packs, mods_dir, settings_data, cfg_data, cfg_content,
     """Assemble the pack model dict: base skeleton + custom + effective blacklists.
 
     Returns (root_dir, replace_index, model). plugin_homes is reused by reference
-    from old_model when the pack matches, otherwise rebuilt from the scan cache.
+    out of old_model when the pack matches, otherwise rebuilt from the scan cache.
     """
     root_dir, snap, base_paths, base_content = base_paths_for(
         packs, mods_dir, name, cfg_data, cfg_content

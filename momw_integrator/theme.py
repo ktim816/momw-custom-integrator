@@ -66,7 +66,7 @@ DISABLED_LABEL_ALPHA = 0.55
 
 _CSS_ACCENTS = """
 /* Status line severity (network reporting): state colors resolved at init
-   from the theme tokens - hue kept, value lowered on light backgrounds so
+   out of the theme tokens - hue kept, value lowered on light backgrounds so
    the line reads there; dark themes keep the token untouched (owner 12-10).
    One selector set, no theme-name branching, default font weight: a fg-tinted
    shadow read dirty, 500/600 weights and a fg-mix (rust/brown) were rejected. */

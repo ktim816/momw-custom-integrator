@@ -130,11 +130,14 @@ def rule_report(model, root, caches, force=False):
     cache = caches.rule_report
     if not force and cache is not None and cache[0] == key:
         return cache[1]
-    report = rule_migration.analyze(m["disk_remove_data"], base, root)
+    walks = {}
+    report = rule_migration.analyze(
+        m["disk_remove_data"], base, root, walk_cache=walks
+    )
     plugin_locations(model, root, caches)
     index = caches.plugin_raw or {}
     report += rule_migration.analyze_content(m["disk_remove_content"], index)
-    report += rule_migration.analyze_paths(custom)
+    report += rule_migration.analyze_paths(custom, walk_cache=walks)
     if base:
         report += rule_migration.analyze_inserts(inserts, index)
     caches.rule_report = (key, report)

@@ -2375,13 +2375,16 @@ class App:
 
         dlg = RuleAdaptDialog(self, problems)
         answer = dlg.run()
+        # The dialog's own record copies carry the per-row target choices;
+        # the cached report records stay untouched for the dismiss signature.
+        records = dlg.records
         dlg.destroy()
         if answer != Gtk.ResponseType.OK:
             self.say("Customizations left unchanged.")
             return False
 
         decisions = []
-        for record in problems:
+        for record in records:
             if record["status"] in ("missing", "empty"):
                 decisions.append((record["field"], record["rule"], None))
             elif record["proposal"] and record["proposal"] != record["rule"]:

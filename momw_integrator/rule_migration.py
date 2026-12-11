@@ -63,6 +63,103 @@ def _repair_candidate(path):
     return ""
 
 
+# Bounded candidate search for moved folders (brief 55). The walk stays inside
+# ONE mod root; a full pack walk (measured 8636 scandirs on expanded-vanilla)
+# is never the fallback for a vanished mod.
+SEARCH_MAX_DEPTH = 7
+SEARCH_MAX_SCANDIRS = 512
+
+
+def _walk_dirs(root, cache):
+    """Directory listing under one search root, cached per rule_report cycle.
+
+    Several missing lines can share a search root (the mod folder, or the
+    shared vanilla Data Files dir), so the walk runs once per root per cycle,
+    never once per line. The depth and scandir budgets cap the worst case.
+    """
+    if root in cache:
+        return cache[root]
+    out = []
+    stack = [(root, 0)]
+    calls = 0
+    while stack and calls < SEARCH_MAX_SCANDIRS:
+        current, depth = stack.pop()
+        calls += 1
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
+                    except OSError:
+                        continue
+                    out.append(entry.path)
+                    if depth + 1 < SEARCH_MAX_DEPTH:
+                        stack.append((entry.path, depth + 1))
+        except OSError:
+            continue
+    cache[root] = out
+    return out
+
+
+def _moved_data_candidates(source, root, keys, cache):
+    """Same-basename folders under the rule's mod root, covered by the base.
+
+    The leaf moved inside its mod: the search root is the mod anchor
+    (category/mod for a qualified rule, the bare mod name for a two-component
+    one). A vanished anchor means the mod itself is gone - no same-mod search
+    exists, and the rule keeps the legacy missing verdict. Candidates must be
+    covered by a base path, so a remap never points at a folder the load order
+    does not know.
+    """
+    parts = [p for p in source.split(os.sep) if p]
+    if ".." in parts or len(parts) < 2:
+        return []
+    n = 2 if len(parts) >= 3 else 1
+    anchor = os.path.join(root, *parts[:n])
+    if not os.path.isdir(anchor):
+        return []
+    leaf = parts[-1]
+    out = []
+    for path in _walk_dirs(anchor, cache):
+        if os.path.basename(path) != leaf:
+            continue
+        rel = os.path.relpath(path, root)
+        nr = norm_rel(rel)
+        if any(k == nr or k.startswith(nr + "/") for k in keys):
+            out.append(rel)
+    return sorted(out, key=lambda c: (len(c.split(os.sep)), c))
+
+
+def _custom_mod_root(path):
+    """The custom/[umo/]<Mod> prefix of a custom data path, or '' at/above it."""
+    parts = str(path).split(os.sep)
+    if "custom" not in parts:
+        return ""
+    i = parts.index("custom")
+    end = i + 2
+    if parts[i + 1 : i + 2] == ["umo"]:
+        end = i + 3
+    if end >= len(parts):
+        return ""
+    return os.sep.join(parts[:end])
+
+
+def _moved_path_candidates(path, cache):
+    """Same-basename folders under the custom mod root (brief 55).
+
+    The sibling repair (_repair_candidate) only sees a renamed level next to
+    the vanished one; this catches a leaf that moved deeper inside its mod.
+    A vanished mod root leaves the legacy missing verdict untouched.
+    """
+    root = _custom_mod_root(path)
+    if not root or not os.path.isdir(root):
+        return []
+    leaf = os.path.basename(path)
+    out = [p for p in _walk_dirs(root, cache) if os.path.basename(p) == leaf]
+    return sorted(out, key=lambda c: (len(c.split(os.sep)), c))
+
+
 def _dir_is_empty(path):
     """True only for a directory with no entries at all.
 
@@ -92,14 +189,17 @@ def _display_path(text):
     return display
 
 
-def analyze_paths(custom_paths):
+def analyze_paths(custom_paths, walk_cache=None):
     """Validate custom data= directories: existence and non-emptiness.
 
     Only custom paths are checked. momw-configurator owns the pack tree and prunes
     unused folders itself, so base entries are its business. Folders under
     custom/ and custom/umo/ are unmanaged, and their records live in state.json,
-    which we may re-point or prune.
+    which we may re-point or prune. A missing path whose leaf moved inside its
+    mod root gets the moved verdict with the same-basename candidates.
     """
+    if walk_cache is None:
+        walk_cache = {}
     out = []
     seen = set()
     for path in custom_paths:
@@ -110,6 +210,11 @@ def analyze_paths(custom_paths):
         if exists and not _dir_is_empty(path):
             continue
         repair = "" if exists else _repair_candidate(path)
+        candidates = [repair] if repair else []
+        if not exists and not repair:
+            moved = _moved_path_candidates(path, walk_cache)
+            if moved:
+                repair, candidates = moved[0], moved
         if exists:
             status = "empty"
         else:
@@ -122,9 +227,9 @@ def analyze_paths(custom_paths):
                 "display": display,
                 "status": status,
                 "proposal": repair,
-                "candidates": [repair] if repair else [],
-                "counts": {repair: 1} if repair else {},
-                "matches": [repair] if repair else [],
+                "candidates": candidates,
+                "counts": {c: 1 for c in candidates},
+                "matches": list(candidates),
             }
         )
     return out
@@ -259,18 +364,23 @@ def _canonical(full, root, nr):
     return ""
 
 
-def analyze(rules, base_paths, root):
-    """removeData records: status ok | needs_prefix | ambiguous | missing.
+def analyze(rules, base_paths, root, walk_cache=None):
+    """removeData records: status ok | needs_prefix | ambiguous | moved | missing.
 
     Candidates are ranked shallowest first: a bare mod name denotes the mod
-    root, not a same-named option nested inside a different mod.
+    root, not a same-named option nested inside a different mod. A rule with
+    no base match searches its mod root for the vanished leaf (brief 55);
+    a hit becomes the non-destructive moved verdict, no hit keeps missing.
     """
     # Nothing on disk to compare against: an uninstalled pack must not turn
     # every rule into 'missing' and offer to delete the user's whole file.
     if not base_paths:
         return []
+    if walk_cache is None:
+        walk_cache = {}
     pairs = rel_keys(base_paths, root)
     info = [(key, full, covering_keys(key)) for key, full in pairs]
+    keys = [key for key, _full, _cov in info]
     out = []
     for rule in rules:
         # Rules are stored relative to the pack, but data_relocate writes an
@@ -289,7 +399,23 @@ def analyze(rules, base_paths, root):
                 counts[canonical] = counts.get(canonical, 0) + 1
         candidates = sorted(counts, key=lambda c: (len(c.split(os.sep)), c))
         if not candidates:
-            status, proposal = "missing", ""
+            moved = _moved_data_candidates(source, root, keys, walk_cache)
+            if moved:
+                status, proposal = "moved", moved[0]
+                candidates = moved
+                counts = {}
+                for cand in moved:
+                    nc = norm_rel(cand)
+                    counts[cand] = sum(
+                        1 for key in keys if key == nc or key.startswith(nc + "/")
+                    )
+                np = norm_rel(proposal)
+                hits = [
+                    full for key, full, _cov in info
+                    if key == np or key.startswith(np + "/")
+                ]
+            else:
+                status, proposal = "missing", ""
         elif len(candidates) > 1:
             status, proposal = "ambiguous", candidates[0]
         elif norm_rel(candidates[0]) == nr:

@@ -12,7 +12,8 @@ from momw_integrator.theme import DIM_FG_ALPHA
 
 DATA_PROBLEMS = {
     "needs_prefix": "will get their category folder",
-    "ambiguous": "match several folders; the shallowest match is used",
+    "ambiguous": "match several folders; choose the target in the row menu",
+    "moved": "point at a folder that moved inside the mod and will be re-pointed",
     "missing": "match no folder at all and will be removed",
 }
 CONTENT_PROBLEMS = {
@@ -30,7 +31,8 @@ INSERT_PROBLEMS = {
 
 ACTIONS = {
     ("removeData", "needs_prefix"): ("add category", False),
-    ("removeData", "ambiguous"): ("use shallowest", False),
+    ("removeData", "ambiguous"): ("choose target", False),
+    ("removeData", "moved"): ("re-point", False),
     ("removeData", "missing"): ("remove", True),
     ("removeContent", "case"): ("fix spelling", False),
     ("removeContent", "missing"): ("remove", True),
@@ -41,7 +43,8 @@ ACTIONS = {
 }
 REASON_DETAILS = {
     ("removeData", "needs_prefix"): "bare folder name, category missing",
-    ("removeData", "ambiguous"): "several folders match, shallowest used",
+    ("removeData", "ambiguous"): "several folders match, choose one",
+    ("removeData", "moved"): "folder moved inside the mod",
     ("removeData", "missing"): "no folder on disk",
     ("removeContent", "case"): "spelling differs from disk",
     ("removeContent", "missing"): "no plugin on disk",
@@ -207,6 +210,8 @@ def _outcome(record, markers=None):
     )
     old = _pick(record, VALUE_KEYS)
     new = _pick(record, TARGET_KEYS)
+    if len(record.get("candidates") or []) > 1 and not new:
+        return "<i>choose target</i>"
     if new and new != old:
         return GLib.markup_escape_text(_short(new, BECOMES_LIMIT, markers))
     return "<i>%s</i>" % GLib.markup_escape_text(verb)
@@ -229,7 +234,8 @@ def _tooltip(record):
         lines.append("Becomes: " + str(new))
     candidates = record.get("candidates") or []
     if len(candidates) > 1:
-        lines.append("Matches: %d folders, shallowest used" % len(candidates))
+        lines.append("Matches: %d folders - right-click to choose" % len(candidates))
+        lines.extend(str(c) for c in candidates)
     return "\n".join(lines)
 
 
@@ -243,7 +249,15 @@ class RuleAdaptDialog(Gtk.Dialog):
         self.set_default_size(DIALOG_WIDTH, -1)
         self.set_resizable(False)
 
-        records = list(problems)
+        # Own copies: a per-row choice must not mutate the cached rule_report
+        # records the dismiss signature is built from. Multi-candidate rows
+        # start UNCHOSEN: the silent shallowest default is gone (brief 55),
+        # an unchosen row is skipped by Apply, never auto-applied.
+        records = [dict(r) for r in problems]
+        for record in records:
+            if len(record.get("candidates") or []) > 1:
+                record["proposal"] = ""
+        self.records = records
         skip = self.add_button("Skip", Gtk.ResponseType.CANCEL)
         skip.set_tooltip_text("Leave momw-customizations.toml and state.json untouched")
         _set_button_icon(skip, SKIP_ICONS)
@@ -251,7 +265,8 @@ class RuleAdaptDialog(Gtk.Dialog):
         ok.get_style_context().add_class("suggested-action")
         ok.set_tooltip_text(
             "Rewrite the rules and custom data paths, "
-            "keeping a .bak copy of the TOML first"
+            "keeping a .bak copy of the TOML first. "
+            "Rows with several matches apply only after a target is chosen."
         )
         _set_button_icon(ok, APPLY_ICONS)
         ok.set_sensitive(bool(records))
@@ -282,7 +297,8 @@ class RuleAdaptDialog(Gtk.Dialog):
         note = dim(
             "Rules and custom data paths are rewritten from what is on disk. "
             "A .bak copy of the TOML is written first. Hover for full paths, "
-            "right-click to copy, click an arrow to collapse a group.",
+            "right-click to copy or choose a target, click an arrow to collapse "
+            "a group.",
             wrap=True,
         )
         note.set_max_width_chars(LABEL_CHARS)
@@ -439,6 +455,23 @@ class RuleAdaptDialog(Gtk.Dialog):
             self.expanded.add(key)
         self._rebuild()
 
+    def _candidate_menu(self, record):
+        menu = Gtk.Menu()
+        for cand in record.get("candidates") or []:
+            menu.append(
+                menu_item(
+                    _short(cand, ENTRY_LIMIT, self.markers),
+                    self._choose,
+                    args=(record, cand),
+                    tip=str(cand),
+                )
+            )
+        return menu
+
+    def _choose(self, _item, record, cand):
+        record["proposal"] = cand
+        self._rebuild()
+
     def _on_key(self, tree, event):
         if event.keyval not in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
             return False
@@ -446,8 +479,16 @@ class RuleAdaptDialog(Gtk.Dialog):
         if not paths:
             return False
         index = paths[0].get_indices()[0]
-        if index < len(self.rows) and self.rows[index]["group"]:
+        if index >= len(self.rows):
+            return False
+        if self.rows[index]["group"]:
             self._toggle(self.rows[index]["key"])
+            return True
+        record = self.rows[index]["record"]
+        if record is not None and len(record.get("candidates") or []) > 1:
+            menu = self._candidate_menu(record)
+            menu.show_all()
+            menu.popup_at_pointer(event)
             return True
         return False
 
@@ -466,6 +507,16 @@ class RuleAdaptDialog(Gtk.Dialog):
             return False
         row = self.rows[index]
         if not row["group"]:
+            record = row["record"]
+            if (
+                record is not None
+                and len(record.get("candidates") or []) > 1
+                and event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS
+            ):
+                menu = self._candidate_menu(record)
+                menu.show_all()
+                menu.popup_at_pointer(event)
+                return True
             return False
         on_arrow = column is self.entry_col and cell_x <= MARKER_WIDTH + 6
         double = event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS
@@ -496,6 +547,10 @@ class RuleAdaptDialog(Gtk.Dialog):
             add("Copy entry", _pick(record, VALUE_KEYS))
             add("Copy target", _pick(record, TARGET_KEYS))
             add("Copy details", _tooltip(record))
+            if len(record.get("candidates") or []) > 1:
+                item = menu_item("Choose target")
+                item.set_submenu(self._candidate_menu(record))
+                menu.append(item)
         if not menu.get_children():
             return
         menu.show_all()

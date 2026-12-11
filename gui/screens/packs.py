@@ -32,22 +32,22 @@ SYNC_SUFFIX = (
     "unblocks Apply, Adapt and Sort."
 )
 VERSION_DEBT_TIP = (
-    "Run Update on the pack card first: the active site's "
+    "Run Update on the pack card first: the active source's "
     "(version, items) pair differs from the recorded one. The disk must "
-    "match the site before Refresh Baseline or Rebuild Config."
+    "match the source before Refresh Baseline or Rebuild Config."
 )
 VERSION_UNKNOWN_TIP = (
-    "The active site's version pair is unknown - nothing valid is cached. "
+    "The active source's version pair is unknown - nothing valid is cached. "
     "Run Check for updates, then Update on the pack card."
 )
 CHECKING_VERSION_TIP = "Checking version..."
-OPENMW_BLOCK_TIP = "The beta site requires a newer OpenMW - see the bar above."
-OPENMW_PENDING_TIP = "Checking the OpenMW version required by the beta site..."
+OPENMW_BLOCK_TIP = "The Beta source requires a newer OpenMW - see the bar above."
+OPENMW_PENDING_TIP = "Checking the OpenMW version required by the Beta source..."
 CHECK_TIP = (
     "Fetch list names, descriptions, mod counts and the shared list "
-    "version from Modding-OpenMW.com now, ignoring the cache"
+    "version from the MOMW GitLab repository now, ignoring the cache"
 )
-RETRY_TIP = "Fetch the list index from Modding-OpenMW.com again"
+RETRY_TIP = "Fetch the list index from the MOMW GitLab repository again"
 
 
 def unknown_reason(app, pack):
@@ -177,9 +177,10 @@ class PacksScreen(Gtk.Box):
         nav.pack_start(self.scan_btn, False, False, 0)
         self.source_btn = button(
             self._source_label(),
-            lambda *_: app.open_settings(),
-            tip="Choose the site the catalog, umo and momw-configurator use. "
-            "A flipped switch applies immediately and reloads the cards.",
+            self._source_clicked,
+            tip="Switch the source the catalog, umo and momw-configurator "
+            "use: Release (master) or Beta (beta). Each click flips the "
+            "source, applies immediately and reloads the cards.",
         )
         nav.pack_start(self.source_btn, False, False, 0)
         # Created here, but the app header owns it; see pack_check_fallback.
@@ -207,6 +208,14 @@ class PacksScreen(Gtk.Box):
             "Beta" if self.app.settings["use_beta_site"] else "Release"
         )
 
+    def _source_clicked(self, *_):
+        """One click flips the source (owner 12-11: a plain cycling button,
+        not a toggle — a pressed toggle read as stuck), persists it and
+        reloads the cards."""
+        self.app.settings["use_beta_site"] = not self.app.settings["use_beta_site"]
+        self.app.settings.save()
+        self.app.apply_site_switch()
+
     def refresh_source_btn(self):
         self.source_btn.set_label(self._source_label())
 
@@ -228,7 +237,7 @@ class PacksScreen(Gtk.Box):
         )
 
     def _title_link(self, ml):
-        """Clickable pack title opening its page on Modding-OpenMW.com.
+        """Clickable pack title opening its list file on GitLab.
 
         An input-only EventBox is used rather than a markup <a>: a label link
         would open the URI itself and the box would open it a second time. The
@@ -586,7 +595,7 @@ class PacksScreen(Gtk.Box):
             ) == "fetching":
                 label.set_text("checking version...")
                 label.set_tooltip_text(
-                    "Fetching the changelog from Modding-OpenMW.com."
+                    "Fetching the changelog from the MOMW GitLab repository."
                 )
             else:
                 label.set_text("version not checked")

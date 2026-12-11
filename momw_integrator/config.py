@@ -20,8 +20,3 @@ OPENMW_CFG_PATH = BASE_DIR / "openmw.cfg"
 # stay writable when the app is installed under /usr/lib as a .deb.
 MLOX_DIR = APP_STATE_DIR / "rules"
 ORDER_DIR = APP_STATE_DIR / "order"
-
-GITLAB_DATA = (
-    "https://gitlab.com/modding-openmw/modding-openmw.com"
-    "/-/raw/master/momw/momw/data_seeds/data"
-)

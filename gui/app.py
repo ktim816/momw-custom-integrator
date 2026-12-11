@@ -64,7 +64,7 @@ from momw_integrator.window_state import WindowState
 # surface from the stage, so they cannot disagree mid-job (owner 12-09).
 # "done"/"failed" are terminal and carry no note.
 CATALOG_STAGE_TEXT = {
-    "check": "Checking Modding-OpenMW.com...",
+    "check": "Checking the MOMW GitLab repository...",
     "fetch": "Fetching list data%s",
     "versions": "Fetching versions%s",
     "flags": "Reading tool flags...",
@@ -417,7 +417,7 @@ class App:
 
         if getattr(self, "_catalog_busy", False):
             if force:
-                self.say("Already checking Modding-OpenMW.com.")
+                self.say("Already checking the MOMW GitLab repository.")
             return
         self._catalog_busy = True
         self._catalog_auto = auto
@@ -610,7 +610,7 @@ class App:
             level = "error"
         else:
             summary = (
-                "Modding-OpenMW.com returned no list data. "
+                "The MOMW GitLab repository returned no list data. "
                 "Check the connection and press Retry."
             )
             level = "error"
@@ -661,7 +661,7 @@ class App:
             if self._missing_version_slugs():
                 self._refresh_catalog_async(auto=True)
         else:
-            screen.begin_load("Fetching mod lists from Modding-OpenMW.com...")
+            screen.begin_load("Fetching mod lists from the MOMW GitLab repository...")
             self.say("")
             self._refresh_catalog_async(force=True)
 
@@ -789,17 +789,10 @@ class App:
 
         show_about(self)
 
-    def open_settings(self):
-        from gui.screens.settings import SettingsDialog
-
-        dlg = SettingsDialog(self)
-        dlg.run()
-        dlg.destroy()
-
     def apply_site_switch(self):
-        """The beta switch flipped: step 2 reloads from the newly chosen site.
+        """The source toggle flipped: step 2 reloads from the newly chosen branch.
 
-        A cached catalog for the new site rebuilds the cards in place: no
+        A cached catalog for the new source rebuilds the cards in place: no
         loading page, and no spinner at all when every version is cached too.
         A cold catalog drops the old cards and enters the loading state; a
         failed fetch lands on the Retry page, never on the previous site's
@@ -842,7 +835,7 @@ class App:
             return
         self.packs = []
         if screen is not None:
-            screen.begin_load("Fetching mod lists from Modding-OpenMW.com...")
+            screen.begin_load("Fetching mod lists from the MOMW GitLab repository...")
         self.say("")
         self._refresh_catalog_async()
 

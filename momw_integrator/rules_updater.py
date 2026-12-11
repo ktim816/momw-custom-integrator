@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 
 from . import momw_api
-from .config import GITLAB_DATA
+from .momw_api import GITLAB_DATA
 
 MLOX_SOURCES = (
     (

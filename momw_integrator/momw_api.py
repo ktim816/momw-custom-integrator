@@ -16,11 +16,26 @@ Verified raw layout (repo prefix momw/momw/):
 
 Build version of ONE list = the numerically greatest changelog version whose
 modlists contain its slug (max by numeric components, never by addition time).
-Descent transport (owner 12-11): lazily for installed/selected packs only, at
-most WINDOW=2 newest raw fetches per run, then locally cached older files; a
-persistent slug->version index built from already fetched files answers warm
-runs; a cold descent fetches deeper with DESCENT_CAP=8, beyond it an explicit
-error. Changelog file cache is shared by every slug (key branch+version).
+Descent transport (brief 53): the WINDOW=2 newest changelogs are fetched as
+ONE flat GraphQL batch; a cold run (empty sha-ledger) whose slug is absent
+and whose index is empty tops up to DESCENT_CAP=8 files in a second batch
+query; beyond the cap an explicit error. A persistent slug->version index
+built from already fetched files answers warm runs. Changelog file cache is
+shared by every slug (key branch+version).
+
+Transport (brief 53): ONE anonymous GraphQL client for every repository
+path — seed + callout blobs, the changelog tree (names + lastCommit sha) and
+blob batches (list files, changelogs). Flat query shape: aliased blobs/tree
+fields at one repository level, paths as variables. The sha-ledger
+(oid:<branch>:<path>, the changelog dir keyed by its tree lastCommit sha)
+makes a warm forced refresh ONE oid query plus at most ONE content query
+for changed paths; counts and versions then come from the cache. Request
+budget per run: cold <= COLD_BUDGET=3 GraphQL queries, warm <= WARM_BUDGET=2;
+a breach is an explicit error. GraphQL refusal falls back to REST
+(tree listing with gzip + blob oids as the ledger + raw bodies) and the run
+is reported DEGRADED, never silently stale. The tree connection pages at
+100 entries; TREE_PAGES=4 aliased offset pages ride one query, beyond that
+an explicit error (REST paginates without limit).
 
 Mod count = the number of entries after merging the sublists mods arrays,
 no dedup and no category exclusions (owner 12-11, raw rule; the divergence
@@ -31,7 +46,8 @@ List identity: slug = slugify(title)[:50] exactly like the site's make_slug
 the fetch key. Catalog set = the mod_lists.py seed minus wip=true files.
 
 Cache keys: catalog:<branch>:<build>, list:<branch>:<build>:<stem>,
-cl:<branch>:<version>, idx:<branch>, pair:<branch>:<slug>, tree:<branch>:<path>.
+cl:<branch>:<version>, idx:<branch>, pair:<branch>:<slug>, tree:<branch>:<path>,
+oid:<branch>:<path> (the sha-ledger; the changelog dir holds its tree oid).
 A Release cache is never served for Beta; one build's cache is not another's.
 The cache holds parse results, never page bodies. Stamps are keyed by site
 and hold the pair plus count_rule="raw"; legacy stamps (bare string, flat
@@ -43,6 +59,7 @@ Stdlib only, no authentication.
 
 import argparse
 import ast
+import base64
 import contextlib
 import hashlib
 import json
@@ -79,19 +96,28 @@ GITLAB_DATA = BASE + "/" + DATA_DIR
 
 CACHE_FILE = STATE_FILE.parent / "momw_api.json"
 TTL = CACHE_FOREVER
-CATALOG_TTL = CACHE_FOREVER
 USER_AGENT = "momw-custom-integrator/1.0 (+https://gitlab.com/modding-openmw)"
 
 # Bump when the cached parse shape changes: entries without this key (or with
 # an older one) are stale, refetched once and rewritten small. The cache holds
 # the parse result, never a page body.
-SCHEMA = 3
+SCHEMA = 4
 
-# Changelog descent transport (owner 12-11): the two newest files may be
-# fetched per run; older files come from the shared cache or the index; a
-# cold descent may fetch deeper, never past the cap.
+# Changelog descent transport (brief 53): the two newest files are fetched as
+# one batch; a cold run may top up to the cap in a second batch query.
 WINDOW = 2
 DESCENT_CAP = 8
+
+# GraphQL transport (brief 53). The tree connection clamps first: to 100, so
+# TREE_PAGES aliased offset pages ride ONE flat query; the offset cursors are
+# base64 of the entry offset (verified against the live endCursor). Beyond
+# TREE_PAGES * TREE_PAGE entries the listing is an explicit error and the
+# REST fallback paginates without limit.
+GRAPHQL = "https://gitlab.com/api/graphql"
+TREE_PAGE = 100
+TREE_PAGES = 4
+COLD_BUDGET = 3
+WARM_BUDGET = 2
 
 CHANGELOG_NAME = re.compile(r"\d+(\.\d+)*\.toml")
 # Only the requirement callout may match, never the pack descriptions.
@@ -265,10 +291,14 @@ def _get(url, timeout=10, accept="application/json"):
         headers={
             "User-Agent": USER_AGENT,
             "Accept": accept,
+            "Accept-Encoding": "gzip",
         },
     )
     with open_url(req, timeout) as resp:
-        return read_body(resp).decode("utf-8", "replace")
+        payload = read_body(resp)
+        if resp.headers.get("Content-Encoding") == "gzip":
+            payload = gzip.decompress(payload)
+        return payload.decode("utf-8", "replace")
 
 
 def _get_json(url, timeout=10):
@@ -286,10 +316,12 @@ _STALE = threading.local()
 
 
 def reset_stale():
-    """Clear this thread's failed-fetch marker and the per-run tree memo
-    before a network job."""
+    """Clear this thread's failed-fetch marker, the per-run tree memo and the
+    transport run state (request budget, batch memo, degraded flag) before a
+    network job."""
     _STALE.on = False
     _TREE_MEMO.clear()
+    _RUN.state = None
 
 
 def note_stale():
@@ -364,14 +396,254 @@ def pair_known(info):
     )
 
 
+# ---------- transport run state (brief 53) ----------
+_RUN = threading.local()
+
+
+def _run():
+    state = getattr(_RUN, "state", None)
+    if state is None:
+        state = {
+            "req": 0, "budget": None, "cold": False, "degraded": False,
+            "cl": {}, "cl_fetched": {}, "cl_errors": {},
+        }
+        _RUN.state = state
+    return state
+
+
+def _enter_transport(cold):
+    """The first transport entry of a run pins its budget: cold <= COLD_BUDGET
+    GraphQL queries, warm <= WARM_BUDGET. Later calls in the same run share it."""
+    run = _run()
+    if run["budget"] is None:
+        run["cold"] = bool(cold)
+        run["budget"] = COLD_BUDGET if cold else WARM_BUDGET
+
+
+def degraded_fallback():
+    """True when this run engaged the REST fallback for repository data.
+    The GUI and the CLI report it explicitly; it is never a silent stale."""
+    return _run()["degraded"]
+
+
+def transport_requests():
+    """GraphQL queries issued by this run. The REST fallback is degraded and
+    exempt from the GraphQL budget: tree + ledger + raw cannot fit it."""
+    return _run()["req"]
+
+
+def _degrade():
+    _run()["degraded"] = True
+
+
+def _graphql(query, variables):
+    """One anonymous GraphQL POST. Counts against the run budget; a breach
+    is an explicit error, never an extra request."""
+    run = _run()
+    if run["budget"] is not None and run["req"] >= run["budget"]:
+        raise ApiError(
+            "GraphQL transport budget exceeded: %d requests on a %s run"
+            % (run["budget"], "cold" if run["cold"] else "warm")
+        )
+    run["req"] += 1
+    payload = json.dumps({"query": query, "variables": variables}).encode("utf-8")
+    req = urllib.request.Request(
+        GRAPHQL,
+        data=payload,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
+    with open_url(req, timeout=30) as resp:
+        doc = json.loads(read_body(resp).decode("utf-8", "replace"))
+    if doc.get("errors"):
+        raise ApiError(
+            "GraphQL: %s"
+            % "; ".join(str(e.get("message"))[:120] for e in doc["errors"])
+        )
+    data = doc.get("data")
+    if not isinstance(data, dict):
+        raise ApiError("GraphQL: empty response")
+    return data
+
+
+def _offset_cursor(offset):
+    return base64.b64encode(str(offset).encode("ascii")).decode("ascii")
+
+
+def _repo_query(ref, groups, tree_path=None):
+    """The flat query shape: aliased blobs groups + aliased tree pages at one
+    repository level. groups = [(alias, paths, content)]; paths travel as
+    variables named after their alias."""
+    var_defs = ["$fullPath: ID!", "$ref: String!"]
+    variables = {"fullPath": PROJECT, "ref": ref}
+    fields = []
+    for alias, paths, content in groups:
+        if not paths:
+            continue
+        var_defs.append("$%s: [String!]!" % alias)
+        variables[alias] = list(paths)
+        node_fields = "path oid rawTextBlob" if content else "path oid"
+        fields.append(
+            "%s: blobs(paths: $%s, ref: $ref) { nodes { %s } }"
+            % (alias, alias, node_fields)
+        )
+    if tree_path:
+        var_defs.append("$treePath: String!")
+        variables["treePath"] = tree_path
+        for i in range(TREE_PAGES):
+            after = "" if i == 0 else ', after: "%s"' % _offset_cursor(i * TREE_PAGE)
+            extra = " trees { nodes { name } } lastCommit { sha }" if i == 0 else ""
+            fields.append(
+                't%d: tree(path: $treePath, ref: $ref) { blobs(first: %d%s) '
+                "{ nodes { name } pageInfo { hasNextPage endCursor } }%s }"
+                % (i, TREE_PAGE, after, extra)
+            )
+    query = "query(%s) { project(fullPath: $fullPath) { repository { %s } } }" % (
+        ", ".join(var_defs), " ".join(fields),
+    )
+    return query, variables
+
+
+def _repo(ref, groups, tree_path=None):
+    query, variables = _repo_query(ref, groups, tree_path)
+    data = _graphql(query, variables)
+    repo = (data.get("project") or {}).get("repository")
+    if not isinstance(repo, dict):
+        raise ApiError("GraphQL: repository unavailable for %s" % ref)
+    return repo
+
+
+def _tree_from_repo(repo):
+    """([(name, type)], tree oid, complete) from the aliased tree pages."""
+    entries = []
+    oid = None
+    for i in range(TREE_PAGES):
+        page = repo.get("t%d" % i)
+        if not page:
+            break
+        blobs = page.get("blobs") or {}
+        entries.extend((n["name"], "blob") for n in blobs.get("nodes") or [])
+        if i == 0:
+            entries.extend(
+                (n["name"], "tree")
+                for n in (page.get("trees") or {}).get("nodes") or []
+            )
+            oid = (page.get("lastCommit") or {}).get("sha")
+        info = blobs.get("pageInfo") or {}
+        if not info.get("hasNextPage"):
+            return entries, oid, True
+        if info.get("endCursor") != _offset_cursor((i + 1) * TREE_PAGE):
+            raise ApiError("tree cursor drift at offset %d" % ((i + 1) * TREE_PAGE))
+    return entries, oid, False
+
+
+# ---------- sha-ledger (brief 53) ----------
+def _ledger_key(br, path):
+    return "oid:%s:%s" % (br, path)
+
+
+def _ledger_get(br, path):
+    entry = _read_cache().get(_ledger_key(br, path)) or {}
+    if entry.get("schema") == SCHEMA and entry.get("oid"):
+        return entry["oid"]
+    return None
+
+
+def _ledger_put(br, oids):
+    """Record branch+path -> oid for every fetched path. REST raw bodies have
+    no git oid: their ledger value is the content sha256, so the next GraphQL
+    warm check sees one change and rewrites real oids (self-healing)."""
+    if not oids:
+        return
+    raw = _read_cache()
+    now = time.time()
+    for path, oid in oids.items():
+        if oid:
+            raw[_ledger_key(br, path)] = {"schema": SCHEMA, "at": now, "oid": oid}
+    _write_cache(raw)
+
+
+# ---------- blob batches ----------
+def _blobs_rest(base, paths):
+    """REST fallback bodies: one raw GET per path; a missing file is absent
+    from the result, exactly like a missing GraphQL node."""
+    out = {}
+    for path in paths:
+        try:
+            body = _fetch_text(raw_url(path, base))
+        except (urllib.error.URLError, OSError):
+            continue
+        out[path] = {
+            "oid": hashlib.sha256(body.encode("utf-8")).hexdigest(),
+            "body": body,
+        }
+    return out
+
+
+def _fetch_blobs(base, groups):
+    """{path: {oid, body}} for the requested groups, GraphQL first, REST
+    fallback degraded. Every fetched path lands in the sha-ledger."""
+    br = branch_of(base)
+    try:
+        repo = _repo(br, groups)
+        out = {}
+        for alias, _paths, _content in groups:
+            for node in (repo.get(alias) or {}).get("nodes") or []:
+                out[node["path"]] = {
+                    "oid": node.get("oid"),
+                    "body": node.get("rawTextBlob"),
+                }
+    except (ApiError, urllib.error.URLError, OSError):
+        _degrade()
+        out = _blobs_rest(base, [p for _a, paths, _c in groups for p in paths])
+    _ledger_put(br, {p: v["oid"] for p, v in out.items()})
+    return out
+
+
 # ---------- GitLab tree listing ----------
 # One listing per (base, path) per run: the catalog and every slug's descent
 # share it, so a forced job reads the changelog index once, not once per slug.
 _TREE_MEMO = {}
 
 
+def _tree_rest(base, path):
+    """REST fallback listing: paginated API v4 tree (gzip via _get_json).
+    Returns (entries, composite tree oid, {path: blob oid}); the per-blob ids
+    are the ledger, the composite sha stands in for the GraphQL tree oid."""
+    br = branch_of(base)
+    entries = []
+    oids = {}
+    page = 1
+    while True:
+        url = "%s?%s" % (
+            TREE_API,
+            urllib.parse.urlencode(
+                {"ref": br, "path": path, "per_page": 100, "page": page}
+            ),
+        )
+        batch = _get_json(url)
+        if not isinstance(batch, list):
+            raise ApiError("tree listing: unexpected response for %s" % path)
+        for e in batch:
+            entries.append([e["name"], e["type"]])
+            if e["type"] == "blob" and e.get("id"):
+                oids["%s/%s" % (path, e["name"])] = e["id"]
+        if len(batch) < 100:
+            break
+        page += 1
+    composite = hashlib.sha256(
+        json.dumps(sorted(oids.items())).encode("utf-8")
+    ).hexdigest()
+    return entries, composite, oids
+
+
 def _tree(path, base=None, force=False):
-    """[(name, type)] of one repo directory, paginated; cached parse result."""
+    """[(name, type)] of one repo directory; cached parse result. GraphQL
+    first (tree oid = lastCommit sha); the REST fallback writes the blob-oid
+    ledger and marks the run degraded."""
     base = _base(base)
     br = branch_of(base)
     memo_key = (base, path)
@@ -384,22 +656,20 @@ def _tree(path, base=None, force=False):
     if _cache_fresh(entry, valid, TTL, force):
         _TREE_MEMO[memo_key] = entry["entries"]
         return entry["entries"]
-    entries = []
-    page = 1
-    while True:
-        url = "%s?%s" % (
-            TREE_API,
-            urllib.parse.urlencode(
-                {"ref": br, "path": path, "per_page": 100, "page": page}
-            ),
-        )
-        batch = _get_json(url)
-        if not isinstance(batch, list):
-            raise ApiError("tree listing: unexpected response for %s" % path)
-        entries.extend([e["name"], e["type"]] for e in batch)
-        if len(batch) < 100:
-            break
-        page += 1
+    try:
+        repo = _repo(br, [], tree_path=path)
+        entries, oid, complete = _tree_from_repo(repo)
+        if not complete:
+            raise ApiError(
+                "tree listing exceeds %d entries: %s"
+                % (TREE_PAGE * TREE_PAGES, path)
+            )
+        _ledger_put(br, {path: oid})
+    except (ApiError, urllib.error.URLError, OSError):
+        _degrade()
+        entries, oid, oids = _tree_rest(base, path)
+        _ledger_put(br, dict(oids, **{path: oid}))
+    raw = _read_cache()
     raw[key] = {"schema": SCHEMA, "at": time.time(), "entries": entries}
     _write_cache(raw)
     _TREE_MEMO[memo_key] = entries
@@ -457,14 +727,14 @@ def _cached_cl(br, version):
     return None
 
 
-def _fetch_cl(version, br, base):
-    body = _fetch_text(raw_url("%s/%s.toml" % (CHANGELOG_DIR, version), base))
-    slugs = parse_changelog(body)
+def _cl_cache_put(br, version, slugs):
     raw = _read_cache()
     raw[_cl_key(br, version)] = {"schema": SCHEMA, "at": time.time(), "slugs": slugs}
     _write_cache(raw)
-    _index_merge(br, version, slugs)
-    return slugs
+
+
+def _cl_path(version):
+    return "%s/%s.toml" % (CHANGELOG_DIR, version)
 
 
 def _index(br):
@@ -491,35 +761,90 @@ def _index_merge(br, version, slugs):
         _write_cache(raw)
 
 
-def _resolve_version(slug, versions, br, base, force):
-    """(version, date) of the newest changelog mentioning the slug.
+def _resolve_version(slug, versions, br, base, force, list_path=None):
+    """(version, date, list body or None) of the newest changelog mentioning
+    the slug, by BATCH descent (brief 53).
 
-    Window: at most the two newest files are raw-fetched per run; the descent
-    continues through cached older files and the persistent index. A cold
-    descent (slug unknown to the index) fetches deeper with the cap; beyond
-    it, an explicit error. A file without the slug is simply skipped.
+    The WINDOW=2 newest files are fetched as one flat batch query (the list
+    file rides along when its parse is missing). A cold run whose slug is
+    absent and whose index is empty tops up to DESCENT_CAP=8 files in a
+    second batch query; beyond the cap, an explicit error. A warm run never
+    fetches past the window: the persistent index answers. A file without
+    the slug is simply skipped.
     """
     idx = _index(br).get(slug)
-    fetches = 0
-    for i, version in enumerate(versions):
-        slugs = _cached_cl(br, version)
-        if slugs is None or (force and i < WINDOW):
-            if i >= WINDOW and idx:
+    run = _run()
+    run_cl = run["cl"].setdefault(br, {})
+    force = force or _force_active()
+    body = None
+
+    def batch(need, extra=()):
+        nonlocal body
+        groups = [("changelogs", [_cl_path(v) for v in need], True)]
+        if extra:
+            groups.append(("lists", list(extra), True))
+        blobs = _fetch_blobs(base, groups)
+        for v in need:
+            node = blobs.get(_cl_path(v))
+            if node is None or node.get("body") is None:
+                raise ApiError("changelog missing on %s: %s" % (br, v))
+            slugs = parse_changelog(node["body"])
+            _cl_cache_put(br, v, slugs)
+            _index_merge(br, v, slugs)
+            run_cl[v] = slugs
+        run["cl_fetched"][br] = run["cl_fetched"].get(br, 0) + len(need)
+        for path in extra:
+            node = blobs.get(path)
+            if node is not None and node.get("body") is not None:
+                body = node["body"]
+
+    cl_errors = run["cl_errors"].setdefault(br, {})
+    want = [
+        v
+        for v in versions[:WINDOW]
+        if v not in run_cl and v not in cl_errors
+        and (force or _cached_cl(br, v) is None)
+    ]
+    # The list file rides the FIRST batch that runs (window or top-up); a
+    # slug answered from cache leaves it to _list_parse's own fetch.
+    pending = [list_path] if list_path else []
+    if want:
+        batch(want, pending)
+        pending = []
+    for version in versions:
+        if version in cl_errors:
+            raise ApiError(cl_errors[version])
+        slugs = run_cl.get(version)
+        if slugs is None:
+            slugs = _cached_cl(br, version)
+        if slugs is None:
+            if idx:
                 # Warm budget spent: the index answers, no deeper fetch.
-                return idx["version"], idx["date"]
-            if fetches >= DESCENT_CAP:
+                return idx["version"], idx["date"], body
+            fetched = run["cl_fetched"].get(br, 0)
+            if not run["cold"] or fetched >= DESCENT_CAP:
                 raise ApiError(
                     "changelog descent cap %d reached: %s not found"
                     % (DESCENT_CAP, slug)
                 )
-            slugs = _fetch_cl(version, br, base)
-            fetches += 1
+            top = [
+                v
+                for v in versions[WINDOW:DESCENT_CAP]
+                if v not in run_cl and _cached_cl(br, v) is None
+            ]
+            if not top:
+                raise ApiError("slug not found in %s changelogs: %s" % (br, slug))
+            batch(top, pending)
+            pending = []
+            slugs = run_cl.get(version) or _cached_cl(br, version)
+            if slugs is None:
+                raise ApiError("changelog missing on %s: %s" % (br, version))
         if slug in slugs:
-            return version, slugs[slug]
+            return version, slugs[slug], body
         if idx and version_key(version) <= version_key(idx["version"]):
-            return idx["version"], idx["date"]
+            return idx["version"], idx["date"], body
     if idx:
-        return idx["version"], idx["date"]
+        return idx["version"], idx["date"], body
     raise ApiError("slug not found in %s changelogs: %s" % (br, slug))
 
 
@@ -578,21 +903,39 @@ def _list_key(br, build, stem):
     return "list:%s:%s:%s" % (br, build, stem)
 
 
-def _list_parse(stem, br, base, build):
+def _list_path(stem):
+    return "%s/%s.toml" % (DATA_DIR, stem)
+
+
+def _list_cached(stem, br, build):
+    entry = _read_cache().get(_list_key(br, build, stem)) or {}
+    if entry.get("schema") == SCHEMA and "mod_count" in entry:
+        return entry
+    return None
+
+
+def _list_parse(stem, br, base, build, body=None):
     """Parsed list file, cached under branch+build+stem.
 
     A same-build parse is reused even under force (owner 12-11 budget): the
-    build key is the invalidation, one build's cache is never another's.
+    build key is the invalidation, one build's cache is never another's. A
+    passed body was freshly fetched by the transport (the oid proved a
+    change), so it always rewrites the parse. A missing file is an explicit
+    error, never a guess.
     """
-    key = _list_key(br, build, stem)
-    entry = _read_cache().get(key) or {}
-    if entry.get("schema") == SCHEMA and "mod_count" in entry:
-        return entry
-    body = _fetch_text(raw_url("%s/%s.toml" % (DATA_DIR, stem), base))
+    if body is None:
+        entry = _list_cached(stem, br, build)
+        if entry is not None:
+            return entry
+        blobs = _fetch_blobs(base, [("lists", [_list_path(stem)], True)])
+        node = blobs.get(_list_path(stem))
+        if node is None or node.get("body") is None:
+            raise ApiError("list file missing on %s: %s" % (br, stem))
+        body = node["body"]
     parsed = parse_list_file(body)
     entry = {"schema": SCHEMA, "at": time.time(), "file": stem, **parsed}
     raw = _read_cache()
-    raw[key] = entry
+    raw[_list_key(br, build, stem)] = entry
     _write_cache(raw)
     return entry
 
@@ -622,11 +965,22 @@ def list_version(slug, force=False, cached_only=False, base=None):
     if not force and not _force_active() and valid:
         return _pair_result(entry)
     try:
+        old_tree_oid = _ledger_get(br, CHANGELOG_DIR)
+        _enter_transport(old_tree_oid is None)
         versions = changelog_versions(base, force)
         if not versions:
             raise ApiError("no changelog versions on %s" % br)
-        version, date = _resolve_version(slug, versions, br, base, force)
-        parsed = _list_parse(list_file_for(slug, base), br, base, versions[0])
+        # The tree oid proves changelog freshness: a forced run refetches the
+        # window only when the tree actually moved (brief 53).
+        refetch = (force or _force_active()) and (
+            _ledger_get(br, CHANGELOG_DIR) != old_tree_oid
+        )
+        stem = list_file_for(slug, base)
+        list_path = None if _list_cached(stem, br, versions[0]) else _list_path(stem)
+        version, date, body = _resolve_version(
+            slug, versions, br, base, refetch, list_path
+        )
+        parsed = _list_parse(stem, br, base, versions[0], body=body)
     except ApiError as exc:
         return {"version": "", "items": None, "date": "", "error": str(exc)}
     except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
@@ -874,45 +1228,145 @@ def refresh_catalog(seeds, base=None, force=False, progress=None):
     """Build the catalog from the GitLab seed script and the list files.
 
     The published set is the mod_lists.py seed (ast-read read_and_generate
-    calls) minus wip=true files; test fixtures are never seeded. Slugs are
-    slugify(title), file stems are fetch keys. Versions are NOT resolved
-    here: the changelog descent is lazy, for installed/selected packs only
-    (owner 12-11). A slug that disappears upstream is kept with stale=True.
+    calls) minus wip=true files filtered LOCALLY; test fixtures are never
+    seeded. Slugs are slugify(title), file stems are fetch keys. Versions are
+    NOT resolved here: the changelog descent is lazy, for installed/selected
+    packs only (owner 12-11). A slug that disappears upstream is kept with
+    stale=True.
+
+    Transport (brief 53): cold = one combined query (seed + callout + tree)
+    then one batch query (every seed stem + the K=2 newest changelogs). Warm
+    forced = one oid query (seed/callout content, stem oids, tree oid) plus
+    at most one content query for changed paths; unchanged counts and
+    versions come from the cache. A warm non-forced read answers from the
+    cache alone: the auto-check stays offline.
     """
     base = _base(base)
     br = branch_of(base)
     previous = _catalog_entry(br).get("entries") or {}
-    # A warm non-forced read answers from the cache alone: no tree listing,
-    # no raw fetch (the auto-check stays offline on a warm cache).
     if not force and not _force_active() and previous:
         return previous
-    versions = changelog_versions(base, force)
+    old_tree_oid = _ledger_get(br, CHANGELOG_DIR)
+    cold = old_tree_oid is None
+    _enter_transport(cold)
+    if progress:
+        progress(0, 1, "list index")
+
+    # Every ledger-known list stem plus the catalog's files: wip/test stems
+    # are filtered from the catalog but their oids still prove freshness.
+    ledger_prefix = _ledger_key(br, DATA_DIR + "/")
+    stems_known = sorted(
+        {e.get("file") or s for s, e in previous.items()}
+        | {
+            k[len(ledger_prefix):-5]
+            for k in _read_cache()
+            if k.startswith(ledger_prefix) and k.endswith(".toml")
+        }
+    )
+    groups = [("docs", [SEED_SCRIPT, VERSION_PATH], True)]
+    if not cold and stems_known:
+        groups.append(("stemOids", [_list_path(s) for s in stems_known], False))
+    tree_entries, tree_oid, seed_body, callout_body, stem_oids = (
+        None, None, None, None, {}
+    )
+    try:
+        repo = _repo(br, groups, tree_path=CHANGELOG_DIR)
+        tree_entries, tree_oid, complete = _tree_from_repo(repo)
+        if not complete:
+            raise ApiError(
+                "tree listing exceeds %d entries: %s"
+                % (TREE_PAGE * TREE_PAGES, CHANGELOG_DIR)
+            )
+        docs = {
+            n["path"]: n for n in (repo.get("docs") or {}).get("nodes") or []
+        }
+        seed_body = (docs.get(SEED_SCRIPT) or {}).get("rawTextBlob")
+        callout_body = (docs.get(VERSION_PATH) or {}).get("rawTextBlob")
+        if seed_body is None:
+            raise ApiError("seed script missing on %s" % br)
+        for node in (repo.get("stemOids") or {}).get("nodes") or []:
+            stem_oids[node["path"]] = node.get("oid")
+        _ledger_put(
+            br,
+            dict(
+                {CHANGELOG_DIR: tree_oid},
+                **{p: n.get("oid") for p, n in docs.items()},
+            ),
+        )
+    except (ApiError, urllib.error.URLError, OSError):
+        _degrade()
+        tree_entries, tree_oid, oids = _tree_rest(base, CHANGELOG_DIR)
+        _ledger_put(br, dict(oids, **{CHANGELOG_DIR: tree_oid}))
+        seed_body = _fetch_text(raw_url(SEED_SCRIPT, base))
+        callout_body = _fetch_text(raw_url(VERSION_PATH, base))
+    raw = _read_cache()
+    raw["tree:%s:%s" % (br, CHANGELOG_DIR)] = {
+        "schema": SCHEMA, "at": time.time(), "entries": tree_entries,
+    }
+    _write_cache(raw)
+    _TREE_MEMO[(base, CHANGELOG_DIR)] = tree_entries
+
+    stems = seed_slugs(seed_body)
+    versions = changelog_versions(base)
     if not versions:
         raise ApiError("no changelog versions on %s" % br)
     build = versions[0]
-    key = catalog_key(base, build)
-    raw = _read_cache()
-    entry = raw.get(key) or {}
-    if _cache_fresh(entry, bool(entry.get("entries")), CATALOG_TTL, force):
-        return entry["entries"]
 
-    if progress:
-        progress(0, 1, "list index")
-    stems = seed_slugs(_fetch_text(raw_url(SEED_SCRIPT, base)))
-    present = {
-        name[:-5]
-        for name, typ in _tree(DATA_DIR, base, force)
-        if typ == "blob" and name.endswith(".toml")
-    }
+    # Which list files need content: cold (or a degraded q1 without stem
+    # oids) fetches every stem; warm fetches only changed oids and parses
+    # missing under the current build. Installed-pack slugs ride the same
+    # batch, so a pack the seed no longer names costs no extra request.
+    seed_stems = sorted({str(s) for s in seeds if s})
+    want = []
+    for stem in sorted(set(stems) | set(seed_stems)):
+        if cold or not stem_oids:
+            want.append(stem)
+            continue
+        oid = stem_oids.get(_list_path(stem))
+        if oid != _ledger_get(br, _list_path(stem)) or not _list_cached(stem, br, build):
+            want.append(stem)
+    batch_needed = cold or tree_oid != old_tree_oid or any(
+        _cached_cl(br, v) is None for v in versions[:WINDOW]
+    )
+    blobs = {}
+    listed = bool(want)
+    if want or batch_needed:
+        groups2 = [("lists", [_list_path(s) for s in want], True)]
+        if batch_needed:
+            groups2.append(("changelogs", [_cl_path(v) for v in versions[:WINDOW]], True))
+        blobs = _fetch_blobs(base, groups2)
+        run_cl = _run()["cl"].setdefault(br, {})
+        for v in versions[:WINDOW]:
+            node = blobs.get(_cl_path(v))
+            if node is None or node.get("body") is None:
+                continue
+            try:
+                slugs = parse_changelog(node["body"])
+            except ApiError as exc:
+                # A broken changelog must not kill the catalog refresh: the
+                # per-slug descent re-raises this reason for its own warn.
+                _run()["cl_errors"].setdefault(br, {})[v] = str(exc)
+                continue
+            _cl_cache_put(br, v, slugs)
+            _index_merge(br, v, slugs)
+            run_cl[v] = slugs
+        _run()["cl_fetched"][br] = _run()["cl_fetched"].get(br, 0) + sum(
+            1 for v in versions[:WINDOW] if _cl_path(v) in blobs
+        )
+
     entries = {}
     total = len(stems)
     for index, stem in enumerate(stems, 1):
         if progress:
             progress(index, total, stem)
-        if stem not in present:
-            continue
+        if listed and _list_path(stem) not in blobs:
+            continue  # absent upstream: the batch already proved it
+        node = blobs.get(_list_path(stem))
         try:
-            parsed = _list_parse(stem, br, base, build)
+            parsed = _list_parse(
+                stem, br, base, build,
+                body=(node or {}).get("body"),
+            )
         except (ApiError, urllib.error.URLError, urllib.error.HTTPError, OSError):
             continue
         if parsed.get("wip"):
@@ -928,11 +1382,16 @@ def refresh_catalog(seeds, base=None, force=False, progress=None):
             "stale": False,
         }
 
-    # An installed pack the seed no longer names: try its own file once.
+    # An installed pack the seed no longer names: its file rode the batch.
     missing = sorted({str(s) for s in seeds if s} - set(entries))
     for slug in missing:
+        if listed and _list_path(slug) not in blobs:
+            continue
+        node = blobs.get(_list_path(slug))
         try:
-            parsed = _list_parse(slug, br, base, build)
+            parsed = _list_parse(
+                slug, br, base, build, body=(node or {}).get("body")
+            )
         except (ApiError, urllib.error.URLError, urllib.error.HTTPError, OSError):
             continue
         if parsed.get("wip"):
@@ -953,10 +1412,11 @@ def refresh_catalog(seeds, base=None, force=False, progress=None):
             kept["stale"] = True
             entries[slug] = kept
 
-    required = parse_required(_fetch_text(raw_url(VERSION_PATH, base))) or ""
-    # Re-read: _list_parse wrote entries while this call ran.
+    required = parse_required(callout_body) or ""
+    # Re-read: the batch wrote changelog parses, the index and list parses
+    # while this call ran; a stale snapshot would clobber them.
     raw = _read_cache()
-    raw[key] = {
+    raw[catalog_key(base, build)] = {
         "schema": SCHEMA,
         "at": time.time(),
         "entries": entries,
@@ -1009,6 +1469,13 @@ def main():
     print(
         "local version: %s -> update available: %s"
         % (status["local"] or "unknown", status["available"])
+    )
+    print(
+        "transport: %s, %d GraphQL request(s)"
+        % (
+            "REST fallback (degraded)" if degraded_fallback() else "GraphQL",
+            transport_requests(),
+        )
     )
     if args.slug:
         print("cached:", info_for(args.slug, base=base))

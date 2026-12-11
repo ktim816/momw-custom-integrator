@@ -487,6 +487,7 @@ class App:
                 GLib.idle_add(
                     self._catalog_done, error, versions, version_errors,
                     gen, momw_api.stale_fallback(), flag_errors,
+                    momw_api.degraded_fallback(),
                 )
 
             # A fetch that brought no data ends the job: the flag and engine
@@ -554,12 +555,12 @@ class App:
         return missing
 
     def _catalog_done(self, error="", versions=None, version_errors=None,
-                      gen=None, stale=False, flag_errors=None):
+                      gen=None, stale=False, flag_errors=None, degraded=False):
         auto = getattr(self, "_catalog_auto", False)
         self._catalog_auto = False
         self._catalog_busy = False
-        stale = gen is not None and gen != self._catalog_gen
-        if not stale:
+        superseded = gen is not None and gen != self._catalog_gen
+        if not superseded:
             self._openmw_settled = True
         self._catalog_job_teardown()
         self._catalog_say("")
@@ -570,7 +571,7 @@ class App:
         screen = self.screens.get("packs")
         if screen is not None:
             screen.end_fetch()
-        if stale:
+        if superseded:
             # The site switched mid-flight: this job's cache writes are keyed
             # by the site it fetched and stay valid there, but the cards now
             # belong to the new generation.
@@ -598,6 +599,9 @@ class App:
                 level = "warn"
             if stale:
                 summary += " Network failed - cached data shown."
+                level = "warn"
+            if degraded:
+                summary += " Degraded: GraphQL unavailable, REST fallback."
                 level = "warn"
         elif auto and self.packs:
             # Silent contract: keep the content, leave only a dim header note.

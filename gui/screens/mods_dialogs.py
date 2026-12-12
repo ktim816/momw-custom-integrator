@@ -1,14 +1,11 @@
-"""MergeDialog preview and the drop-cell renderer, split out of mods.py."""
-
-import math
+"""MergeDialog preview and the rebuild/remove dialogs, split out of mods.py."""
 
 import gi
 
 gi.require_version("Pango", "1.0")
 gi.require_version("Gtk", "3.0")
-gi.require_version("Gdk", "3.0")
 gi.require_version("PangoCairo", "1.0")
-from gi.repository import Gdk, Gtk
+from gi.repository import Gtk
 
 from gui.icons import decorate_dialog
 from gui.strike import StrikeCellRenderer
@@ -25,129 +22,7 @@ from gui.widgets import (
     short_path,
     vbox,
 )
-from momw_integrator.theme import C, FOCUS_RING_ALPHA, mix
-
-def _color(spec):
-    rgba = Gdk.RGBA()
-    rgba.parse(spec)
-    return rgba
-
-
-def _rounded_rect(cr, x, y, w, h, r):
-    r = min(r, w / 2.0, h / 2.0)
-    cr.new_sub_path()
-    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
-    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
-    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
-    cr.arc(x + r, y + r, r, math.pi, 1.5 * math.pi)
-    cr.close_path()
-
-
-class DropCellRenderer(Gtk.CellRenderer):
-    """A neutral square chip carrying a cross, with its own hover fill.
-
-    Row height is never dictated here: the preferred height is taken from a plain
-    text cell, so every table keeps identical rows. The square is fitted into
-    whatever height the row already has.
-
-    Padding is tuned in one place:
-      PAD_X / PAD_Y  gap between the chip and the cell edges
-      GLYPH_PAD      fraction of the side kept clear around the cross;
-                     raising it grows the padding without touching row height
-      MAX_SIDE       ceiling so the chip stays a tidy square
-    """
-
-    PAD_X = 4
-    PAD_Y = 2
-    GLYPH_PAD = 0.34
-    MAX_SIDE = 18
-    MIN_SIDE = 10
-
-    def __init__(self, on_drop=None):
-        super().__init__()
-        self.on_drop = on_drop
-        self.hover_path = None
-        self._text_probe = Gtk.CellRendererText()
-        self.set_property("mode", Gtk.CellRendererMode.ACTIVATABLE)
-        self.set_property("xalign", 0.5)
-        self.set_property("yalign", 0.5)
-
-    def do_get_preferred_width(self, widget):
-        # One source of truth: the chip plus its side padding, so the column
-        # can be sized from the same numbers instead of a magic constant.
-        side = self.MAX_SIDE + 2 * self.PAD_X
-        return (side, side)
-
-    def do_get_preferred_height(self, widget):
-        # Defer to a text cell so this column cannot inflate the row.
-        try:
-            minimum, natural = self._text_probe.get_preferred_height(widget)
-        except (TypeError, ValueError):
-            minimum, natural = 0, 0
-        if natural <= 0:
-            minimum, natural = 0, 20
-        return (minimum, natural)
-
-    def do_activate(self, event, widget, path, background_area, cell_area, flags):
-        if self.on_drop is not None:
-            self.on_drop(path)
-        return True
-
-    def do_render(self, cr, widget, background_area, cell_area, flags):
-        # Square side driven by the tighter axis, then centred in the cell.
-        side = min(
-            cell_area.width - 2 * self.PAD_X,
-            cell_area.height - 2 * self.PAD_Y,
-            self.MAX_SIDE,
-        )
-        if side < self.MIN_SIDE:
-            return
-        x = cell_area.x + (cell_area.width - side) / 2.0
-        y = cell_area.y + (cell_area.height - side) / 2.0
-
-        hovered = False
-        if self.hover_path:
-            probe = widget.get_path_at_pos(
-                int(cell_area.x + cell_area.width / 2),
-                int(cell_area.y + cell_area.height / 2),
-            )
-            hovered = bool(probe and probe[0].to_string() == self.hover_path)
-        focused = bool(flags & Gtk.CellRendererState.FOCUSED)
-
-        surface = _color(C["panel"])
-        ink = _color(C["text"])
-        fill = mix(surface, ink, 0.16 if hovered else 0.06)
-        edge = mix(surface, ink, 0.40 if hovered else 0.22)
-        glyph = mix(surface, ink, 0.95 if hovered else 0.68)
-
-        radius = max(3.0, side * 0.22)
-        _rounded_rect(cr, x + 0.5, y + 0.5, side - 1, side - 1, radius)
-        cr.set_source_rgba(fill.red, fill.green, fill.blue, 1.0)
-        cr.fill_preserve()
-        cr.set_line_width(1.0)
-        cr.set_source_rgba(edge.red, edge.green, edge.blue, 1.0)
-        cr.stroke()
-
-        if focused:
-            _rounded_rect(
-                cr, x + 2.5, y + 2.5, side - 5, side - 5, max(2.0, radius - 2)
-            )
-            cr.set_line_width(1.0)
-            cr.set_source_rgba(glyph.red, glyph.green, glyph.blue, FOCUS_RING_ALPHA)
-            cr.stroke()
-
-        # The cross occupies what is left after the glyph padding is reserved.
-        arm = max(1.5, (side - 2 * side * self.GLYPH_PAD) / 2.0)
-        cx = x + side / 2.0
-        cy = y + side / 2.0
-        cr.set_line_width(1.3)
-        cr.set_line_cap(1)  # cairo.LINE_CAP_ROUND
-        cr.set_source_rgba(glyph.red, glyph.green, glyph.blue, 1.0)
-        cr.move_to(cx - arm, cy - arm)
-        cr.line_to(cx + arm, cy + arm)
-        cr.move_to(cx + arm, cy - arm)
-        cr.line_to(cx - arm, cy + arm)
-        cr.stroke()
+from momw_integrator.theme import C
 
 
 def _entry_lines(_column, cell, model, it, _data):

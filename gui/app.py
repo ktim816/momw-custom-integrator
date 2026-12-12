@@ -24,6 +24,7 @@ from gui.netwatch import OFF_TIP, NetWatch
 from gui.widgets import (
     TerminalProgressDialog,
     ensure_card_style,
+    menu_button,
     popover_row,
     popover_separator,
     vbox,
@@ -706,15 +707,9 @@ class App:
             self._check_placed = True
             return
 
-        from gui.icons import ICON_PIXELS, button_image
-
-        burger = Gtk.MenuButton()
-        burger.set_tooltip_text("More actions")
-        theme = Gtk.IconTheme.get_default()
-        if theme is not None and theme.has_icon("open-menu-symbolic"):
-            button_image(burger, "open-menu-symbolic", pixels=ICON_PIXELS)
-        else:
-            burger.set_label("\u22ee")
+        burger = menu_button(
+            tip="More actions", icon="open-menu-symbolic", fallback="\u22ee"
+        )
 
         pop = Gtk.Popover.new(burger)
         pop.set_position(Gtk.PositionType.BOTTOM)

@@ -13,6 +13,7 @@ from gui.icons import (
     ICON_PIXELS,
     MENU_GAP,
     _icon_image,
+    button_image,
     decorate,
     decorate_menu_item,
     gtk_settings,
@@ -35,6 +36,11 @@ ADAPT_BODY_WIDTH = 568  # RuleAdaptDialog content box
 ADAPT_TABLE_WIDTH = 536  # RuleAdaptDialog table scroll
 MODS_TAB_WIDTH = 150  # custom mods tab labels
 PENDING_TAB_WIDTH = 104  # Pending tab label
+# Run in terminal: one pinned footprint for every task, measured from Refresh
+# Baseline (brief 58). The wrap cap keeps the labels' natural width inside it.
+TERMINAL_WIDTH = 470
+TERMINAL_HEIGHT = 266
+TERMINAL_LABEL_CHARS = 54
 SEPARATOR_GAP = 4  # flags dialog footer separator padding
 SEPARATOR_GAP_NONE = 0  # step-body separator padding (packs, paths)
 POPOVER_SEPARATOR_MARGIN = 3  # Mint-X reference breathing room (owner 12-11)
@@ -155,7 +161,10 @@ def card(child, padding=10):
 
 
 def button(text, cb=None, tip=None, style=None, icon=None):
-    b = Gtk.Button(label=text)
+    # Empty text builds an icon-only button with NO label child: GTK keeps such
+    # an image visible regardless of gtk-button-images, and no empty label or
+    # box spacing pads the icon asymmetrically (brief 58, the burger reference).
+    b = Gtk.Button(label=text) if text else Gtk.Button()
     if style:
         b.get_style_context().add_class(style)
     if cb:
@@ -165,6 +174,23 @@ def button(text, cb=None, tip=None, style=None, icon=None):
         # disabled Sort button explains what is still missing.
         b.set_tooltip_text(tip)
     decorate(b, icon)
+    return b
+
+
+def menu_button(tip=None, icon=None, fallback=None):
+    """The single Gtk.MenuButton creation point (brief 58): an icon-only
+    header button, built like the burger reference - no label child while the
+    theme carries the icon, so the image stays visible with gtk-button-images
+    off and its padding stays symmetric. fallback labels the button when the
+    icon theme lacks the name."""
+    b = Gtk.MenuButton()
+    if tip:
+        b.set_tooltip_text(tip)
+    theme = Gtk.IconTheme.get_default()
+    if icon and theme is not None and theme.has_icon(icon):
+        button_image(b, icon, pixels=ICON_PIXELS)
+    elif fallback:
+        b.set_label(fallback)
     return b
 
 
@@ -492,7 +518,12 @@ class TerminalProgressDialog(Gtk.Dialog):
 
     def __init__(self, parent, title, note=""):
         super().__init__(title="Running in terminal", transient_for=parent, modal=False)
-        self.set_default_size(470, 190)
+        # One pinned footprint for every task (brief 58). resizable=False sizes
+        # to the content's NATURAL request, so the wrap cap below keeps the
+        # natural width inside the pin instead of widening the window.
+        self.set_default_size(TERMINAL_WIDTH, TERMINAL_HEIGHT)
+        self.set_resizable(False)
+        self.set_size_request(TERMINAL_WIDTH, TERMINAL_HEIGHT)
         self.set_deletable(False)
         # The notice must not steal focus from the terminal it announces: under
         # focus-stealing prevention a focused dialog makes the asynchronously
@@ -511,18 +542,17 @@ class TerminalProgressDialog(Gtk.Dialog):
         row.pack_start(spinner, False, False, 0)
         row.pack_start(bold(title), True, True, 0)
         area.pack_start(row, False, False, 0)
-        area.pack_start(
-            dim(
-                "The command runs in your own terminal window and closes automatically "
-                "on success. On failure the window stays open so you can read the log.",
-                wrap=True,
-            ),
-            False,
-            False,
-            0,
+        body = dim(
+            "The command runs in your own terminal window and closes automatically "
+            "on success. On failure the window stays open so you can read the log.",
+            wrap=True,
         )
+        body.set_max_width_chars(TERMINAL_LABEL_CHARS)
+        area.pack_start(body, False, False, 0)
         if note:
-            area.pack_start(dim(note, wrap=True), False, False, 0)
+            note_label = dim(note, wrap=True)
+            note_label.set_max_width_chars(TERMINAL_LABEL_CHARS)
+            area.pack_start(note_label, False, False, 0)
         self.cancel_btn = button(
             "Cancel", tip="Stop waiting and terminate the running command"
         )

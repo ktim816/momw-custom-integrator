@@ -18,7 +18,7 @@ from gi.repository import Gdk, GLib, Gtk
 
 from gui.screens.mods import ModsScreen
 from gui.screens.mods_dialogs import NoCustomModsDialog
-from gui.screens.packs import CHECK_TIP, PacksScreen, RemoveDialog
+from gui.screens.packs import CHECK_TIP, PacksScreen, RemoveDialog, source_name
 from gui.screens.paths import PathsScreen
 from gui.netwatch import OFF_TIP, NetWatch
 from gui.widgets import (
@@ -495,24 +495,23 @@ class App:
                 GLib.idle_add(self._catalog_phase, "failed", 1.0, "", gen)
                 finish()
                 return
-            if base == momw_api.BETA:
-                GLib.idle_add(self._catalog_phase, "engine", None, "", gen)
-                GLib.idle_add(self._openmw_begin, ogen)
-                try:
-                    version, raw, omw_error, omw_path = openmw_version.probe()
-                except Exception as exc:
-                    version, raw, omw_error, omw_path = (
-                        None, "", "version check failed: %s" % exc, ""
-                    )
-                GLib.idle_add(
-                    self._openmw_done, ogen, version, raw, omw_error, omw_path
+            # Both sources run the engine stage (brief 60).
+            GLib.idle_add(self._catalog_phase, "engine", None, "", gen)
+            GLib.idle_add(self._openmw_begin, ogen)
+            try:
+                version, raw, omw_error, omw_path = openmw_version.probe()
+            except Exception as exc:
+                version, raw, omw_error, omw_path = (
+                    None, "", "version check failed: %s" % exc, ""
                 )
+            GLib.idle_add(
+                self._openmw_done, ogen, version, raw, omw_error, omw_path
+            )
             GLib.idle_add(self._catalog_phase, "done", 1.0, "", gen)
             finish()
 
         threading.Thread(target=work, daemon=True).start()
-        if base == momw_api.BETA:
-            self._refresh_openmw_gate()
+        self._refresh_openmw_gate()
 
     def _version_stage(self, gen, slug, status, done, total, error):
         """One version request's state: badge text, header note, progress bar."""
@@ -787,7 +786,7 @@ class App:
         self._mods_gen += 1
         self._version_state = {}
         self._openmw_settled = False
-        # Beta OFF unblocks at once, before any fetch.
+        # The cached probe re-gates the new source at once, before any fetch.
         self._refresh_openmw_gate()
         screen = self.screens.get("packs")
         hook = getattr(screen, "refresh_source_btn", None)
@@ -804,7 +803,10 @@ class App:
                 screen.populate(self.packs)
                 screen.set_index_status(self.custom_summary())
             self._say_pack_state()
-            self._openmw_probe_async(force=True)
+            # The probe measures the installed binary, not the site: a warm
+            # switch keeps the session cache and re-gates against the new
+            # source's requirement (brief 60).
+            self._openmw_probe_async()
             if getattr(self, "_catalog_busy", False):
                 self._site_switch_pending = True
                 return
@@ -834,12 +836,11 @@ class App:
         pending = not checked yet (requirement unfetched or probe in flight);
         failed = a settled check could not produce a number; block = confident
         installed < required. Only block vetoes; pending holds the buttons
-        until the check settles, failed never blocks. Release is always ok.
+        until the check settles, failed never blocks. Both sources run the
+        same check (brief 60).
         """
         from momw_integrator import momw_api, openmw_version
 
-        if not self.settings["use_beta_site"]:
-            return "ok"
         required = openmw_version.parse_installed(momw_api.required_version())
         if required is None:
             if momw_api.requirement_fetched():
@@ -864,8 +865,8 @@ class App:
         """
         if self.openmw_gate() == "block":
             self.say(
-                "Blocked: the beta site requires a newer OpenMW - update it, "
-                "then Check again on step 2."
+                "Blocked: the %s source requires a newer OpenMW - update it, "
+                "then Check again on step 2." % source_name(self)
             )
             return False
         return True
@@ -948,13 +949,11 @@ class App:
     def _openmw_probe_async(self, force=False):
         """Session-cached engine probe off the UI thread.
 
-        The catalog worker probes under beta itself; this covers Check again
-        and a site switch. A revoked generation drops its answer.
+        The catalog worker probes itself; this covers Check again and a site
+        switch. A revoked generation drops its answer.
         """
         from momw_integrator import openmw_version
 
-        if not self.settings["use_beta_site"]:
-            return
         if self._openmw_probe is not None and not force:
             self._refresh_openmw_gate()
             return

@@ -55,9 +55,9 @@ from gui.screens.mods_state import (
 )
 from gui.screens.mods_view import ModsView
 from gui.screens.packs import (
-    OPENMW_BLOCK_TIP,
-    OPENMW_PENDING_TIP,
     VERSION_DEBT_TIP,
+    openmw_block_tip,
+    openmw_pending_tip,
     unknown_reason,
 )
 from gui.screens.rule_migration import MARKER_WIDTH
@@ -297,7 +297,10 @@ class ModsScreen(ModsView, Gtk.Box):
         self.rebuild_btn.set_sensitive(live)
         self.configure_btn.set_sensitive(live)
         if blocked:
-            reason = OPENMW_BLOCK_TIP if engine == "block" else OPENMW_PENDING_TIP
+            reason = (
+                openmw_block_tip(self.app) if engine == "block"
+                else openmw_pending_tip(self.app)
+            )
         elif verdict == "debt":
             reason = VERSION_DEBT_TIP
         elif verdict == "unknown":

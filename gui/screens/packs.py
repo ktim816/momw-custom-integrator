@@ -41,13 +41,24 @@ VERSION_UNKNOWN_TIP = (
     "Run Check for updates, then Update on the pack card."
 )
 CHECKING_VERSION_TIP = "Checking version..."
-OPENMW_BLOCK_TIP = "The Beta source requires a newer OpenMW - see the bar above."
-OPENMW_PENDING_TIP = "Checking the OpenMW version required by the Beta source..."
 CHECK_TIP = (
     "Fetch list names, descriptions, mod counts and the shared list "
     "version from the MOMW GitLab repository now, ignoring the cache"
 )
 RETRY_TIP = "Fetch the list index from the MOMW GitLab repository again"
+
+
+def source_name(app):
+    """Display name of the active list source (the toggle owns the branch)."""
+    return "Beta" if app.settings["use_beta_site"] else "Release"
+
+
+def openmw_block_tip(app):
+    return "The %s source requires a newer OpenMW - see the bar above." % source_name(app)
+
+
+def openmw_pending_tip(app):
+    return "Checking the OpenMW version required by the %s source..." % source_name(app)
 
 
 def unknown_reason(app, pack):
@@ -204,9 +215,7 @@ class PacksScreen(Gtk.Box):
         self.pack_start(frame("Mod Packs", body), True, True, 0)
 
     def _source_label(self):
-        return "List Source: %s" % (
-            "Beta" if self.app.settings["use_beta_site"] else "Release"
-        )
+        return "List Source: %s" % source_name(self.app)
 
     def _source_clicked(self, *_):
         """One click flips the source (owner 12-11: a plain cycling button,
@@ -887,7 +896,7 @@ class PacksScreen(Gtk.Box):
                 else:
                     text = (
                         "Could not determine the OpenMW version required by the "
-                        "beta site."
+                        "%s source." % source_name(app)
                     )
                 self.openmw_bar_label.set_text(text)
                 parts = []
@@ -995,9 +1004,9 @@ class PacksScreen(Gtk.Box):
         )
         tip = step_tip(2) if ok else step_tip(2) + " - select an installed mod pack first"
         if gate == "block":
-            tip = OPENMW_BLOCK_TIP
+            tip = openmw_block_tip(self.app)
         elif gate == "pending":
-            tip = OPENMW_PENDING_TIP
+            tip = openmw_pending_tip(self.app)
         elif ok and verdict == "debt":
             tip = VERSION_DEBT_TIP
         elif ok and verdict == "unknown":

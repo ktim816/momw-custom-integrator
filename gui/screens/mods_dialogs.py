@@ -8,6 +8,7 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gtk
 
 from gui.icons import decorate_dialog
+from gui.screens.packs import source_name
 from gui.strike import StrikeCellRenderer
 from gui.toml_preview import TomlPreview
 from gui.widgets import (
@@ -60,7 +61,10 @@ class RebuildPromptDialog(Gtk.Dialog):
         # Engine veto (brief 24): the post-Apply prompt is a configurator run too.
         if app.openmw_gate() in ("block", "pending"):
             run.set_sensitive(False)
-            run.set_tooltip_text("The beta site requires a newer OpenMW - see step 2.")
+            run.set_tooltip_text(
+                "The %s source requires a newer OpenMW - see step 2."
+                % source_name(app)
+            )
 
         # Tight padding keeps the content min-height under the 260 px default;
         # a taller default would be clamped up to the wrapped body's minimum.

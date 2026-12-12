@@ -56,12 +56,9 @@ SEL_GRAD_BOT = 0.85
 SEL_BORDER = 0.80
 
 # Alpha tokens (brief 49): current values named, NOT unified. DIM_FG_ALPHA is
-# the dim foreground share (pack-card dim labels, disclosure arrows); the two
-# 0.55 alphas serve different roles (focus ring vs disabled label) and stay
-# separate constants.
+# the dim foreground share (pack-card dim labels, disclosure arrows).
 DIM_FG_ALPHA = 0.62
 FOLD_MARK_ALPHA = 0.7
-FOCUS_RING_ALPHA = 0.55
 DISABLED_LABEL_ALPHA = 0.55
 
 _CSS_ACCENTS = """

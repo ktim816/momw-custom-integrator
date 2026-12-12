@@ -29,7 +29,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
-from gui.screens.mods_dialogs import DropCellRenderer, MergeDialog, RebuildPromptDialog
+from gui.screens.mods_dialogs import MergeDialog, RebuildPromptDialog
 from gui.screens.mods_state import (
     GROUP_BY_TITLE,
     KIND_TAB,
@@ -936,8 +936,8 @@ class ModsScreen(ModsView, Gtk.Box):
         root.pack_start(
             dim(
                 "Checkbox edits are staged here instead of rewriting files on every "
-                "click. Accept writes them once, Reject drops them. Use the cross at "
-                "the end of a row, or its context menu, to forget a single change. "
+                "click. Accept writes them once, Reject drops them. Double-click a "
+                "row to forget it; the context menu offers the same. "
                 "Staged edits survive an app restart.",
                 wrap=True,
             ),
@@ -972,32 +972,10 @@ class ModsScreen(ModsView, Gtk.Box):
         ac.set_fixed_width(112)
         tree.append_column(ac)
 
-        self.pending_drop = DropCellRenderer(self._drop_pending_at)
-        dc = Gtk.TreeViewColumn("Close", self.pending_drop)
-        dc.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
-        dc.set_fixed_width(52)
-        dc.set_alignment(0.5)
-        dc.set_title("")
-        dc.set_alignment(0.5)
-        dc.set_resizable(False)
-        dc.set_expand(False)
-        dc.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
-        dc.set_fixed_width(self.pending_drop.MAX_SIDE + 2 * self.pending_drop.PAD_X)
-        tree.append_column(dc)
-        self.pending_drop_col = dc
-
-        tree.add_events(
-            Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK
-        )
-        tree.connect("motion-notify-event", self._pending_motion)
-        tree.connect("leave-notify-event", self._pending_leave)
-        tree.get_vadjustment().connect(
-            "value-changed", lambda *_: self._pending_hover(tree, None)
-        )
-
         tree.set_has_tooltip(True)
         tree.connect("query-tooltip", self._pending_tip)
         tree.connect("button-press-event", self._pending_click)
+        tree.connect("row-activated", self._pending_activated)
         self.pending_tree = tree
         root.pack_start(scrolled(tree), True, True, 0)
         self.pending_info = dim("")
@@ -1021,39 +999,9 @@ class ModsScreen(ModsView, Gtk.Box):
         root.pack_start(bar, False, False, 0)
         return root
 
-    def _pending_motion(self, tree, event):
-        found = path_at_event(tree, event)
-        key = None
-        if found and found[1] is self.pending_drop_col:
-            key = found[0].to_string()
-        self._pending_hover(tree, key)
-        return False
-
-    def _pending_leave(self, tree, _event):
-        self._pending_hover(tree, None)
-        return False
-
-    def _pending_hover(self, tree, key):
-        """Repaint only the two chips whose hover state actually changed."""
-        renderer = self.pending_drop
-        old = renderer.hover_path
-        if old == key:
-            return
-        renderer.hover_path = key
-        window = tree.get_bin_window()
-        if window is None:
-            tree.queue_draw()
-            return
-        for text in (old, key):
-            if not text:
-                continue
-            rect = tree.get_cell_area(
-                Gtk.TreePath.new_from_string(text), self.pending_drop_col
-            )
-            if rect is not None:
-                window.invalidate_rect(rect, False)
-
-    def _drop_pending_at(self, path):
+    def _pending_activated(self, tree, path, _column):
+        """Double-click forgets the staged change at once (owner 12-12: the
+        countdown / progress-fill draft was cancelled)."""
         row = self.pending_store[path]
         self.app.drop_pending_entries([(row[5], row[6], row[4])])
 
@@ -1104,10 +1052,8 @@ class ModsScreen(ModsView, Gtk.Box):
         if not found:
             return False
         row = tree.get_model()[found[0]]
-        if found[1] is self.pending_drop_col:
-            text = "Remove this staged change"
-        else:
-            text = "%s\n%s: %s -> %s" % (row[4], row[1], row[2], row[3])
+        text = "%s\n%s: %s -> %s" % (row[4], row[1], row[2], row[3])
+        text += "\nDouble-click to forget"
         tip.set_markup(GLib.markup_escape_text(text))
         tree.set_tooltip_row(tip, found[0])
         return True

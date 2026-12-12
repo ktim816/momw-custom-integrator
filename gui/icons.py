@@ -180,7 +180,9 @@ def decorate(btn, icon_name=None):
     """Attach a downscaled icon, leaving visibility to gtk-button-images.
 
     always-show-image is deliberately untouched: forcing it True would show the
-    icon even to users who turned the desktop option off.
+    icon even to users who turned the desktop option off. A button without a
+    label is icon-only: GTK shows its image regardless of the setting, and no
+    gap margin is added, so the padding stays symmetric (brief 58).
     """
     label = _normalise(btn.get_label())
     theme = Gtk.IconTheme.get_default()
@@ -194,10 +196,13 @@ def decorate(btn, icon_name=None):
         return btn
     image = _icon_image(icon_name, Gtk.IconSize.BUTTON, _pixels(label))
     trailing = label in TRAILING
-    if trailing:
-        image.set_margin_start(ICON_GAP)
-    else:
-        image.set_margin_end(ICON_GAP)
+    if label:
+        # The gap separates the glyph from the word; an icon-only button has
+        # no word, and a margin would pad one side only.
+        if trailing:
+            image.set_margin_start(ICON_GAP)
+        else:
+            image.set_margin_end(ICON_GAP)
     btn.set_image(image)
     if trailing:
         btn.set_image_position(Gtk.PositionType.RIGHT)

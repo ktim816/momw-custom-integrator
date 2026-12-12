@@ -237,7 +237,7 @@ class PacksScreen(Gtk.Box):
         )
 
     def _title_link(self, ml):
-        """Clickable pack title opening its list file on GitLab.
+        """Clickable pack title opening its list page on the source site.
 
         An input-only EventBox is used rather than a markup <a>: a label link
         would open the URI itself and the box would open it a second time. The

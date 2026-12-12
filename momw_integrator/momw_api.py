@@ -1,17 +1,20 @@
-"""Cached catalog of Modding-OpenMW lists, read from the GitLab repository.
+"""Cached catalog of Modding-OpenMW lists: cards from the site, versions from
+GitLab.
 
-Single source module (brief 51): the raw tree of
+Cards (brief 59, owner 12-12): the /lists/ HTML index of
+modding-openmw.com (Release) / beta.modding-openmw.com (Beta) is the source
+of every card's slug, name, description and mod count. One HTML fetch per
+site per forced refresh; the cache holds the parse result, never the page
+body. A site refusal with a valid cached catalog is an explicit degraded
+fallback (stale_fallback), never a silent stale; without a cache it is a
+loud error. The "sites are gone as sources" rule (brief 51) is cancelled
+for cards ONLY.
+
+GitLab keeps the changelogs and the OpenMW callout:
 gitlab.com/modding-openmw/modding-openmw.com, branch master (Release) or
-beta (Beta). The websites are gone as data sources; every address, branch
-and path lives here.
-
-Verified raw layout (repo prefix momw/momw/):
-  data_seeds/data/<file>.toml            one list: title, short_description,
-                                         [[sublists]] with mods arrays
+beta (Beta), repo prefix momw/momw/:
   data_seeds/data/changelogs/<v>.toml    [[log_entry]] with date, modlists,
                                          kind; the prose text is never parsed
-  data_seeds/mod_lists.py                the published seed: read_and_generate
-                                         calls name the list files
   templates/shared/_openmw_version.html  literal "require OpenMW X.Y" callout
 
 Build version of ONE list = the numerically greatest changelog version whose
@@ -23,47 +26,45 @@ query; beyond the cap an explicit error. A persistent slug->version index
 built from already fetched files answers warm runs. Changelog file cache is
 shared by every slug (key branch+version).
 
-Transport (brief 53): ONE anonymous GraphQL client for every repository
-path — seed + callout blobs, the changelog tree (names + lastCommit sha) and
-blob batches (list files, changelogs). Flat query shape: aliased blobs/tree
-fields at one repository level, paths as variables. The sha-ledger
-(oid:<branch>:<path>, the changelog dir keyed by its tree lastCommit sha)
-makes a warm forced refresh ONE oid query plus at most ONE content query
-for changed paths; counts and versions then come from the cache. Request
-budget per run: cold <= COLD_BUDGET=3 GraphQL queries, warm <= WARM_BUDGET=2;
-a breach is an explicit error. GraphQL refusal falls back to REST
-(tree listing with gzip + blob oids as the ledger + raw bodies) and the run
-is reported DEGRADED, never silently stale. The tree connection pages at
-100 entries; TREE_PAGES=4 aliased offset pages ride one query, beyond that
-an explicit error (REST paginates without limit).
+Transport (brief 53): ONE anonymous GraphQL client — the callout blob, the
+changelog tree (names + lastCommit sha) and changelog blob batches. Flat
+query shape: aliased blobs/tree fields at one repository level, paths as
+variables. The sha-ledger (oid:<branch>:<path>, the changelog dir keyed by
+its tree lastCommit sha) makes a warm forced refresh ONE oid query plus at
+most ONE content query for changed paths; versions then come from the
+cache. Request budget per run: cold <= COLD_BUDGET=3 GraphQL queries, warm
+<= WARM_BUDGET=2; a breach is an explicit error. The site card fetch is HTML
+outside the GraphQL budget. GraphQL refusal falls back to REST (tree listing
+with gzip + blob oids as the ledger + raw bodies) and the run is reported
+DEGRADED, never silently stale. The tree connection pages at 100 entries;
+TREE_PAGES=4 aliased offset pages ride one query, beyond that an explicit
+error (REST paginates without limit).
 
-Mod count = the number of entries after merging the sublists mods arrays,
-no dedup and no category exclusions (owner 12-11, raw rule; the divergence
-vs the site's mod_count_real is accepted debt, see PROJECT_NOTES).
+Mod count = the site card's published count (brief 59 cancels the raw
+merged-sublist rule and its accepted divergence debt). List identity: the
+slug is the site's /lists/<slug>/ href; the changelog modlists use the same
+slug. The catalog is the site's published set; a slug that disappears
+upstream is kept with stale=True.
 
-List identity: slug = slugify(title)[:50] exactly like the site's make_slug
-(i-heart-vanilla-dc.toml -> i-heart-vanilla-directors-cut); the file stem is
-the fetch key. Catalog set = the mod_lists.py seed minus wip=true files.
-
-Cache keys: catalog:<branch>:<build>, list:<branch>:<build>:<stem>,
-cl:<branch>:<version>, idx:<branch>, pair:<branch>:<slug>, tree:<branch>:<path>,
-oid:<branch>:<path> (the sha-ledger; the changelog dir holds its tree oid).
-A Release cache is never served for Beta; one build's cache is not another's.
-The cache holds parse results, never page bodies. Tool flags are NOT stored
-here (brief 54): they live in a session-only store in tool_flags, fetched
-lazily when a flags dialog opens. Stamps are keyed by site
-and hold the pair plus count_rule="raw"; legacy stamps (bare string, flat
-map, pair without count_rule) stay readable and rebase once at equal version
-so the raw-count switch raises no phantom Update badge.
+Cache keys: catalog:<site>, cl:<branch>:<version>, idx:<branch>,
+pair:<branch>:<slug>, tree:<branch>:<path>, oid:<branch>:<path> (the
+sha-ledger; the changelog dir holds its tree oid). Per-list list:/oid keys
+are gone (brief 59). A Release cache is never served for Beta. The cache
+holds parse results, never page bodies. Tool flags are NOT stored here
+(brief 54): they live in a session-only store in tool_flags, fetched lazily
+when a flags dialog opens. Stamps are keyed by site and hold the pair plus
+count_rule="site"; legacy stamps (bare string, flat map, rule-less or
+raw-rule pair) stay readable and rebase once at equal version so the
+site-count switch raises no phantom Update badge.
 
 Stdlib only, no authentication.
 """
 
 import argparse
-import ast
 import base64
 import contextlib
 import hashlib
+import html
 import json
 import re
 import socket
@@ -71,7 +72,6 @@ import ssl
 import threading
 import time
 import tomllib
-import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -89,9 +89,12 @@ RAW = "https://gitlab.com/%s/-/raw" % PROJECT
 BASE = RAW + "/master"
 BETA = RAW + "/beta"
 TREE_API = "https://gitlab.com/api/v4/projects/%d/repository/tree" % PROJECT_ID
+# The card source (brief 59): the site index per source toggle.
+SITE_RELEASE = "https://modding-openmw.com"
+SITE_BETA = "https://beta.modding-openmw.com"
+LISTS_PAGE = "/lists/"
 DATA_DIR = "momw/momw/data_seeds/data"
 CHANGELOG_DIR = DATA_DIR + "/changelogs"
-SEED_SCRIPT = "momw/momw/data_seeds/mod_lists.py"
 VERSION_PATH = "momw/momw/templates/shared/_openmw_version.html"
 # rules_updater pulls the shared seed YAMLs from the Release data dir.
 GITLAB_DATA = BASE + "/" + DATA_DIR
@@ -102,10 +105,10 @@ USER_AGENT = "momw-custom-integrator/1.0 (+https://gitlab.com/modding-openmw)"
 
 # Bump when the cached parse shape changes: entries without this key (or with
 # an older one) are stale, refetched once and rewritten small. The cache holds
-# the parse result, never a page body. Schema 5 (brief 54): tool flags left
-# this file for a session-only store; legacy https-keyed body entries are
-# dropped once on the first read.
-SCHEMA = 5
+# the parse result, never a page body. Schema 6 (brief 59): cards come from
+# the site index; the GitLab list-file parses, their sha-ledger entries and
+# the branch+build catalog records are dropped once on the first read.
+SCHEMA = 6
 
 # Changelog descent transport (brief 53): the two newest files are fetched as
 # one batch; a cold run may top up to the cap in a second batch query.
@@ -129,6 +132,18 @@ FLAGS_BUDGET = 1
 CHANGELOG_NAME = re.compile(r"\d+(\.\d+)*\.toml")
 # Only the requirement callout may match, never the pack descriptions.
 _REQUIRED_OPENMW = re.compile(r"now\s+require\s+OpenMW\s+(\d+)\.(\d+)", re.I)
+
+# The site /lists/ card grid (brief 59, restored from the pre-brief-51 code):
+# listtitle anchor href = slug, listdesc = description, listcount = mod count.
+_LIST_CARD = re.compile(
+    r'<div\s+class="listtitle">\s*<a[^>]*href="/lists/([^"/]+)/?"[^>]*>(.*?)</a>\s*</div>'
+    r'\s*<div\s+class="listdesc">(.*?)</div>'
+    r'\s*<div\s+class="listcount">\s*(\d+)\s*</div>',
+    re.S,
+)
+_LIST_TITLE = re.compile(
+    r'<div\s+class="listtitle">\s*<a[^>]*href="/lists/([^"/]+)/?"', re.I
+)
 
 
 class ApiError(RuntimeError):
@@ -182,15 +197,13 @@ def site_mode():
     return "beta" if current_base() == BETA else "release"
 
 
+def site_base(base=None):
+    """The card site of the active (or given) GitLab base: the toggle owns it."""
+    return SITE_BETA if branch_of(base) == "beta" else SITE_RELEASE
+
+
 def raw_url(path, base=None):
     return _base(base).rstrip("/") + "/" + path
-
-
-def slugify(text):
-    """The site's make_slug: django slugify limited to 50 characters."""
-    s = unicodedata.normalize("NFKD", str(text)).encode("ascii", "ignore").decode()
-    s = re.sub(r"[^\w\s-]", "", s.lower().strip())
-    return re.sub(r"[-\s]+", "-", s).strip("-_")[:50]
 
 
 def _read_cache():
@@ -204,9 +217,30 @@ def _read_cache():
     # (tool-flag sources and the dead tags listing) carried page bodies and
     # have no reader left. Drop them and rewrite once; later reads are clean.
     legacy = [k for k in raw if k.startswith("https:")]
+    # One-time schema-6 migration (brief 59): the GitLab list-file parses,
+    # their sha-ledger oids (wip stems included), the seed-script oid and the
+    # branch+build catalog records have no reader left; cards come from the
+    # site index keyed by site. The changelog tree/callout oids stay.
+    seed_path = "momw/momw/data_seeds/mod_lists.py"
+    legacy += [
+        k for k in raw
+        if k.startswith("list:")
+        or k.startswith("catalog:master:")
+        or k.startswith("catalog:beta:")
+        or (
+            k.startswith("oid:")
+            and (
+                k.split(":", 2)[2] == seed_path
+                or (
+                    k.split(":", 2)[2].startswith(DATA_DIR + "/")
+                    and k.endswith(".toml")
+                )
+            )
+        )
+    ]
     if legacy:
         for k in legacy:
-            raw.pop(k)
+            raw.pop(k, None)
         _write_cache(raw)
     return raw
 
@@ -340,6 +374,12 @@ def reset_stale():
     _STALE.on = False
     _TREE_MEMO.clear()
     _RUN.state = None
+
+
+def note_stale():
+    """Mark this thread's job as serving cached data after a failed fetch
+    (brief 59: the site refusal is an explicit degraded, never silent)."""
+    _STALE.on = True
 
 
 def stale_fallback():
@@ -791,28 +831,23 @@ def _index_merge(br, version, slugs):
         _write_cache(raw)
 
 
-def _resolve_version(slug, versions, br, base, force, list_path=None):
-    """(version, date, list body or None) of the newest changelog mentioning
-    the slug, by BATCH descent (brief 53).
+def _resolve_version(slug, versions, br, base, force):
+    """(version, date) of the newest changelog mentioning the slug, by BATCH
+    descent (brief 53).
 
-    The WINDOW=2 newest files are fetched as one flat batch query (the list
-    file rides along when its parse is missing). A cold run whose slug is
-    absent and whose index is empty tops up to DESCENT_CAP=8 files in a
-    second batch query; beyond the cap, an explicit error. A warm run never
-    fetches past the window: the persistent index answers. A file without
-    the slug is simply skipped.
+    The WINDOW=2 newest files are fetched as one flat batch query. A cold run
+    whose slug is absent and whose index is empty tops up to DESCENT_CAP=8
+    files in a second batch query; beyond the cap, an explicit error. A warm
+    run never fetches past the window: the persistent index answers. A file
+    without the slug is simply skipped.
     """
     idx = _index(br).get(slug)
     run = _run()
     run_cl = run["cl"].setdefault(br, {})
     force = force or _force_active()
-    body = None
 
-    def batch(need, extra=()):
-        nonlocal body
+    def batch(need):
         groups = [("changelogs", [_cl_path(v) for v in need], True)]
-        if extra:
-            groups.append(("lists", list(extra), True))
         blobs = _fetch_blobs(base, groups)
         for v in need:
             node = blobs.get(_cl_path(v))
@@ -823,10 +858,6 @@ def _resolve_version(slug, versions, br, base, force, list_path=None):
             _index_merge(br, v, slugs)
             run_cl[v] = slugs
         run["cl_fetched"][br] = run["cl_fetched"].get(br, 0) + len(need)
-        for path in extra:
-            node = blobs.get(path)
-            if node is not None and node.get("body") is not None:
-                body = node["body"]
 
     cl_errors = run["cl_errors"].setdefault(br, {})
     want = [
@@ -835,12 +866,8 @@ def _resolve_version(slug, versions, br, base, force, list_path=None):
         if v not in run_cl and v not in cl_errors
         and (force or _cached_cl(br, v) is None)
     ]
-    # The list file rides the FIRST batch that runs (window or top-up); a
-    # slug answered from cache leaves it to _list_parse's own fetch.
-    pending = [list_path] if list_path else []
     if want:
-        batch(want, pending)
-        pending = []
+        batch(want)
     for version in versions:
         if version in cl_errors:
             raise ApiError(cl_errors[version])
@@ -850,7 +877,7 @@ def _resolve_version(slug, versions, br, base, force, list_path=None):
         if slugs is None:
             if idx:
                 # Warm budget spent: the index answers, no deeper fetch.
-                return idx["version"], idx["date"], body
+                return idx["version"], idx["date"]
             fetched = run["cl_fetched"].get(br, 0)
             if not run["cold"] or fetched >= DESCENT_CAP:
                 raise ApiError(
@@ -864,123 +891,72 @@ def _resolve_version(slug, versions, br, base, force, list_path=None):
             ]
             if not top:
                 raise ApiError("slug not found in %s changelogs: %s" % (br, slug))
-            batch(top, pending)
-            pending = []
+            batch(top)
             slugs = run_cl.get(version) or _cached_cl(br, version)
             if slugs is None:
                 raise ApiError("changelog missing on %s: %s" % (br, version))
         if slug in slugs:
-            return version, slugs[slug], body
+            return version, slugs[slug]
         if idx and version_key(version) <= version_key(idx["version"]):
-            return idx["version"], idx["date"], body
+            return idx["version"], idx["date"]
     if idx:
-        return idx["version"], idx["date"], body
+        return idx["version"], idx["date"]
     raise ApiError("slug not found in %s changelogs: %s" % (br, slug))
 
 
-# ---------- list files ----------
-def parse_list_file(body):
-    """Title, short_description and the RAW mod count of one list file.
+# ---------- the site card index (brief 59) ----------
+def _text(fragment):
+    """Strip inline markup and entities from a page fragment."""
+    return html.unescape(re.sub(r"<[^>]+>", "", fragment or "")).strip()
 
-    Count = entries after merging the sublists mods arrays, no dedup and no
-    category exclusions (owner 12-11). The description prose and template
-    tags are never parsed.
+
+def _meta_from_body(body):
+    """{slug: {name, description, mod_count}} of the /lists/ card grid.
+
+    Every declared listtitle row must parse as a full card: a partial parse
+    means the page format drifted, which is a loud error, never a guess.
     """
-    try:
-        doc = tomllib.loads(body)
-    except tomllib.TOMLDecodeError as exc:
-        raise ApiError("list file: invalid TOML (%s)" % exc) from exc
-    title = doc.get("title")
-    sublists = doc.get("sublists")
-    if not title or not isinstance(sublists, list) or not sublists:
-        raise ApiError("not a list file (no title/sublists)")
-    mods = [m for s in sublists if isinstance(s, dict) for m in (s.get("mods") or [])]
-    payload = "\n".join(str(m) for m in mods)
-    return {
-        "title": str(title),
-        "short_description": str(doc.get("short_description") or ""),
-        "mod_count": len(mods),
-        "wip": bool(doc.get("wip")),
-        "fingerprint": hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16],
-    }
-
-
-def seed_slugs(body):
-    """File stems named by read_and_generate("...") calls in mod_lists.py.
-
-    The seed script is the published set: test fixtures never appear here.
-    Read with ast, like tool_flags reads umo's args.py.
-    """
-    out = []
-    for node in ast.walk(ast.parse(body)):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "read_and_generate"
-            and node.args
-            and isinstance(node.args[0], ast.Constant)
-            and isinstance(node.args[0].value, str)
-        ):
-            stem = node.args[0].value
-            if stem not in out:
-                out.append(stem)
+    out = {}
+    for slug, name, desc, count in _LIST_CARD.findall(body or ""):
+        if slug == "add":
+            continue
+        try:
+            number = int(count)
+        except (TypeError, ValueError):
+            number = 0
+        out[slug] = {
+            "name": _text(name),
+            "description": _text(desc),
+            "mod_count": number,
+        }
+    declared = len([s for s in _LIST_TITLE.findall(body or "") if s != "add"])
     if not out:
-        raise ApiError("mod_lists.py: no read_and_generate calls found")
+        raise ApiError("/lists/: no list rows parsed")
+    if len(out) != declared:
+        raise ApiError(
+            "/lists/: %d row(s) declared but %d parsed" % (declared, len(out))
+        )
     return out
 
 
-def _list_key(br, build, stem):
-    return "list:%s:%s:%s" % (br, build, stem)
+def _lists_page(base=None):
+    """Fetch and parse the site /lists/ index: one HTML document per refresh.
 
-
-def _list_path(stem):
-    return "%s/%s.toml" % (DATA_DIR, stem)
-
-
-def _list_cached(stem, br, build):
-    entry = _read_cache().get(_list_key(br, build, stem)) or {}
-    if entry.get("schema") == SCHEMA and "mod_count" in entry:
-        return entry
-    return None
-
-
-def _list_parse(stem, br, base, build, body=None):
-    """Parsed list file, cached under branch+build+stem.
-
-    A same-build parse is reused even under force (owner 12-11 budget): the
-    build key is the invalidation, one build's cache is never another's. A
-    passed body was freshly fetched by the transport (the oid proved a
-    change), so it always rewrites the parse. A missing file is an explicit
-    error, never a guess.
+    The parsed cards are cached by refresh_catalog under the site-keyed
+    catalog record; this helper never stores a page body.
     """
-    if body is None:
-        entry = _list_cached(stem, br, build)
-        if entry is not None:
-            return entry
-        blobs = _fetch_blobs(base, [("lists", [_list_path(stem)], True)])
-        node = blobs.get(_list_path(stem))
-        if node is None or node.get("body") is None:
-            raise ApiError("list file missing on %s: %s" % (br, stem))
-        body = node["body"]
-    parsed = parse_list_file(body)
-    entry = {"schema": SCHEMA, "at": time.time(), "file": stem, **parsed}
-    raw = _read_cache()
-    raw[_list_key(br, build, stem)] = entry
-    _write_cache(raw)
-    return entry
-
-
-def list_file_for(slug, base=None):
-    """The catalog's file stem for a slug, or the slug itself as a fallback."""
-    return info_for(slug, base).get("file") or slug
+    url = site_base(base).rstrip("/") + LISTS_PAGE
+    return _meta_from_body(_fetch_text(url))
 
 
 def list_version(slug, force=False, cached_only=False, base=None):
     """Newest build pair of ONE list: {version, items, date, error}.
 
     version "" / items None mean UNKNOWN; error carries the reason for a
-    tooltip. No fallback of any kind: a missing slug, an unparseable file or
-    the descent cap is an explicit error, never a guess.
+    tooltip. The version comes from the GitLab changelog descent, the item
+    count from the site card cached with the catalog (brief 59). No fallback
+    of any kind: a missing slug, an uncached card or the descent cap is an
+    explicit error, never a guess.
     """
     base = _base(base)
     br = branch_of(base)
@@ -1005,12 +981,13 @@ def list_version(slug, force=False, cached_only=False, base=None):
         refetch = (force or _force_active()) and (
             _ledger_get(br, CHANGELOG_DIR) != old_tree_oid
         )
-        stem = list_file_for(slug, base)
-        list_path = None if _list_cached(stem, br, versions[0]) else _list_path(stem)
-        version, date, body = _resolve_version(
-            slug, versions, br, base, refetch, list_path
-        )
-        parsed = _list_parse(stem, br, base, versions[0], body=body)
+        version, date = _resolve_version(slug, versions, br, base, refetch)
+        card = info_for(slug, base)
+        if not card:
+            raise ApiError("site card not cached: %s" % slug)
+        items = card.get("mod_count")
+        if items is None:
+            raise ApiError("site card carries no mod count: %s" % slug)
     except ApiError as exc:
         return {"version": "", "items": None, "date": "", "error": str(exc)}
     except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
@@ -1019,11 +996,11 @@ def list_version(slug, force=False, cached_only=False, base=None):
         "schema": SCHEMA,
         "at": time.time(),
         "version": version,
-        "items": parsed["mod_count"],
+        "items": items,
         "date": date,
     }
-    # Re-read: the descent wrote changelog parses, the index and the list
-    # parse while this call ran; a stale snapshot would clobber them.
+    # Re-read: the descent wrote changelog parses and the index while this
+    # call ran; a stale snapshot would clobber them.
     raw = _read_cache()
     raw[key] = pair
     _write_cache(raw)
@@ -1039,15 +1016,9 @@ def current_pair(slug):
 
 
 def list_url(slug, base=None):
-    """Human-facing GitLab blob page of the list file; the branch follows
-    the source toggle. The websites are no longer linked from the code."""
-    base = _base(base)
-    return "https://gitlab.com/%s/-/blob/%s/%s/%s.toml" % (
-        PROJECT,
-        branch_of(base),
-        DATA_DIR,
-        list_file_for(slug, base),
-    )
+    """Human-facing site page of the list; the site follows the source toggle
+    (brief 59 restores the pre-brief-51 link: the slug is the site's own)."""
+    return "%s/lists/%s/" % (site_base(base).rstrip("/"), slug)
 
 
 # ---------- stamps ----------
@@ -1056,8 +1027,8 @@ def _stamp_book(raw):
 
     Each site keeps its own per-pack stamps, so a site switch compares against
     that site's recorded pair and never across. Entries are pairs
-    {"version": ..., "items": ..., "count_rule": "raw"}; legacy bare strings
-    and rule-less pairs stay readable (KEEP list) and rebase once.
+    {"version": ..., "items": ..., "count_rule": "site"}; legacy bare strings,
+    rule-less and raw-rule pairs stay readable (KEEP list) and rebase once.
     """
     versions = raw.get("installed_versions") or {}
     if versions and all(isinstance(v, str) for v in versions.values()):
@@ -1089,7 +1060,7 @@ def mark_installed(pack, pair=None):
     stamps[pack] = {
         "version": str(pair["version"]),
         "items": int(pair["items"]),
-        "count_rule": "raw",
+        "count_rule": "site",
     }
     book[site] = stamps
     raw["installed_versions"] = book
@@ -1115,9 +1086,10 @@ def recorded_version(pack):
 
 
 def _legacy_stamp(stamp):
-    """A stamp predating the raw count rule (owner 12-11 rebase)."""
+    """A stamp predating the site count rule (brief 59; the brief-51 raw-rule
+    stamps rebase the same way the rule-less ones did)."""
     return stamp is not None and (
-        not isinstance(stamp, dict) or "count_rule" not in stamp
+        not isinstance(stamp, dict) or stamp.get("count_rule") != "site"
     )
 
 
@@ -1131,10 +1103,10 @@ def update_status(pack=None, force=False, cached_only=False):
     unknown, so Update is offered. A parse or fetch failure is never available
     and never Up to date: error carries the reason for the warn state.
 
-    One-time rebase (owner 12-11): a legacy stamp at the SAME version adopts
-    the raw items silently, so the count-rule switch raises no phantom Update
-    badge; a differing version keeps the normal verdict, so real updates are
-    never suppressed.
+    One-time rebase (brief 51 pattern, brief 59 site rule): a legacy stamp at
+    the SAME version adopts the site items silently, so the count-rule switch
+    raises no phantom Update badge; a differing version keeps the normal
+    verdict, so real updates are never suppressed.
     """
     remote = (
         list_version(pack, force=force, cached_only=cached_only)
@@ -1203,40 +1175,37 @@ def version_verdict(pack):
 
 
 # ---------- the catalog ----------
-def catalog_key(base=None, build=""):
-    return "catalog:%s:%s" % (branch_of(base), build)
+def catalog_key(base=None):
+    """The card cache is keyed by SITE (brief 59): the site index is the
+    source, the GitLab build number does not invalidate a card."""
+    return "catalog:" + site_base(base).rstrip("/")
 
 
-def _catalog_entry(br):
-    """The newest-build catalog record of one branch, or {}."""
-    prefix = "catalog:%s:" % br
-    best = None
-    for key, entry in _read_cache().items():
-        if not key.startswith(prefix) or entry.get("schema") != SCHEMA:
-            continue
-        build = key[len(prefix):]
-        if best is None or version_key(build) > version_key(best[0]):
-            best = (build, entry)
-    return best[1] if best else {}
+def _catalog_entry(base=None):
+    """The schema-valid catalog record of one site, or {}."""
+    entry = _read_cache().get(catalog_key(base)) or {}
+    if entry.get("schema") != SCHEMA:
+        return {}
+    return entry
 
 
 def catalog(base=None):
     """Cached catalog only, never touches the network."""
-    return _catalog_entry(branch_of(base)).get("entries") or {}
+    return _catalog_entry(base).get("entries") or {}
 
 
 def required_version(base=None):
     """The source's OpenMW requirement cached with the catalog; None = unknown."""
-    return _catalog_entry(branch_of(base)).get("required_openmw") or None
+    return _catalog_entry(base).get("required_openmw") or None
 
 
 def requirement_fetched(base=None):
-    """True when this branch's index was fetched at all (catalog cached).
+    """True when this site's index was fetched at all (catalog cached).
 
     Lets the GUI tell "not requested yet" (pending) from "fetched but the
     callout did not parse" (failed), the brief-29 badge distinction.
     """
-    return bool(_catalog_entry(branch_of(base)))
+    return bool(_catalog_entry(base))
 
 
 def info_for(slug, base=None):
@@ -1254,81 +1223,86 @@ def parse_required(body):
     return "%s.%s" % (m.group(1), m.group(2)) if m else None
 
 
-def refresh_catalog(seeds, base=None, force=False, progress=None):
-    """Build the catalog from the GitLab seed script and the list files.
+def refresh_catalog(base=None, force=False, progress=None):
+    """Build the catalog from the site /lists/ index (brief 59).
 
-    The published set is the mod_lists.py seed (ast-read read_and_generate
-    calls) minus wip=true files filtered LOCALLY; test fixtures are never
-    seeded. Slugs are slugify(title), file stems are fetch keys. Versions are
-    NOT resolved here: the changelog descent is lazy, for installed/selected
-    packs only (owner 12-11). A slug that disappears upstream is kept with
-    stale=True.
+    Cards (slug/name/description/mod_count) come from ONE HTML fetch of the
+    active site's index; the published set is what the site advertises (wip
+    lists are not published there). GitLab provides only the OpenMW callout
+    and the changelog tree + window batch for the lazy version descent. A
+    slug that disappears upstream is kept with stale=True.
 
-    Transport (brief 53): cold = one combined query (seed + callout + tree)
-    then one batch query (every seed stem + the K=2 newest changelogs). Warm
-    forced = one oid query (seed/callout content, stem oids, tree oid) plus
-    at most one content query for changed paths; unchanged counts and
-    versions come from the cache. A warm non-forced read answers from the
-    cache alone: the auto-check stays offline.
+    Transport: the site HTML fetch runs in a worker PARALLEL to the first
+    GraphQL query (its cold DNS+TLS hides under the query). Cold = one
+    combined GraphQL query (callout + tree) then one batch query (the K=2
+    newest changelogs). Warm forced = one query (callout content + tree oid)
+    plus at most one content query when the tree moved or a window parse is
+    missing. A warm non-forced read answers from the cache alone: the
+    auto-check stays offline. A site refusal with a valid cached catalog is
+    an explicit degraded (note_stale); without one, a loud error.
     """
     base = _base(base)
     br = branch_of(base)
-    previous = _catalog_entry(br).get("entries") or {}
+    previous = _catalog_entry(base).get("entries") or {}
     if not force and not _force_active() and previous:
         return previous
+    if progress:
+        progress(0, 1, "list index")
+    # The site index and GraphQL q1 are independent: the cards fetch runs in
+    # a worker while q1 flies, so the site's cold DNS+TLS handshake hides
+    # under the query instead of adding a serial round-trip. open_url and
+    # read_body are abort-safe from any thread; the result (or its exception)
+    # is re-raised HERE so note_stale marks the job's own thread.
+    box = {}
+
+    def site_work():
+        try:
+            box["meta"] = _lists_page(base)
+        except Exception as exc:
+            box["error"] = exc
+
+    worker = threading.Thread(target=site_work, daemon=True)
+    worker.start()
     old_tree_oid = _ledger_get(br, CHANGELOG_DIR)
     cold = old_tree_oid is None
     _enter_transport(cold)
-    if progress:
-        progress(0, 1, "list index")
-
-    # Every ledger-known list stem plus the catalog's files: wip/test stems
-    # are filtered from the catalog but their oids still prove freshness.
-    ledger_prefix = _ledger_key(br, DATA_DIR + "/")
-    stems_known = sorted(
-        {e.get("file") or s for s, e in previous.items()}
-        | {
-            k[len(ledger_prefix):-5]
-            for k in _read_cache()
-            if k.startswith(ledger_prefix) and k.endswith(".toml")
-        }
-    )
-    groups = [("docs", [SEED_SCRIPT, VERSION_PATH], True)]
-    if not cold and stems_known:
-        groups.append(("stemOids", [_list_path(s) for s in stems_known], False))
-    tree_entries, tree_oid, seed_body, callout_body, stem_oids = (
-        None, None, None, None, {}
-    )
+    groups = [("docs", [VERSION_PATH], True)]
     try:
-        repo = _repo(br, groups, tree_path=CHANGELOG_DIR)
-        tree_entries, tree_oid, complete = _tree_from_repo(repo)
-        if not complete:
-            raise ApiError(
-                "tree listing exceeds %d entries: %s"
-                % (TREE_PAGE * TREE_PAGES, CHANGELOG_DIR)
+        try:
+            repo = _repo(br, groups, tree_path=CHANGELOG_DIR)
+            tree_entries, tree_oid, complete = _tree_from_repo(repo)
+            if not complete:
+                raise ApiError(
+                    "tree listing exceeds %d entries: %s"
+                    % (TREE_PAGE * TREE_PAGES, CHANGELOG_DIR)
+                )
+            docs = {
+                n["path"]: n for n in (repo.get("docs") or {}).get("nodes") or []
+            }
+            callout_body = (docs.get(VERSION_PATH) or {}).get("rawTextBlob")
+            _ledger_put(
+                br,
+                dict(
+                    {CHANGELOG_DIR: tree_oid},
+                    **{p: n.get("oid") for p, n in docs.items()},
+                ),
             )
-        docs = {
-            n["path"]: n for n in (repo.get("docs") or {}).get("nodes") or []
-        }
-        seed_body = (docs.get(SEED_SCRIPT) or {}).get("rawTextBlob")
-        callout_body = (docs.get(VERSION_PATH) or {}).get("rawTextBlob")
-        if seed_body is None:
-            raise ApiError("seed script missing on %s" % br)
-        for node in (repo.get("stemOids") or {}).get("nodes") or []:
-            stem_oids[node["path"]] = node.get("oid")
-        _ledger_put(
-            br,
-            dict(
-                {CHANGELOG_DIR: tree_oid},
-                **{p: n.get("oid") for p, n in docs.items()},
-            ),
-        )
-    except (ApiError, urllib.error.URLError, OSError):
-        _degrade()
-        tree_entries, tree_oid, oids = _tree_rest(base, CHANGELOG_DIR)
-        _ledger_put(br, dict(oids, **{CHANGELOG_DIR: tree_oid}))
-        seed_body = _fetch_text(raw_url(SEED_SCRIPT, base))
-        callout_body = _fetch_text(raw_url(VERSION_PATH, base))
+        except (ApiError, urllib.error.URLError, OSError):
+            _degrade()
+            tree_entries, tree_oid, oids = _tree_rest(base, CHANGELOG_DIR)
+            _ledger_put(br, dict(oids, **{CHANGELOG_DIR: tree_oid}))
+            callout_body = _fetch_text(raw_url(VERSION_PATH, base))
+    finally:
+        worker.join()
+    if "error" in box:
+        exc = box["error"]
+        if previous and isinstance(exc, (urllib.error.URLError, OSError)):
+            note_stale()
+            return previous
+        if isinstance(exc, ApiError):
+            raise exc
+        raise ApiError(brief_error(exc)) from exc
+    meta = box["meta"]
     raw = _read_cache()
     raw["tree:%s:%s" % (br, CHANGELOG_DIR)] = {
         "schema": SCHEMA, "at": time.time(), "entries": tree_entries,
@@ -1336,35 +1310,16 @@ def refresh_catalog(seeds, base=None, force=False, progress=None):
     _write_cache(raw)
     _TREE_MEMO[(base, CHANGELOG_DIR)] = tree_entries
 
-    stems = seed_slugs(seed_body)
     versions = changelog_versions(base)
     if not versions:
         raise ApiError("no changelog versions on %s" % br)
-    build = versions[0]
-
-    # Which list files need content: cold (or a degraded q1 without stem
-    # oids) fetches every stem; warm fetches only changed oids and parses
-    # missing under the current build. Installed-pack slugs ride the same
-    # batch, so a pack the seed no longer names costs no extra request.
-    seed_stems = sorted({str(s) for s in seeds if s})
-    want = []
-    for stem in sorted(set(stems) | set(seed_stems)):
-        if cold or not stem_oids:
-            want.append(stem)
-            continue
-        oid = stem_oids.get(_list_path(stem))
-        if oid != _ledger_get(br, _list_path(stem)) or not _list_cached(stem, br, build):
-            want.append(stem)
     batch_needed = cold or tree_oid != old_tree_oid or any(
         _cached_cl(br, v) is None for v in versions[:WINDOW]
     )
-    blobs = {}
-    listed = bool(want)
-    if want or batch_needed:
-        groups2 = [("lists", [_list_path(s) for s in want], True)]
-        if batch_needed:
-            groups2.append(("changelogs", [_cl_path(v) for v in versions[:WINDOW]], True))
-        blobs = _fetch_blobs(base, groups2)
+    if batch_needed:
+        blobs = _fetch_blobs(
+            base, [("changelogs", [_cl_path(v) for v in versions[:WINDOW]], True)]
+        )
         run_cl = _run()["cl"].setdefault(br, {})
         for v in versions[:WINDOW]:
             node = blobs.get(_cl_path(v))
@@ -1385,57 +1340,18 @@ def refresh_catalog(seeds, base=None, force=False, progress=None):
         )
 
     entries = {}
-    total = len(stems)
-    for index, stem in enumerate(stems, 1):
-        if progress:
-            progress(index, total, stem)
-        if listed and _list_path(stem) not in blobs:
-            continue  # absent upstream: the batch already proved it
-        node = blobs.get(_list_path(stem))
-        try:
-            parsed = _list_parse(
-                stem, br, base, build,
-                body=(node or {}).get("body"),
-            )
-        except (ApiError, urllib.error.URLError, urllib.error.HTTPError, OSError):
-            continue
-        if parsed.get("wip"):
-            continue
-        slug = slugify(parsed["title"])
+    for slug, page in meta.items():
+        payload = "%s\n%s\n%d" % (
+            page["name"], page["description"], page["mod_count"]
+        )
         entries[slug] = {
             "slug": slug,
-            "name": parsed["title"],
-            "description": parsed["short_description"],
-            "mod_count": parsed["mod_count"],
-            "file": stem,
-            "fingerprint": parsed["fingerprint"],
+            "name": page["name"],
+            "description": page["description"],
+            "mod_count": page["mod_count"],
+            "fingerprint": hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16],
             "stale": False,
         }
-
-    # An installed pack the seed no longer names: its file rode the batch.
-    missing = sorted({str(s) for s in seeds if s} - set(entries))
-    for slug in missing:
-        if listed and _list_path(slug) not in blobs:
-            continue
-        node = blobs.get(_list_path(slug))
-        try:
-            parsed = _list_parse(
-                slug, br, base, build, body=(node or {}).get("body")
-            )
-        except (ApiError, urllib.error.URLError, urllib.error.HTTPError, OSError):
-            continue
-        if parsed.get("wip"):
-            continue
-        entries[slug] = {
-            "slug": slug,
-            "name": parsed["title"],
-            "description": parsed["short_description"],
-            "mod_count": parsed["mod_count"],
-            "file": slug,
-            "fingerprint": parsed["fingerprint"],
-            "stale": False,
-        }
-
     for slug, old in previous.items():
         if slug not in entries:
             kept = dict(old)
@@ -1443,15 +1359,14 @@ def refresh_catalog(seeds, base=None, force=False, progress=None):
             entries[slug] = kept
 
     required = parse_required(callout_body) or ""
-    # Re-read: the batch wrote changelog parses, the index and list parses
-    # while this call ran; a stale snapshot would clobber them.
+    # Re-read: the batch wrote changelog parses and the index while this call
+    # ran; a stale snapshot would clobber them.
     raw = _read_cache()
-    raw[catalog_key(base, build)] = {
+    raw[catalog_key(base)] = {
         "schema": SCHEMA,
         "at": time.time(),
         "entries": entries,
         "required_openmw": required,
-        "build": build,
     }
     _write_cache(raw)
     return entries
@@ -1471,10 +1386,11 @@ def changed(previous, current):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="MOMW GitLab catalog cache")
+    ap = argparse.ArgumentParser(
+        description="MOMW catalog cache (site cards + GitLab changelogs)"
+    )
     ap.add_argument("--beta", action="store_true")
     ap.add_argument("--force", action="store_true")
-    ap.add_argument("--seed", action="append", default=None)
     ap.add_argument("--slug")
     ap.add_argument("--mark", action="store_true")
     ap.add_argument("--refresh", action="store_true", help="rebuild the catalog cache")
@@ -1512,8 +1428,7 @@ def main():
         return
     if args.refresh:
         before = catalog(base)
-        seeds = args.seed or list(before)
-        after = refresh_catalog(seeds, base=base, force=True)
+        after = refresh_catalog(base=base, force=True)
         diff = changed(before, after)
         for kind in ("added", "updated", "removed"):
             if diff[kind]:

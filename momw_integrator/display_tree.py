@@ -68,24 +68,57 @@ def split_custom(path):
     return Path(path).name, path, []
 
 
-def _cleaned_tail(tail, root_label):
+def _cleaned_tail(tail, root_label, keep=()):
     """(orig_index, part) pairs left after transparency + repeat removal.
 
-    Data Files / Data files / main / vfs are ALWAYS dropped. They are packaging
-    conventions, never selectable options, no matter what sits next to them -
-    a folder holding 'Data Files' beside 'Changelogs' and 'Readme' still has exactly
-    one data root.
+    Data Files / Data files / main / vfs are packaging conventions and drop out
+    when they are the single data option under their parent. A transparent folder
+    that sits BESIDE other data options is itself a real option and stays (its
+    index lands in ``keep``); a folder holding 'Data Files' beside 'Changelogs'
+    and 'Readme' still has exactly one data root, because only data paths are
+    listed, so the transparent leaf collapses there.
     """
     prev = normalize_path_part(root_label)
     out = []
     for i, part in enumerate(tail):
         norm = normalize_path_part(part)
-        if norm in TRANSPARENT:
+        if norm in TRANSPARENT and i not in keep:
             continue
         if norm == prev:
             continue
         out.append((i, part))
         prev = norm
+    return out
+
+
+def _resource_option_indices(tails):
+    """Transparent components that are real data options beside siblings.
+
+    Every listed path is a data root (it carries RESOURCE_DIRS or plugins), so a
+    transparent LEAF is a selectable option whenever another data option shares
+    its parent. A transparent component that is not itself a data root - a
+    resource-less pass-through wrapper - is never kept. Returns one set of
+    component indices to keep per tail (brief 57).
+    """
+
+    def key(comps):
+        return "/".join(normalize_path_part(c) for c in comps)
+
+    data_roots = {key(t) for t in tails}
+    siblings = {}
+    for t in tails:
+        for i in range(len(t)):
+            siblings.setdefault(key(t[:i]), set()).add(normalize_path_part(t[i]))
+    out = []
+    for t in tails:
+        keep = set()
+        for i, part in enumerate(t):
+            if normalize_path_part(part) not in TRANSPARENT:
+                continue
+            is_root = i == len(t) - 1 or key(t[: i + 1]) in data_roots
+            if is_root and len(siblings[key(t[:i])]) > 1:
+                keep.add(i)
+        out.append(keep)
     return out
 
 
@@ -180,7 +213,11 @@ def build_display_tree(paths, root_dir, custom=False, extra_rules=()):
     for prefix, group in groups.items():
         label = group["label"]
         locked = (not custom) and os.path.isabs(prefix)
-        cleaned = [_cleaned_tail(tail, label) for _p, tail, _s in group["items"]]
+        keep_sets = _resource_option_indices([tail for _p, tail, _s in group["items"]])
+        cleaned = [
+            _cleaned_tail(tail, label, keep)
+            for (_p, tail, _s), keep in zip(group["items"], keep_sets)
+        ]
         wrapper = _shared_wrapper_indices(cleaned)
         # Count options after cleanup: a name-repeating wrapper must not mask them.
         child_count = len({c[0][1] for c in cleaned if c})

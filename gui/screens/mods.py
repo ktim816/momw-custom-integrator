@@ -77,6 +77,7 @@ from gui.widgets import (
     step_tip,
     vbox,
 )
+from momw_integrator import sandbox, umo_mods
 from momw_integrator.blacklist import prepare
 from momw_integrator.display_tree import label_chain
 from momw_integrator.text import norm_key
@@ -495,6 +496,16 @@ class ModsScreen(ModsView, Gtk.Box):
                 exists,
                 None if exists else "Folder does not exist on disk",
             )
+            if key in ("base_paths", "custom_paths"):
+                entry, reason = self._browser_entry(rows[0], key)
+                url = entry.get("url") if entry else ""
+                menu.append(Gtk.SeparatorMenuItem())
+                item(
+                    "Open in Browser",
+                    lambda: self.open_in_browser(url),
+                    bool(url),
+                    None if url else (reason or "No browser url is known for this mod"),
+                )
         else:
             item("Nothing under the cursor", lambda: None, False)
         if key == "custom_paths":
@@ -729,6 +740,67 @@ class ModsScreen(ModsView, Gtk.Box):
             self.app.say("Opened: " + folder)
         except GLib.Error as exc:
             self.app.say("Could not open folder: %s" % exc.message)
+
+    def _browser_entry(self, row, key):
+        """(entry, reason) for the mod under this row, from the cache-query index.
+
+        Identity/display come from umo_mods (keyed by name); matching to the row
+        is by the mod folder (dir). base_paths matches the active pack's .mods,
+        custom_paths matches custom.mods. A query failure or an unmatched folder
+        yields no entry and a reason for the disabled item's tooltip.
+        """
+        if key == "custom_paths":
+            pack = "custom"
+            root = os.path.join(self.app.mods_dir or "", "custom", "umo")
+        elif key == "base_paths":
+            pack = self.app.current_list()
+            root = (self.app.model or {}).get("root_dir") or os.path.join(
+                self.app.mods_dir or "", pack
+            )
+        else:
+            return None, "Only mod folders open in the browser"
+        path = self._row_path(row)
+        if not path:
+            return None, "No folder is known for this entry"
+        tools = getattr(self.app, "tools", None)
+        try:
+            index = umo_mods.query(tools.get("umo") if tools else "", pack)
+        except RuntimeError as exc:
+            return None, str(exc)
+        if index.get("empty_cache"):
+            return None, "cache empty, run umo sync"
+        if not index["by_dir"]:
+            return None, "No installed-mod cache for this list - sync it with umo"
+        rel = os.path.relpath(path, root)
+        if not rel.startswith(".."):
+            for comp in rel.split(os.sep):
+                entry = index["by_dir"].get(comp)
+                if entry:
+                    return entry, ""
+        return None, "This folder is not a cached mod of the list"
+
+    def open_in_browser(self, url):
+        """Open the mod's page via gtk_show_uri, falling back to the host shim."""
+        if not url:
+            self.app.say("No browser url is known for this mod.")
+            return
+        try:
+            Gtk.show_uri_on_window(self.app.win, url, Gdk.CURRENT_TIME)
+            self.app.say("Opened: " + url)
+            return
+        except GLib.Error:
+            pass
+        try:
+            subprocess.Popen(
+                sandbox.host_command(["xdg-open", url]),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            self.app.say("Opened: " + url)
+        except (OSError, ValueError):
+            self.app.say("Could not open " + url)
 
     def _to_clipboard(self, value):
         Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(value, -1)

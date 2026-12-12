@@ -1,116 +1,171 @@
-"""Current CLI flags of momw-configurator and umo, read from their repositories.
+"""Current CLI flags of momw-configurator and umo, read from their local --help.
 
-Neither project publishes a flags endpoint, but both keep a machine-readable
-declaration in the tree: the configurator checks in a generated fish completions
-file, and umo declares every option as a typer.Option in src/args.py. The READMEs
-are deliberately not used - they lag behind the source (umo's install has options
-the README never lists, and one short form differs).
+Brief 61 (owner rework 12-13): the tools' own OFFLINE help is the only source —
+configurator `<bin> config --help`, umo `<bin> install --help`. The help runs
+ONCE per process (the first dialog open) and is then session-cached until
+restart; there is NO refresh button. The owner accepts that a Tools Pack update
+is not picked up inside a running session. The binary is resolved dynamically
+inside the selected Tools Pack (tools.ToolSet), never hardcoded; a
+missing/unreadable binary is an explicit error naming the path (Retry is offered
+only for that case).
 
-Storage (brief 54): session-only, never on disk. The parsed flags live in a
-process-level dict; opening a flags dialog fetches once when the session is
-cold, the refresh button forces one fetch. Startup and the catalog auto-check
-never fetch flags. Transport is the unified GraphQL client (one query per
-fetch, its own FLAGS_BUDGET) with the REST raw endpoint as fallback; a failure
-is an explicit error, never a silent stale.
+Both help layouts share one grammar once box-drawing is stripped: an option line
+is `--long[, -s] [METAVAR] [prose]`, and the prose may continue on the following
+indented lines (the configurator puts the whole description there). parse_help
+joins those continuations into the FULL help. A metavar (configurator: an
+UPPERCASE token, possibly hyphenated; umo: a <str>/<int> placeholder) marks a
+value option; its absence marks a switch. Short flags are stripped from the
+prose but NEVER exposed: the dialogs and the command builders use long options
+only (upstream short flags collide: umo -s = sync/skip-momw, -P =
+no-presynced/enable-postprocessing).
 
-The umo dialog offers only the flags the app actually passes (the usage
-whitelist owned by settings: UMO_DEFAULT_FLAGS + UMO_DEFAULT_VALUES); every
-whitelisted name must exist in the fetched upstream schema, a missing one is
-an explicit upstream-drift error.
+The dialog shows the app's usage whitelist (settings owns the constants): the
+configurator user switches (DEFAULT_FLAGS) and the umo switches/values
+(UMO_DEFAULT_FLAGS / UMO_DEFAULT_VALUES). A shown flag whose joined help is empty
+is DISABLED with a "no upstream help" tooltip, never hidden (owner rework 12-13:
+disable the description-less, do not cut flags). Tool-path injectors and internal
+outputs are not user switches and never enter the grid. Mutually exclusive pairs
+are enforced in the UI.
+
+A failed run or a usage flag absent from the help is an explicit error, never a
+silent stale. The flag request budget is 0 (no network).
 """
 
-import ast
-import shlex
-import urllib.error
-import urllib.parse
+import os
+import re
+import subprocess
 
-from . import momw_api
-from .settings import UMO_DEFAULT_FLAGS, UMO_DEFAULT_VALUES
+from . import sandbox
+from .settings import DEFAULT_FLAGS, UMO_DEFAULT_FLAGS, UMO_DEFAULT_VALUES
 
-SOURCES = {
-    "configurator": {
-        "project": "modding-openmw/momw-configurator",
-        "path": "cli/momw-configurator.fish",
-    },
-    "umo": {"project": "modding-openmw/umo", "path": "src/args.py"},
-}
+# The subcommand whose flags the app reads for each tool.
+_HELP_COMMAND = {"configurator": "config", "umo": "install"}
 
-# Session-only parse results, keyed by tool. Nothing here survives a restart
-# and nothing is written to momw_api.json (brief 54).
+# Mutually exclusive pairs enforced in the UI (turning one on turns the other off).
+CONFIGURATOR_EXCLUSIVE = (("enlightened-flames", "skip-enlightened-flames"),)
+
+# Once-per-process help cache (owner rework 12-13): keyed by tool, filled on the
+# first successful read, never refreshed inside the session.
 _SESSION = {}
 
-# Fish marks value-taking options inconsistently, so the shape is decided by name.
-_VALUE_NAMES = {
-    "cfg",
-    "momw-url",
-    "customization-files",
-    "portable-dir",
-    "morrowind-ini",
-    "mod-basedir",
-    "morrowind-datafiles",
-    "cell",
-    "exe",
-    "out",
-    "exe-name",
-}
-_VALUE_SUFFIXES = (
-    "-exe",
-    "-out",
-    "-from",
-    "-dir",
-    "-ini",
-    "-basedir",
-    "-datafiles",
-    "-files",
-    "-url",
-)
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_BOX = re.compile(r"[╭╮╰╯─│┃┌┐└┘├┤┬┴┼━┏┓┗┛┣┫┳┻╋]")
+_LONG = re.compile(r"^(--[\w-]+)(.*)$")
+# A metavar is a leading run of UPPERCASE tokens (PATH, MOMW URL,
+# CUSTOMIZATION-FILES) or a <placeholder>, anchored at the head of the option
+# line so an uppercase word inside the prose is never mistaken for one.
+_METAVAR_HEAD = re.compile(r"^(<[^>]+>|[A-Z][A-Z0-9_-]+(?:\s+[A-Z][A-Z0-9_-]+)*)")
+_SHORT = re.compile(r"(?:,\s*|\s)(-[a-zA-Z0-9])(?=\s|$|,)")
+_HEADERS = {"options", "options:", "arguments", "arguments:", "commands",
+            "commands:"}
 
 
-def _is_switch(name):
-    return not (name in _VALUE_NAMES or name.endswith(_VALUE_SUFFIXES))
+class BinaryError(RuntimeError):
+    """The tool binary is missing/unreadable; the dialog offers Retry for this."""
 
 
-def _rest_url(tool, ref="master"):
-    spec = SOURCES[tool]
-    return "https://gitlab.com/api/v4/projects/%s/repository/files/%s/raw?ref=%s" % (
-        urllib.parse.quote(spec["project"], safe=""),
-        urllib.parse.quote(spec["path"], safe=""),
-        ref,
-    )
+def _clean(line):
+    return _BOX.sub(" ", _ANSI.sub("", line)).strip()
 
 
-def _fetch_body(tool, ref="master"):
-    """One source file: ONE GraphQL query on the flags budget, REST fallback.
+def _is_prose(text):
+    """True when the text carries a lowercase word, i.e. real description prose
+    rather than a bare metavar/usage fragment like `PATH, -O PATH`."""
+    return bool(re.search(r"[a-z]{2}", text or ""))
 
-    The unified client addresses the tool's repository by fullPath; a GraphQL
-    refusal or a missing node falls back to the raw REST endpoint. A failed
-    fetch raises RuntimeError with the short reason - never a cached stale.
+
+def _is_header(line):
+    low = line.lower()
+    return low in _HEADERS or low.startswith("usage:")
+
+
+def parse_help(text):
+    """{flag: {help, switch}} from one --help document, both layouts.
+
+    Continuation lines (indented prose under an option) are joined into the
+    option's full help. `help` is "" when the option carries no description
+    prose (a bare metavar/usage fragment). Short flags are stripped from the
+    prose but never returned: the app uses long options only.
     """
-    spec = SOURCES[tool]
+    out = {}
+    current = None
+    for raw in (text or "").splitlines():
+        line = _clean(raw)
+        if not line:
+            current = None
+            continue
+        if line.startswith("--"):
+            m = _LONG.match(line)
+            if not m:
+                current = None
+                continue
+            long, rest = m.group(1)[2:], m.group(2)
+            sh = _SHORT.search(rest)
+            work = rest.replace(sh.group(1), " ", 1) if sh else rest
+            work = work.lstrip(" ,")
+            # A metavar sits at the HEAD of the option line (PATH, MOMW URL,
+            # CUSTOMIZATION-FILES, <str>): a leading run of UPPERCASE tokens or
+            # a <placeholder>. Prose starts with a lowercase/mixed-case word, so
+            # an uppercase word INSIDE the description (e.g. "MOMW Post
+            # Processing Pack") must not turn a switch into a value option.
+            mv = _METAVAR_HEAD.match(work)
+            if mv:
+                tail = work[mv.end():].strip(" ,")
+                switch = False
+            else:
+                tail = work.strip(" ,")
+                switch = True
+            out[long] = {
+                "help": tail if _is_prose(tail) else "",
+                "switch": switch,
+            }
+            current = long
+        elif current is not None and not _is_header(line):
+            if _is_prose(line):
+                out[current]["help"] = (out[current]["help"] + " " + line).strip()
+        else:
+            current = None
+    out.pop("help", None)
+    return out
+
+
+def _help_argv(tool, binary):
+    command = _HELP_COMMAND.get(tool)
+    if command is None:
+        raise RuntimeError("unknown tool: %s" % tool)
+    return [binary, command, "--help"]
+
+
+def _run_help(tool, binary):
+    """One offline --help run through the host shim; the raw text or an error.
+
+    A missing/unreadable binary is an explicit error naming the path (the dialog
+    offers Retry only for this case)."""
+    if not binary:
+        raise BinaryError(
+            "%s binary not found in the Tools Pack - set the tools pack on step 1"
+            % tool
+        )
+    if not os.path.isfile(binary) or not os.access(binary, os.X_OK):
+        raise BinaryError("%s binary is missing or not executable: %s" % (tool, binary))
+    argv = sandbox.host_command(
+        _help_argv(tool, binary), cwd=os.path.dirname(binary)
+    )
     try:
-        with momw_api.flags_budget():
-            repo = momw_api._repo(
-                ref, [("src", [spec["path"]], True)], project=spec["project"]
-            )
-        nodes = (repo.get("src") or {}).get("nodes") or []
-        body = nodes[0].get("rawTextBlob") if nodes else None
-        if body is None:
-            raise momw_api.ApiError("flags source absent: %s" % spec["path"])
-        return body
-    except (momw_api.ApiError, urllib.error.URLError, OSError):
-        try:
-            return momw_api._fetch_text(_rest_url(tool, ref))
-        except (urllib.error.URLError, urllib.error.HTTPError, OSError) as rest_exc:
-            raise RuntimeError(momw_api.brief_error(rest_exc)) from rest_exc
+        run = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+    except FileNotFoundError:
+        raise BinaryError("%s binary is missing or not executable: %s" % (tool, binary))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("%s --help failed (%s): %s" % (tool, binary, exc))
+    if run.returncode != 0:
+        raise RuntimeError(
+            "%s --help exited with code %d (%s)" % (tool, run.returncode, binary)
+        )
+    return run.stdout
 
 
 def validate_whitelist(flags):
-    """Every flag the app passes must exist in the fetched umo schema.
-
-    The whitelist is the usage set owned by settings (the install command
-    builders filter through the same constants); a name missing upstream is
-    an explicit drift error, never a silently dropped toggle.
-    """
+    """Every flag the app passes must exist in the fetched umo schema."""
     install = flags.get("install") or {}
     missing = sorted((set(UMO_DEFAULT_FLAGS) | set(UMO_DEFAULT_VALUES)) - set(install))
     if missing:
@@ -120,147 +175,75 @@ def validate_whitelist(flags):
         )
 
 
-def _fish_options(line):
-    """Turn one `complete ...` line into a dict of its long options."""
-    try:
-        parts = shlex.split(line)
-    except ValueError:
-        return {}
-    opts = {}
-    i = 1
-    while i < len(parts):
-        token = parts[i]
-        if token.startswith("--"):
-            if i + 1 < len(parts) and not parts[i + 1].startswith("--"):
-                opts[token] = parts[i + 1]
-                i += 2
-                continue
-            opts[token] = True
-        i += 1
-    return opts
+def _configurator_usage():
+    """The long names the configurator command builder actually passes."""
+    from .settings import DEFAULT_FLAGS
+    from .tools import EXE_FLAGS
+
+    names = set(DEFAULT_FLAGS)
+    names |= {value[2:] for value in EXE_FLAGS.values()}
+    names |= {
+        "beta", "no-customizations", "mod-basedir", "openmw-cfg-out",
+        "customization-files",
+    }
+    return names
 
 
-def parse_fish(text):
-    """{command: {flag: {short, help, switch}}} from the completions file."""
-    out = {}
-    for line in text.splitlines():
-        line = line.strip()
-        if not line.startswith("complete "):
-            continue
-        opts = _fish_options(line)
-        name = opts.get("--long-option")
-        if not isinstance(name, str):
-            continue
-        condition = opts.get("--condition") or ""
-        command = ""
-        marker = "__fish_seen_subcommand_from "
-        if marker in condition:
-            tail = condition.split(marker, 1)[1]
-            word = tail.split(";")[0].strip().split()[0] if tail.strip() else ""
-            if word and not word.startswith("$"):
-                command = word
-        out.setdefault(command, {})[name] = {
-            "short": opts.get("--short-option") or "",
-            "help": opts.get("--description") or "",
-            "switch": _is_switch(name),
-        }
-    return out
+def validate_configurator(flags):
+    """The configurator builder's usage set must exist in the fetched help."""
+    config = flags.get("config") or {}
+    missing = sorted(_configurator_usage() - set(config))
+    if missing:
+        raise RuntimeError(
+            "configurator --help lacks flag(s): "
+            + ", ".join("--" + name for name in missing)
+        )
 
 
-def _const(node):
-    try:
-        value = ast.literal_eval(node)
-    except (ValueError, SyntaxError):
-        return None
-    return value if isinstance(value, str) else None
+def shown_flags(tool):
+    """The usage whitelist the dialog shows (settings owns the constants).
 
-
-def parse_typer(text):
-    """{command: {flag: {short, help, switch}}} from umo's args.py.
-
-    Read with ast rather than regex: the bool annotation is what separates a
-    switch from an option that takes a value, and implicit string concatenation
-    in help texts is folded by the parser for free.
+    configurator: the user switches (DEFAULT_FLAGS). umo: switches + values.
+    Tool-path injectors and internal outputs are not user flags and stay out.
     """
-    out = {}
-    for node in ast.parse(text).body:
-        if not isinstance(node, ast.FunctionDef):
-            continue
-        group = command = None
-        explicit = None
-        for dec in node.decorator_list:
-            if not (isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute)):
-                continue
-            if dec.func.attr not in ("command", "callback"):
-                continue
-            owner = getattr(dec.func.value, "id", "")
-            group = "" if owner == "app" else owner.split("_")[0]
-            if dec.args:
-                explicit = _const(dec.args[0])
-            command = explicit or node.name.replace("_", "-")
-            if dec.func.attr == "callback":
-                command = ""
-        if command is None:
-            continue
-        pos = node.args.args
-        defaults = node.args.defaults
-        offset = len(pos) - len(defaults)
-        pairs = [(pos[offset + i], defaults[i]) for i in range(len(defaults))]
-        pairs += list(zip(node.args.kwonlyargs, node.args.kw_defaults))
-        flags = {}
-        for arg, default in pairs:
-            if not (
-                isinstance(default, ast.Call)
-                and getattr(default.func, "attr", "") == "Option"
-            ):
-                continue
-            longs, shorts = [], []
-            for item in default.args:
-                text_value = _const(item)
-                if not text_value:
-                    continue
-                if text_value.startswith("--"):
-                    longs.append(text_value[2:])
-                elif text_value.startswith("-"):
-                    shorts.append(text_value[1:])
-            if not longs:
-                continue
-            help_text = ""
-            for kw in default.keywords:
-                if kw.arg == "help":
-                    help_text = _const(kw.value) or ""
-            is_bool = getattr(arg.annotation, "id", "") == "bool"
-            for long in longs:
-                flags[long] = {
-                    "short": shorts[0] if shorts else "",
-                    "help": help_text,
-                    "switch": is_bool,
-                }
-        key = ("%s %s" % (group, command)).strip()
-        out.setdefault(key, {}).update(flags)
-    return out
-
-
-def read(tool, force=False):
-    """Flags of one tool, grouped by subcommand; session-cached.
-
-    A warm session answers without a request; a cold one (or force) issues
-    exactly one fetch. Failures raise RuntimeError with the short reason.
-    """
-    if not force and tool in _SESSION:
-        return _SESSION[tool]
-    body = _fetch_body(tool)
-    flags = parse_fish(body) if tool == "configurator" else parse_typer(body)
     if tool == "umo":
-        validate_whitelist(flags)
-    _SESSION[tool] = flags
-    return flags
+        return set(UMO_DEFAULT_FLAGS) | set(UMO_DEFAULT_VALUES)
+    return set(DEFAULT_FLAGS)
+
+
+def empty_help_flags(flags, tool):
+    """Shown flags whose joined help is empty (no upstream description).
+
+    These stay VISIBLE in the dialog but disabled with a "no upstream help"
+    tooltip, and are reported; never silently hidden. Returns sorted names.
+    """
+    sub = flags.get(_HELP_COMMAND[tool]) or {}
+    return sorted(f for f in shown_flags(tool) if f in sub and not sub[f]["help"])
 
 
 def cached(tool):
-    """Session flags only; None until a fetch has stored them.
-
-    Opening a modal on a warm session never touches the network; None means
-    absent (the dialog shows its loader and fetches once).
-    """
+    """The once-per-process session flags for a tool, or None until first read."""
     return _SESSION.get(tool)
+
+
+def read(tool, binary=""):
+    """Flags of one tool, grouped under the subcommand the app calls.
+
+    Runs the local --help ONCE per process (owner rework 12-13): the first
+    successful read fills the session cache, later calls answer from it until
+    restart. A failed read is never cached, so Retry re-runs the binary.
+    Failures raise RuntimeError with the short reason. `binary` is the
+    dynamically resolved Tools Pack path (no PATH fallback, no hardcode).
+    """
+    if tool in _SESSION:
+        return _SESSION[tool]
+    flags = parse_help(_run_help(tool, binary))
+    if not flags:
+        raise RuntimeError("%s --help produced no parseable options (%s)" % (tool, binary))
+    grouped = {_HELP_COMMAND[tool]: flags}
+    if tool == "umo":
+        validate_whitelist(grouped)
+    else:
+        validate_configurator(grouped)
+    _SESSION[tool] = grouped
+    return grouped

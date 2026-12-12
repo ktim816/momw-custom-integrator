@@ -1,17 +1,18 @@
 """Flag dialogs shown right before running umo or momw-configurator.
 
-Flags are session-only and lazy (brief 54): a cold open fetches once, the
-header Refresh button forces one fetch, and nothing is persisted to disk.
-The umo grid offers only the usage whitelist (settings owns the constants).
+Flags are read from the tool's local --help ONCE per process (brief 61 owner
+rework 12-13): the first open runs it, the result is session-cached until
+restart, and there is no refresh button. The grid shows the app's usage
+whitelist (settings owns the constants), long options only. A shown flag with no
+upstream help stays visible but disabled. Nothing is persisted to disk.
 """
 
 import threading
 
 from gi.repository import GLib, Gtk
 
-from gui.netwatch import OFF_TIP
 from gui.widgets import SEPARATOR_GAP, bold, button, dim, vbox
-from momw_integrator import momw_api
+from momw_integrator import momw_api, tool_flags
 from momw_integrator.settings import (
     DEFAULT_FLAGS,
     UMO_DEFAULT_FLAGS,
@@ -19,12 +20,12 @@ from momw_integrator.settings import (
 )
 
 _TOOL_LABELS = {"umo": "umo", "configurator": "momw-configurator"}
-_RETRY_TIP = "Fetch the flag catalog again"
+_RETRY_TIP = "Retry reading the tool binary"
 
 # Presentation only (brief 33, owner-approved usefulness order): these lists
-# rank the known keys; unknown upstream keys follow in upstream order. For umo
-# the membership itself is the usage whitelist (brief 54, owner 12-11), so a
-# ranked key outside the whitelist simply never appears.
+# rank the known keys; unknown upstream keys follow in upstream order.
+# Membership is the app's usage whitelist (tool_flags.shown_flags), so a ranked
+# key outside the whitelist simply never appears.
 CONFIGURATOR_FLAG_ORDER = (
     "verbose", "run-validator", "run-navmeshtool", "no-delta-plugin",
     "no-lightfixes", "no-gocoverify", "no-settings-cfg", "no-shaders-yaml",
@@ -69,17 +70,12 @@ class _SwitchDialog(Gtk.Dialog):
         self._pending = False
         self.body = vbox(spacing=10)
 
-        # Window header (brief 54, owner 12-11): the refresh icon lives in the
-        # titlebar left, the close cross right - not in the content header.
+        # Window header: the close cross right (brief 61 owner rework removed the
+        # refresh icon - flags read once per process, no refresh button).
         hb = Gtk.HeaderBar()
         hb.set_show_close_button(True)
         hb.set_title(title)
         hb.set_subtitle(pack)
-        self._refresh_btn = button(
-            "", self._on_refresh, tip="Refresh tool flags",
-            icon="view-refresh-symbolic",
-        )
-        hb.pack_start(self._refresh_btn)
         self.set_titlebar(hb)
 
         area = self.get_content_area()
@@ -133,57 +129,55 @@ class _SwitchDialog(Gtk.Dialog):
         self.body.pack_start(self.preview, False, False, 0)
         self._preview()
 
-    # ---------- catalog resolution: loader, fetch ----------
+    # ---------- catalog resolution: once-per-process ----------
 
     def _resolve(self, tool):
-        """A warm session fills before show_all (no loader flash, no request);
-        a cold one shows the centered loader and fetches exactly once."""
-        from momw_integrator import tool_flags
-
+        """Brief 61 owner rework 12-13: the local --help runs once per process
+        (tool_flags session cache); later opens answer from it, no refresh. A
+        warm cache renders immediately with NO loading spinner and NO "Flag
+        catalog ready" progress notification (owner 12-13)."""
         self._tool = tool
-        self._forced = False
-        if tool_flags.cached(tool) is None:
-            self._start_fetch()
-        else:
+        self._flags = None
+        self._empty_help = []
+        cached = tool_flags.cached(tool)
+        if cached is not None:
+            self._flags = cached
+            self._empty_help = tool_flags.empty_help_flags(cached, tool)
             self._fill()
-
-    def _on_refresh(self, *_):
-        """Header refresh: one forced fetch; a click during a fetch is ignored."""
-        if self._pending:
+            self._end_pending()
             return
-        self._start_fetch(force=True)
+        self._start_fetch()
 
-    def _start_fetch(self, force=False):
-        from momw_integrator import tool_flags
-
+    def _start_fetch(self):
         self.app._flags_gen += 1
         gen = self.app._flags_gen
         self._pending = True
-        self._forced = force
         text = "Reading the %s flag catalog..." % _TOOL_LABELS[self._tool]
         self._note.set_text(text)
         if self.app.flag_note_free():
             self.app._job_note(text, None)
         self._retry.hide()
-        self._refresh_btn.set_sensitive(False)
         self._spin.show()
         self._spin.start()
         self._stack.set_visible_child_name("loading")
         self._reset_btn.set_sensitive(False)
         self._run_btn.set_sensitive(False)
+        binary = self.app.tools.get(self._tool)
 
         def work():
-            error = ""
+            error, retryable, flags = "", False, None
             try:
-                tool_flags.read(self._tool, force=force)
+                flags = tool_flags.read(self._tool, binary=binary)
+            except tool_flags.BinaryError as exc:
+                error, retryable = momw_api.brief_error(exc), True
             except Exception as exc:
                 error = momw_api.brief_error(exc)
             finally:
-                GLib.idle_add(self._fetch_done, gen, error)
+                GLib.idle_add(self._fetch_done, gen, error, retryable, flags)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _fetch_done(self, gen, error):
+    def _fetch_done(self, gen, error, retryable, flags):
         if gen != self.app._flags_gen:
             return False
         if self.app.flag_note_free():
@@ -195,30 +189,22 @@ class _SwitchDialog(Gtk.Dialog):
             else:
                 self.app._finish_progress("Flag catalog ready.")
         if error:
-            self._fail(error)
+            self._fail(error, retryable)
         else:
-            if self._forced and self._filled:
-                # A forced refresh may bring a changed catalog: rebuild the
-                # rows from the new session flags, keeping the stored choices.
-                for child in self.body.get_children():
-                    child.destroy()
-                self._filled = False
+            self._flags = flags
+            self._empty_help = tool_flags.empty_help_flags(flags, self._tool)
+            if self._empty_help:
+                self.app.say(
+                    "No upstream help for flag(s), shown disabled: "
+                    + ", ".join("--" + f for f in self._empty_help), "warn"
+                )
             self._fill()
             self._end_pending()
         return False
 
     def _on_retry(self, *_):
-        if not getattr(self.app, "_net_available", True):
-            self.app.say(OFF_TIP, "warn")
-            return
-        self._on_refresh()
-
-    def refresh_network_gate(self):
-        """Retry needs the internet; the reason rides in the tooltip while
-        the network is down. App.on_network_change calls this on open dialogs."""
-        net = bool(getattr(self.app, "_net_available", True))
-        self._retry.set_sensitive(net)
-        self._retry.set_tooltip_text(_RETRY_TIP if net else OFF_TIP)
+        # Only offered for a missing/unreadable binary; re-run the local --help.
+        self._start_fetch()
 
     def _end_pending(self):
         self._pending = False
@@ -226,18 +212,18 @@ class _SwitchDialog(Gtk.Dialog):
         self._stack.set_visible_child_name("content")
         self._reset_btn.set_sensitive(True)
         self._run_btn.set_sensitive(True)
-        self._refresh_btn.set_sensitive(True)
 
-    def _fail(self, reason):
-        """Stay on the loading page with a reason and Retry, never an empty
-        grid; Reset and Run stay blocked while the catalog is unresolved."""
+    def _fail(self, reason, retryable=False):
+        """Stay on the loading page with a reason; Retry only for a
+        missing/unreadable binary. Reset and Run stay blocked unresolved."""
         self._pending = False
         self._spin.stop()
         self._spin.hide()
         self._note.set_text(reason)
-        self._retry.show()
-        self._refresh_btn.set_sensitive(True)
-        self.refresh_network_gate()
+        if retryable:
+            self._retry.show()
+        else:
+            self._retry.hide()
         self._stack.set_visible_child_name("loading")
 
     def _on_destroy(self, *_):
@@ -258,40 +244,37 @@ class _SwitchDialog(Gtk.Dialog):
     # ---------- rows ----------
 
     def _switch_grid(self, tool, command, current, on_change, order, locked=None,
-                     allowed=None):
-        """Switch rows: membership from the upstream catalog, intersected with
-        the usage whitelist when one is given (brief 54: umo offers only the
-        flags the command builder actually passes, superseding brief 33's
-        full-catalog membership for umo). Order from the UI usefulness list
-        (locked first, unknown upstream keys last). Descriptions ONLY from the
-        catalog; no help -> no description line.
+                     exclusive=()):
+        """Switch rows from the once-per-process --help result (self._flags).
 
-        Locked flags (owned by a global setting) are ordinary rows of this
-        grid at the front: insensitive, "Controlled by List Source" tooltip,
-        value from the global setting, never the per-pack store. Only a
-        resolved session is read, so the grid never touches the network.
+        Membership is the app's usage whitelist (tool_flags.shown_flags, settings
+        owns the constants). A shown flag with no upstream help stays VISIBLE but
+        disabled with a "no upstream help" tooltip (never hidden, never cut).
+        Long options only. Order from the UI usefulness list (locked first,
+        unknown upstream keys last). Mutually exclusive pairs turn the partner off.
+
+        Locked flags (owned by a global setting) are ordinary rows at the front:
+        insensitive, "Controlled by List Source" tooltip, value from the global
+        setting. The description label wraps, left-aligned, never ellipsized;
+        the tooltip carries the full help.
         """
         locked = locked or {}
-        from momw_integrator import tool_flags
-
-        live = tool_flags.cached(tool).get(command) or {}
-        # Injected by the command builders themselves, not a user choice.
-        hidden = {"no-customizations"}
-        names = [
-            f for f, info in live.items()
-            if info.get("switch") and f not in hidden
-            and (allowed is None or f in allowed)
-        ]
+        live = (self._flags or {}).get(command) or {}
+        show = tool_flags.shown_flags(tool)
+        names = [f for f, info in live.items() if info.get("switch") and f in show]
         names = _order_flags(names, order, locked)
         grid = Gtk.Grid(row_spacing=8, column_spacing=12)
         switches = {}
         for i, flag in enumerate(names):
             help_text = (live.get(flag) or {}).get("help") or ""
+            no_help = not help_text
+            shown = help_text or "no upstream help"
             col = vbox(spacing=0)
             col.set_hexpand(True)
             col.pack_start(bold("--" + flag), False, False, 0)
-            if help_text:
-                col.pack_start(dim(help_text, wrap=True), False, False, 0)
+            desc = dim(shown, wrap=True)
+            desc.set_xalign(0)
+            col.pack_start(desc, False, False, 0)
             grid.attach(col, 0, i, 1, 1)
             sw = Gtk.Switch()
             if flag in locked:
@@ -300,13 +283,38 @@ class _SwitchDialog(Gtk.Dialog):
                 sw.set_tooltip_text("Controlled by List Source")
             else:
                 sw.set_active(bool(current.get(flag)))
-                sw.set_tooltip_text(help_text)
-                sw.connect("notify::active", on_change)
+                sw.set_tooltip_text(
+                    "no upstream help (disabled)" if no_help else shown
+                )
+                if no_help:
+                    sw.set_sensitive(False)
                 switches[flag] = sw
             sw.set_halign(Gtk.Align.END)
             sw.set_valign(Gtk.Align.CENTER)
             grid.attach(sw, 1, i, 1, 1)
+        # Connect after the dict is complete so exclusive partners resolve.
+        for flag, sw in switches.items():
+            sw.connect(
+                "notify::active",
+                self._switch_handler(flag, on_change, exclusive, switches),
+            )
         return grid, switches
+
+    def _switch_handler(self, flag, on_change, exclusive, switches):
+        """Wrap on_change: turning a flag on turns its exclusive partner off."""
+        def handler(sw, *_):
+            if self._updating:
+                return
+            if sw.get_active():
+                for a, b in exclusive:
+                    partner = b if a == flag else (a if b == flag else None)
+                    if partner and switches.get(partner) is not None \
+                            and switches[partner].get_active():
+                        self._updating = True
+                        switches[partner].set_active(False)
+                        self._updating = False
+            on_change(sw)
+        return handler
 
     def _reset(self, *_):
         raise NotImplementedError
@@ -343,18 +351,18 @@ class UmoFlagsDialog(_SwitchDialog):
             self._changed,
             UMO_FLAG_ORDER,
             locked=self._locked,
-            allowed=set(UMO_DEFAULT_FLAGS),
         )
         self.body.pack_start(grid, False, False, 0)
         self.body.pack_start(Gtk.Separator(), False, False, SEPARATOR_GAP)
         self.body.pack_start(bold("Value options"), False, False, 0)
 
-        from momw_integrator import tool_flags
-
-        live = tool_flags.cached("umo").get("install") or {}
+        live = (self._flags or {}).get("install") or {}
         self.entries = {}
         vgrid = Gtk.Grid(row_spacing=8, column_spacing=12)
         current = self.app.settings.umo_values(self.pack)
+        # Value options are the usage whitelist (UMO_DEFAULT_VALUES); an
+        # empty-help one stays visible but disabled with a "no upstream help"
+        # tooltip (never hidden, never cut).
         value_names = _order_flags(
             [k for k, info in live.items()
              if not info.get("switch") and k in UMO_DEFAULT_VALUES],
@@ -363,17 +371,24 @@ class UmoFlagsDialog(_SwitchDialog):
         )
         for i, key in enumerate(value_names):
             help_text = (live.get(key) or {}).get("help") or ""
+            no_help = not help_text
+            shown = help_text or "no upstream help"
             col = vbox(spacing=0)
             col.set_hexpand(True)
             col.pack_start(bold("--" + key), False, False, 0)
-            if help_text:
-                col.pack_start(dim(help_text, wrap=True), False, False, 0)
+            desc = dim(shown, wrap=True)
+            desc.set_xalign(0)
+            col.pack_start(desc, False, False, 0)
             vgrid.attach(col, 0, i, 1, 1)
             entry = Gtk.Entry()
             entry.set_text(current.get(key, ""))
             entry.set_width_chars(14)
             entry.set_valign(Gtk.Align.CENTER)
-            entry.set_tooltip_text(help_text)
+            entry.set_tooltip_text(
+                "no upstream help (disabled)" if no_help else shown
+            )
+            if no_help:
+                entry.set_sensitive(False)
             entry.connect("changed", self._changed)
             self.entries[key] = entry
             vgrid.attach(entry, 1, i, 1, 1)
@@ -476,6 +491,7 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
             self._changed,
             CONFIGURATOR_FLAG_ORDER,
             locked=self._locked,
+            exclusive=tool_flags.CONFIGURATOR_EXCLUSIVE,
         )
         self.body.pack_start(grid, False, False, 0)
         self._pack_preview()

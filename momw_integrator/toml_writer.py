@@ -146,13 +146,25 @@ def build_toml(
     chunk = _merge_chunk(chunk, "removeData", list(remove_data))
     chunk = _merge_chunk(chunk, "removeContent", list(remove_content))
     chunk = chunk.rstrip() + "\n\n" + AUTO_MARKER + "\n"
-    for (kind, anchor), items in grouped_data.items():
-        chunk += format_insert_block(items, kind, anchor) + "\n"
-    for (kind, anchor), items in grouped_plugins.items():
-        chunk += format_insert_block(items, kind, anchor) + "\n"
+    blocks = [format_insert_block(items, kind, anchor)
+              for (kind, anchor), items in grouped_data.items()]
+    blocks += [format_insert_block(items, kind, anchor)
+               for (kind, anchor), items in grouped_plugins.items()]
+    # Owner 12-13: a blank line separates every insert block from the next and
+    # the insert section from the following pack heading - blocks must not run
+    # together ("слиплись").
+    for block in blocks:
+        chunk += "\n" + block.rstrip("\n") + "\n"
     if unresolved:
         chunk += "\n" + UNRESOLVED_MARKER + "\n"
         for block in unresolved:
             for line in block.strip().split("\n"):
                 chunk += f"# {line}\n"
-    return _reindent_arrays(text[:start] + chunk + text[end:], indent)
+    chunk = chunk.rstrip() + "\n\n"
+    # Owner 12-13: also separate the PREVIOUS pack's last insert block from this
+    # pack's heading. That boundary lives in the preserved prefix text[:start],
+    # which the active-span rewrite otherwise leaves stuck ("слиплись").
+    head = text[:start]
+    if head.strip():
+        head = head.rstrip() + "\n\n"
+    return _reindent_arrays(head + chunk + text[end:], indent)

@@ -80,9 +80,9 @@ TAB_KIND = {tab: kind for kind, tab in KIND_TAB.items()}
 
 TABS = (
     ("base_plugins", "Base Plugins"),
-    ("base_paths", "Base Paths"),
+    ("base_paths", "Base Mods"),
     ("custom_plugins", "Custom Plugins"),
-    ("custom_paths", "Custom Paths"),
+    ("custom_paths", "Custom Mods"),
 )
 
 HINTS = {
@@ -500,9 +500,64 @@ class ModsState:
             node.mtime = self._date_of(node.paths, dates) if custom else None
             self.nodes[key].append(node)
             by_key[node.key] = node
+        self._overlay_mod_names(key, custom)
         self.pages[key]["by_key"] = by_key
         if not custom:
             self._mark_synthetic_roots(self.nodes[key])
+
+    def _overlay_mod_names(self, key, custom):
+        """Display mod names and child labels from the umo cache (brief 61).
+
+        Identity by name, matching by folder. A mod-folder root whose dir is
+        cached shows the cache name; its subfolder children are relabeled from
+        download_info (child_map: extract_to -> file_name, owner rework 12-13).
+        A root with empty download_info (or outside the cache) keeps its
+        disk-scan child labels. Search and sort read node.label, so they follow
+        the displayed name. A failed query leaves labels as-is. Child folders
+        carry no tooltip (owner 12-13).
+        """
+        from momw_integrator import umo_mods
+
+        tools = getattr(self.app, "tools", None)
+        if tools is None:
+            return
+        pack = "custom" if custom else (self.app.model or {}).get("name", "")
+        try:
+            index = umo_mods.query(tools.get("umo"), pack)
+        except RuntimeError:
+            return
+        dirmap = index["by_dir"]
+        for node in self.nodes[key]:
+            if not node.is_root:
+                continue
+            raw = (node.raw or "").rstrip(os.sep)
+            folder = raw.split(os.sep)[-1] if raw else ""
+            depth = len(raw.split(os.sep)) if raw else 0
+            entry = dirmap.get(folder)
+            if entry:
+                node.label = entry["name"]
+                node.cache_name = True
+                cmap = umo_mods.child_map(entry)
+                if cmap:
+                    self._overlay_children(node, cmap)
+            elif custom or depth == 2:
+                node.not_in_cache = True
+
+    def _overlay_children(self, root, cmap):
+        """Relabel descendants whose on-disk subpath matches an extract_to key.
+
+        Display-only: node.key/raw/paths stay the real folders, so removeData
+        staging is unaffected. A descendant with no download_info match keeps
+        its folder label.
+        """
+        base = (root.raw or "").rstrip(os.sep)
+        for child in root.walk():
+            if child is root:
+                continue
+            craw = (child.raw or "").rstrip(os.sep)
+            sub = os.path.relpath(craw, base).replace(os.sep, "/") if craw else ""
+            if sub in cmap:
+                child.label = cmap[sub]
 
     def _mark_synthetic_roots(self, nodes, only=None):
         """A root whose only blocked descendants are stale rules is partly blocked."""

@@ -7,6 +7,7 @@ it and fails when that package is not declared.
     python3 packaging/check-deps.py
 """
 
+import ast
 import importlib.util
 import re
 import subprocess
@@ -27,13 +28,23 @@ MANUAL = {
 
 
 def imported_modules():
+    """Top-level packages imported by real import statements only.
+
+    AST, not a line regex: a docstring prose line beginning 'from the ...' or
+    'from state ...' is not an import and must not be scanned as one (the
+    brief-61 false positives 'state'/'the'). Relative imports are local.
+    """
     found = set()
     for folder in ("gui", "momw_integrator"):
         for path in (ROOT / folder).rglob("*.py"):
-            for line in path.read_text(encoding="utf-8").splitlines():
-                hit = re.match(r"\s*(?:from|import)\s+([A-Za-z_][A-Za-z0-9_]*)", line)
-                if hit:
-                    found.add(hit.group(1))
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        found.add(alias.name.split(".")[0])
+                elif isinstance(node, ast.ImportFrom):
+                    if node.level == 0 and node.module:
+                        found.add(node.module.split(".")[0])
     return found - set(sys.stdlib_module_names) - LOCAL
 
 

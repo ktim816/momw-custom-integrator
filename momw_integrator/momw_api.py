@@ -125,9 +125,6 @@ TREE_PAGE = 100
 TREE_PAGES = 4
 COLD_BUDGET = 3
 WARM_BUDGET = 2
-# Tool-flags fetch (brief 54): one query per open/refresh, on its OWN budget,
-# never borrowed from the catalog run's.
-FLAGS_BUDGET = 1
 
 CHANGELOG_NAME = re.compile(r"\d+(\.\d+)*\.toml")
 # Only the requirement callout may match, never the pack descriptions.
@@ -402,22 +399,6 @@ def forced():
         yield
     finally:
         _FORCE.on = previous
-
-
-@contextlib.contextmanager
-def flags_budget():
-    """The flags fetch runs on a separate one-query budget (brief 54): it
-    never spends the catalog run's COLD/WARM allowance, and a catalog job in
-    flight on this thread keeps its own state across the fetch."""
-    previous = getattr(_RUN, "state", None)
-    _RUN.state = {
-        "req": 0, "budget": FLAGS_BUDGET, "cold": False, "degraded": False,
-        "cl": {}, "cl_fetched": {}, "cl_errors": {},
-    }
-    try:
-        yield
-    finally:
-        _RUN.state = previous
 
 
 def _cache_fresh(entry, valid, ttl, force):

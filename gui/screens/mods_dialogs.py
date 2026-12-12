@@ -23,6 +23,7 @@ from gui.widgets import (
     short_path,
     vbox,
 )
+from momw_integrator import umo_mods
 from momw_integrator.theme import C
 
 
@@ -185,7 +186,17 @@ class UmoRemoveDialog(Gtk.Dialog):
                 "deleted."
             )
         self.delete_desc.set_text(desc)
-        names = "\n".join(name for name, _path in self._targets)
+        # Display by the mod's name (brief 61); the umo remove call and the disk
+        # deletion still use the folder. Best-effort: an unreadable cache falls
+        # back to the folder name, never blocking the confirmation.
+        name_of = {}
+        tools = getattr(self._app, "tools", None)
+        try:
+            index = umo_mods.query(tools.get("umo") if tools else "", "custom")
+            name_of = {d: e["name"] for d, e in index["by_dir"].items()}
+        except RuntimeError:
+            name_of = {}
+        names = "\n".join(name_of.get(name, name) for name, _path in self._targets)
         self._body.set_text(
             "umo will remove the mod(s) below from the custom modlist.\n"
             "%s\n"
@@ -274,14 +285,14 @@ class NoCustomModsDialog(Gtk.Dialog):
         if offer:
             return (
                 "The custom mod folders were scanned and no mods were found, so "
-                "Custom Plugins and Custom Paths are empty. Update custom mods "
+                "Custom Plugins and Custom Mods are empty. Update custom mods "
                 "runs umo install for the custom list and scans again. Close "
                 "leaves the tabs empty; you can update later from the header "
                 "menu or step 2."
             )
         return (
             "Update custom mods finished and the folders were scanned again: "
-            "no mods were found, so Custom Plugins and Custom Paths are empty. "
+            "no mods were found, so Custom Plugins and Custom Mods are empty. "
             "You can update again later from the header menu or step 2."
         )
 
@@ -358,6 +369,21 @@ class MergeDialog(Gtk.Dialog):
         off_total = 0
         replaced_total = 0
 
+        # Cache indexes for the Entry name overlay (owner 12-13): custom mods
+        # and the active pack. A failed query leaves raw folder names.
+        tools = getattr(app, "tools", None)
+
+        def _idx(pack):
+            if tools is None:
+                return {}
+            try:
+                return umo_mods.query(tools.get("umo"), pack)
+            except RuntimeError:
+                return {}
+
+        custom_idx = _idx("custom")
+        pack_idx = _idx(app.current_list())
+
         for title, sim, base, off, is_path in (
             ("Paths", result.sim_data, result.base_data_raw, off_d, True),
             ("Plugins", result.sim_plugins, result.base_plugins, off_p, False),
@@ -398,9 +424,22 @@ class MergeDialog(Gtk.Dialog):
                 # INSERT already says this is a custom mod, so the marker prefix
                 # carries no information here and only eats column width.
                 marker = "custom/umo/"
-                if text.startswith(marker):
-                    return text[len(marker) :]
-                return text
+                custom = text.startswith(marker)
+                if custom:
+                    text = text[len(marker) :]
+                # Same display names as the step-3 tables (owner 12-13): the
+                # cache mod name and the download_info child file_name replace
+                # the raw folder components, and the base category level is
+                # dropped (step 3 never shows it). The TOML tab stays verbatim.
+                parts = text.split("/")
+                idx = custom_idx if custom else pack_idx
+                if not custom:
+                    by_dir = idx.get("by_dir") or {}
+                    # A leading component that is not a cached mod folder is the
+                    # category; drop it. A mod directly under the root keeps it.
+                    if len(parts) > 1 and parts[0] not in by_dir:
+                        parts = parts[1:]
+                return "/".join(umo_mods.display_parts(parts, 0, idx))
 
             n = 0
             for item in sim:

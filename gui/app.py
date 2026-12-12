@@ -356,11 +356,6 @@ class App:
         self._net_available = available
         self.screens["paths"].set_network_enabled(available)
         self.screens["packs"].set_network_enabled(available)
-        from gui.screens.flags import _SwitchDialog
-
-        for win in Gtk.Window.list_toplevels():
-            if isinstance(win, _SwitchDialog):
-                win.refresh_network_gate()
 
     def _ensure_bg_label(self):
         """Background text beside the header spinner, in a fixed 260px box.

@@ -115,7 +115,7 @@ class ModsView(ModsState):
         root.set_border_width(8)
 
         search = Gtk.SearchEntry()
-        search.set_placeholder_text("Search: tokens, !exclusions, path fragments")
+        search.set_placeholder_text("Search: tokens, !exclusions, mod names, path fragments")
         search.set_hexpand(True)
         search.connect("search-changed", lambda *_: self._invalidate(key))
         root.pack_start(search, False, False, 0)
@@ -209,7 +209,7 @@ class ModsView(ModsState):
 
         nr = StrikeCellRenderer()
         nr.ellipsize = Pango.EllipsizeMode.MIDDLE
-        base_title = "Mod folder" if is_tree else "Plugin"
+        base_title = "Mod name" if is_tree else "Plugin name"
         # One renderer owns the arrow slot and the band, so no unpainted
         # strip is left between cells; bold/italic stay per-row attributes.
         name_col = Gtk.TreeViewColumn(base_title)
@@ -264,11 +264,11 @@ class ModsView(ModsState):
         page["filter_box"] = filter_box
 
         tree.connect("button-press-event", self._click, key)
-        # Custom tabs carry no hover tooltip (the date one was removed); base
-        # tabs tooltip only MOVED rows, naming the rule file that moved them.
-        if not key.startswith("custom"):
-            tree.set_has_tooltip(True)
-            tree.connect("query-tooltip", self._base_tip, key)
+        # Base tabs tooltip MOVED rows (the rule file that moved them); every
+        # tab tooltips a mod row outside the umo cache ("not in umo cache",
+        # brief 61). Custom rows otherwise carry no hover tooltip.
+        tree.set_has_tooltip(True)
+        tree.connect("query-tooltip", self._base_tip, key)
         root.pack_start(scrolled(tree), True, True, 0)
         root.set_focus_child(tree)
         return page
@@ -446,7 +446,9 @@ class ModsView(ModsState):
         return out
 
     def _base_tip(self, tree, x, y, _kb, tip, key):
-        """MOVED rows name the rule file that relocated them to the tail."""
+        """A mod row outside the umo cache names that fact; MOVED rows name the
+        rule file that relocated them to the tail. Child folders carry no
+        tooltip (owner 12-13)."""
         bx, by = tree.convert_widget_to_bin_window_coords(x, y)
         found = tree.get_path_at_pos(bx, by)
         if not found:
@@ -454,6 +456,11 @@ class ModsView(ModsState):
         row = self._row(key, tree.get_model().get_iter(found[0]))
         if row is None:
             return False
+        if not isinstance(row, dict):
+            if getattr(row, "not_in_cache", False):
+                tip.set_text("not in umo cache")
+                tree.set_tooltip_row(tip, found[0])
+                return True
         if isinstance(row, dict):
             state, rule = row["state"], row.get("moved_rule")
         else:

@@ -425,7 +425,6 @@ class App:
         gen = self._catalog_gen
         ogen = self._openmw_gen
         base = momw_api.current_base()
-        seeds = [m.name for m in getattr(self, "packs", []) or [] if m.installed]
         screen = self.screens.get("packs")
         if screen is not None:
             screen.begin_fetch(CATALOG_STAGE_TEXT["check"])
@@ -452,7 +451,7 @@ class App:
                 versions = pack_versions(self.settings["tools_pack"])
                 with momw_api.forced() if force else contextlib.nullcontext():
                     result = momw_api.refresh_catalog(
-                        seeds, base=base, force=force, progress=note
+                        base=base, force=force, progress=note
                     )
                     # Installed-ness comes from disk under the fetched catalog:
                     # self.packs is empty on a cold load or a site switch, and

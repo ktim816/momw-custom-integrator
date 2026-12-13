@@ -25,6 +25,7 @@ from gui.widgets import (
     TerminalProgressDialog,
     ensure_card_style,
     menu_button,
+    popover_box,
     popover_row,
     popover_separator,
     vbox,
@@ -710,8 +711,7 @@ class App:
 
         pop = Gtk.Popover.new(burger)
         pop.set_position(Gtk.PositionType.BOTTOM)
-        box = vbox(spacing=0)
-        box.set_border_width(6)
+        box = popover_box()
 
         def row(label, action, tip):
             return popover_row(label, lambda *_: (pop.popdown(), action()), tip=tip)

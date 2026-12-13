@@ -280,6 +280,19 @@ def popover_row(label, cb=None, args=(), tip=None, sensitive=True, icon=None):
     return row
 
 
+POPOVER_PAD = 6  # burger-menu reference border, the popover standard (owner 12-14)
+
+
+def popover_box():
+    """The standard popover content container (burger-menu reference, owner
+    12-14): a zero-spacing vbox with the reference border. Pack popover_row()
+    and popover_separator() into it so every popover shares the burger's
+    padding and row rhythm."""
+    box = vbox(spacing=0)
+    box.set_border_width(POPOVER_PAD)
+    return box
+
+
 def _separator_probes():
     """Fresh unshown widgets carrying the theme's RAW popover and menu
     separator colours: a standalone Gtk.StyleContext resolves no theme, the

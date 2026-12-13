@@ -29,6 +29,21 @@ Python 3.12, PyGObject + GTK 3 (`python3-gi`, `python3-gi-cairo`, `python3-cairo
 `gir1.2-gtk-3.0`, `gir1.2-pango-1.0`, `libglib2.0-bin`), OpenMW, `momw-configurator`,
 MLOX rule files and order YAMLs. `umo` is optional, for downloading custom mods.
 
+Plugin sorting needs the external **MLOX CLI 1.1.5+** (`mlox_linux`, ~97 MB). It is
+not bundled with the app or its packages. Press **Download MLOX** on step 1: the
+app fetches the official release, verifies its sha256 and installs it into
+`~/.local/bin/mlox_linux`. Manual install works too:
+
+```bash
+curl -L -o ~/.local/bin/mlox_linux \
+  https://github.com/rfuzzo/mlox/releases/download/1.1.5/mlox_linux
+chmod +x ~/.local/bin/mlox_linux
+```
+
+The app auto-detects the binary in `~/.local/bin` or on `PATH`; without a valid
+MLOX the Sort button stays blocked with the reason. Data-path sorting does not
+need the CLI.
+
 Developed and tested on Linux Mint (Cinnamon, X11). Other platforms are untested.
 
 ## Build and install

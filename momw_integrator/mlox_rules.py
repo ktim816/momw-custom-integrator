@@ -1,14 +1,20 @@
 """Parser for mlox-style rule files: [Order], [NearEnd], wildcards."""
 
 import re
+from functools import lru_cache
 
 from .rule_paths import SHARED_RULE_NAMES
 from .text import expand_home
 
 
+@lru_cache(maxsize=512)
+def _compiled_pattern(pattern):
+    return re.compile(f"^{re.escape(pattern).replace(r'\*', '.*')}$", re.IGNORECASE)
+
+
 def resolve_pattern(pattern, available):
     """Expand a mlox wildcard pattern against a list of names/paths."""
-    regex = re.compile(f"^{re.escape(pattern).replace(r'\*', '.*')}$", re.IGNORECASE)
+    regex = _compiled_pattern(pattern)
     return [p for p in available if regex.match(p)]
 
 

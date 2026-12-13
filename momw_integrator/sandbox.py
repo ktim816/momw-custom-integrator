@@ -20,7 +20,9 @@ from pathlib import Path
 
 SPAWN = "/usr/bin/flatpak-spawn"
 # Never forward PATH: sandbox entries such as /app/bin do not exist on the host.
-FORWARD = ("PYTHONUNBUFFERED", "TERM")
+# _MEIPASS2/LD_LIBRARY_PATH carry the mlox onedir tree to the host process
+# (brief 03); without them the host mlox re-unpacks its onefile payload.
+FORWARD = ("PYTHONUNBUFFERED", "TERM", "_MEIPASS2", "LD_LIBRARY_PATH")
 
 
 def is_flatpak():

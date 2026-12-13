@@ -263,9 +263,16 @@ def run_mlox(repo):
     exe = mlox_cli.detect()
     if not exe:
         raise ValueError("MLOX CLI not found: install it on step 1 (Download MLOX)")
-    argv = sandbox.host_command([exe, "-n", "--local", "-f", repo.input_path])
+    # Lazy onedir extraction (brief 03): a managed install without a tree
+    # unpacks once here, off the UI thread; failures fall back to onefile.
+    mlox_cli.ensure_extracted(exe)
+    extra = mlox_cli.run_env(exe)
+    env = dict(os.environ, **extra) if extra else None
+    argv = sandbox.host_command(
+        [exe, "-n", "--local", "-f", repo.input_path], env=env
+    )
     proc = subprocess.run(
-        argv, cwd=repo.tmp, capture_output=True, text=True, timeout=180
+        argv, cwd=repo.tmp, capture_output=True, text=True, timeout=180, env=env
     )
     return proc.stdout
 

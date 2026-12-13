@@ -8,14 +8,18 @@ Group order is fixed; only the order inside a group is editable. Row identity
 is (pack, file name). Per-pack order persists as sections in the shared yml.
 """
 
-from gi.repository import Gtk
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk
 
 from gui.screens.mods_view import _rgba_hex
 from gui.screens.rule_migration import ARROW_OPEN, ARROW_SHUT, MARKER_WIDTH
 from gui.strike import StrikeCellRenderer
 from gui.widgets import bold, button, dim, hbox, scrolled, spacer
 from momw_integrator import rule_paths
-from momw_integrator.theme import mix
+from momw_integrator.theme import C, mix
 
 C_NUM, C_NAME, C_HEADER, C_PACK, C_FG, C_BG, C_TIP = range(7)
 TABLE_HEIGHT = 110
@@ -65,11 +69,14 @@ class _OrderBlock(Gtk.Box):
         self.pack_start(self.note, False, False, 0)
 
         bar = hbox(spacing=6)
-        self.up = button("Up", lambda *_: self.move(-1), tip="Apply this file earlier")
+        self.up = button(
+            "Up", lambda *_: self.move(-1),
+            tip="Apply this file earlier (Alt+Up)",
+        )
         self.down = button(
             "Down",
             lambda *_: self.move(1),
-            tip="Apply this file later, overriding earlier ones",
+            tip="Apply this file later, overriding earlier ones (Alt+Down)",
         )
         bar.pack_start(self.up, False, False, 0)
         bar.pack_start(self.down, False, False, 0)
@@ -87,7 +94,71 @@ class _OrderBlock(Gtk.Box):
         self.pack_start(bar, False, False, 0)
         self.tree.get_selection().connect("changed", lambda *_: self._sync_buttons())
         self.tree.connect("button-press-event", self._fold_click)
+        self.tree.connect("key-press-event", self._key_move)
+        self._initial = self._snapshot()
+        self.on_dirty = None
+        self._setup_dnd()
         self.render()
+
+    def _snapshot(self):
+        return (
+            list(self.shared),
+            {p: list(n) for p, n in self.groups.items()},
+        )
+
+    def _mark_dirty(self):
+        if self.on_dirty is not None:
+            self.on_dirty(self._snapshot() != self._initial)
+
+    def _key_move(self, _tree, event):
+        if not event.state & Gdk.ModifierType.MOD1_MASK:
+            return False
+        if event.keyval == Gdk.KEY_Up:
+            self.move(-1)
+            return True
+        if event.keyval == Gdk.KEY_Down:
+            self.move(1)
+            return True
+        return False
+
+    def _setup_dnd(self):
+        target = Gtk.TargetEntry.new("text/x-momw-rule", Gtk.TargetFlags.SAME_WIDGET, 0)
+        self.tree.enable_model_drag_source(
+            Gdk.ModifierType.BUTTON1_MASK, [target], Gdk.DragAction.MOVE
+        )
+        self.tree.enable_model_drag_dest([target], Gdk.DragAction.MOVE)
+        self.tree.connect("drag-data-received", self._drop)
+
+    def _drop(self, tree, context, x, y, data, info, time):
+        sel = self._selected_member()
+        dest = tree.get_dest_row_at_pos(x, y)
+        if sel is None or dest is None:
+            Gtk.drag_finish(context, False, False, time)
+            return
+        path, position = dest
+        it = self.store.get_iter(path)
+        if self.store.get_value(it, C_HEADER):
+            Gtk.drag_finish(context, False, False, time)
+            return
+        pack, index = sel
+        if self.store.get_value(it, C_PACK) != pack:
+            Gtk.drag_finish(context, False, False, time)
+            return
+        members = self._members(pack)
+        name = members.pop(index)
+        target_name = self.store.get_value(it, C_NAME)
+        j = members.index(target_name)
+        if position in (Gtk.TreeViewDropPosition.AFTER,
+                        Gtk.TreeViewDropPosition.INTO_OR_AFTER):
+            j += 1
+        members.insert(j, name)
+        self.render()
+        for row in self.store:
+            if not row[C_HEADER] and row[C_PACK] == pack and row[C_NAME] == name:
+                self.tree.get_selection().select_path(row.path)
+                break
+        self._mark_dirty()
+        Gtk.drag_finish(context, True, False, time)
 
     def _selectable(self, selection, model, path, current):
         return not model.get_value(model.get_iter(path), C_HEADER)
@@ -220,6 +291,7 @@ class _OrderBlock(Gtk.Box):
             if not row[C_HEADER] and row[C_PACK] == pack and row[C_NAME] == members[j]:
                 self.tree.get_selection().select_path(row.path)
                 break
+        self._mark_dirty()
 
     def reset(self, *_):
         self.shared = [n for n in rule_paths.SHARED_RULE_NAMES if n in self.shared]
@@ -229,6 +301,7 @@ class _OrderBlock(Gtk.Box):
             ordered += [n for n in members if n not in ordered]
             self.groups[pack] = ordered
         self.render()
+        self._mark_dirty()
 
     def total(self):
         return len(self.shared) + sum(len(m) for m in self.groups.values())
@@ -260,10 +333,12 @@ class RuleOrderDialog(Gtk.Dialog):
         area.pack_start(bold("Applied top to bottom"), False, False, 0)
         area.pack_start(
             dim(
-                "Later files override earlier decisions. mlox_base.txt and "
-                "mlox_user.txt are shared by all packs and always apply first; "
-                "each installed pack's mlox_my_rules.txt and mlox_*.d.txt belong "
-                "to that pack and live in its subfolder.",
+                "mlox_base.txt and mlox_user.txt are shared by all packs; each "
+                "installed pack's mlox_my_rules.txt and mlox_*.d.txt belong to "
+                "that pack and live in its subfolder. The Plugin rules tab is "
+                "applied by the MLOX CLI, the Data path rules tab by the app. "
+                "Reorder with Up/Down, Alt+Up/Down, or drag a row within its "
+                "group.",
                 wrap=True,
             ),
             False,
@@ -295,19 +370,22 @@ class RuleOrderDialog(Gtk.Dialog):
             data_defaults[pack] = sorted(d_names)
 
         self.plugin_block = _OrderBlock(
-            "Plugin load-order rules. Every individual pack rule file "
-            "(mlox_my_rules.txt and the pack's other mlox_*.txt) treats [NearEnd] "
-            "as the absolute end of the plugin order; shared base/user keep the "
-            "standard mlox meaning.",
+            "Plugin load-order rules, applied by the MLOX CLI. Later files "
+            "override earlier ones: pack files are fed to MLOX in reverse dialog "
+            "order (MLOX keeps the first matching rule). MLOX reads shared rules "
+            "as user then base, so their relative order here has no effect. "
+            "[NearEnd] biases a plugin toward the end of the order (standard MLOX "
+            "meaning); it is not an absolute end.",
             shared,
             plugin_groups,
             plugin_defaults,
             plugin_tips,
         )
         self.data_block = _OrderBlock(
-            "Data path rules. [Order] accepts full paths and wildcards. [NearEnd] "
-            "works in every mlox_*.d.txt file and means the absolute end of the "
-            "data path order - the same semantics mlox_my_rules.txt has for plugins.",
+            "Data path rules, applied by the app; later files override earlier "
+            "decisions. [Order] accepts full paths and wildcards. [NearEnd] works "
+            "in every mlox_*.d.txt file and means the absolute end of the data "
+            "path order.",
             [],
             data_groups,
             data_defaults,
@@ -328,9 +406,34 @@ class RuleOrderDialog(Gtk.Dialog):
             nb.child_set_property(page, "tab-fill", True)
         area.pack_start(nb, True, True, 0)
 
+        self._dirty = {"plugin": False, "data": False}
+        self.plugin_block.on_dirty = lambda d: self._set_dirty("plugin", d)
+        self.data_block.on_dirty = lambda d: self._set_dirty("data", d)
+        self.dirty_note = dim("")
+        self.dirty_note.set_no_show_all(True)
+        area.pack_start(self.dirty_note, False, False, 0)
+
         from gui.icons import decorate_dialog
         decorate_dialog(self)
         self.show_all()
+
+    def _set_dirty(self, tab, dirty):
+        self._dirty[tab] = dirty
+        any_dirty = any(self._dirty.values())
+        self.set_title(
+            "MLOX rule order - unsaved changes" if any_dirty else "MLOX rule order"
+        )
+        if any_dirty:
+            colour = C.get("text_warn", "")
+            text = GLib.markup_escape_text(
+                "Unsaved changes - Save order to persist them."
+            )
+            if colour:
+                text = '<span foreground="%s">%s</span>' % (colour, text)
+            self.dirty_note.set_markup(text)
+            self.dirty_note.show()
+        else:
+            self.dirty_note.hide()
 
     @staticmethod
     def _tip(directory, pack, name, is_data):

@@ -2,6 +2,8 @@
 
 import heapq
 
+from . import run_log
+
 
 def sort_data_paths(
     paths, base_paths_set, yaml_order, replace_map, rules_blocks, near_end
@@ -55,20 +57,30 @@ def sort_data_paths(
     heapq.heapify(heap)
 
     final_sorted = []
+    adjust_seq = 0
     while heap:
         _, u = heapq.heappop(heap)
         final_sorted.append(u)
         for v in graph[u]:
             in_degree[v] -= 1
             if in_degree[v] == 0:
-                if priority[v] > priority[u]:
-                    priority[v] = priority[u] + 0.001
+                # Perturb the seed only when it VIOLATES the u-before-v edge
+                # (v's seed priority is at or before u's). A monotonic micro-step
+                # keeps v just after u without colliding with other adjusted
+                # nodes or jumping the next seed rank: minimal perturbation.
+                if priority[v] <= priority[u]:
+                    adjust_seq += 1
+                    priority[v] = priority[u] + adjust_seq * 1e-9
                 heapq.heappush(heap, (priority[v], v))
 
     if len(final_sorted) != len(yaml_sorted):
-        print("⚠️ Цикл в путях! Остаток добавлен в конец.")
+        run_log.warn(
+            "Cycle in data path rules; the remaining paths were appended in "
+            "seed order."
+        )
+        done = set(final_sorted)
         for p in yaml_sorted:
-            if p not in final_sorted:
+            if p not in done:
                 final_sorted.append(p)
 
     final_near_end = [p for p in near_end if p in original_indices]

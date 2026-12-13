@@ -177,6 +177,38 @@ def button(text, cb=None, tip=None, style=None, icon=None):
     return b
 
 
+def _button_label_widget(btn):
+    stack = [btn]
+    while stack:
+        widget = stack.pop()
+        if isinstance(widget, Gtk.Label):
+            return widget
+        if isinstance(widget, Gtk.Container):
+            stack.extend(widget.get_children())
+    return None
+
+
+def button_label(btn):
+    """The visible label text (the internal GtkLabel, not the stale property)."""
+    label = _button_label_widget(btn)
+    return label.get_text() if label is not None else btn.get_label()
+
+
+def set_button_label(btn, text):
+    """Rename a button WITHOUT Gtk.Button.set_label's child rebuild.
+
+    set_label destroys and recreates the label (and re-boxes the image); under
+    a scrolled window that rebuild intermittently loses its expose and the
+    button renders blank (owner 12-13). Editing the existing GtkLabel in place
+    keeps the widgets, the icon and the invalidation intact.
+    """
+    label = _button_label_widget(btn)
+    if label is None:
+        btn.set_label(text)
+    elif label.get_text() != text:
+        label.set_text(text)
+
+
 def menu_button(tip=None, icon=None, fallback=None):
     """The single Gtk.MenuButton creation point (brief 58): an icon-only
     header button, built like the burger reference - no label child while the

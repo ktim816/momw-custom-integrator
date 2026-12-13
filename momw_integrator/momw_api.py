@@ -170,6 +170,15 @@ def brief_error(exc):
     return str(exc)
 
 
+def discard_partial(path):
+    """Remove a half-written download so a failed fetch leaves no residue."""
+    try:
+        if path.exists():
+            path.unlink()
+    except OSError:
+        pass
+
+
 def current_base():
     """The one source switch: settings use_beta_site drives every default base.
 

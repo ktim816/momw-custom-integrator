@@ -19,6 +19,8 @@ ICON_BY_LABEL = {
     "Reload saved": "document-revert-symbolic",
     "Pull MLOX rules": "folder-download-symbolic",
     "Pull MOMW seeds": "folder-download-symbolic",
+    "Download MLOX": "folder-download-symbolic",
+    "Update MLOX": "folder-download-symbolic",
     "Rule order": "view-list-symbolic",
     # step 2 - packs
     "Add pack": "list-add-symbolic",

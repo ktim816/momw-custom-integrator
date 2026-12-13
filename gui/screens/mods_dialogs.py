@@ -1,5 +1,7 @@
 """MergeDialog preview and the rebuild/remove dialogs, split out of mods.py."""
 
+import os
+
 import gi
 
 gi.require_version("Pango", "1.0")
@@ -446,7 +448,12 @@ class MergeDialog(Gtk.Dialog):
                 n += 1
                 shown = display(item)
                 if is_path:
-                    hit = removed.data_hit(item) or removed.data_hit(shown)
+                    rel = os.path.relpath(item, app.root_dir) if app.root_dir else item
+                    hit = (
+                        removed.data_hit(item)
+                        or removed.data_hit(shown)
+                        or removed.data_hit(rel)
+                    )
                 else:
                     hit = removed.plugin_hit(item)
                 if item in off:

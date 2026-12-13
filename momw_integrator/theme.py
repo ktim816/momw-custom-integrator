@@ -190,6 +190,12 @@ def init(widget=None):
     def tint(color):
         return _hex(mix(base, color, ROW_TINT))
 
+    # Readable severity TEXT colors: hue kept, value lowered on light
+    # backgrounds (the say() status-line mechanism). Every colored severity
+    # text output uses these, never the raw warn/bad tokens (contract).
+    text_warn = _hex(_severity(warning, light))
+    text_bad = _hex(_severity(error, light))
+
     palette = {
         "panel": _hex(base),
         "border": _hex(resolved["borders"]),
@@ -199,6 +205,8 @@ def init(widget=None):
         "ok": _hex(success),
         "warn": _hex(warning),
         "bad": _hex(error),
+        "text_warn": text_warn,
+        "text_bad": text_bad,
         "info": _hex(info),
         "pending": _hex(pending),
         "row_ok": tint(success),
@@ -225,9 +233,7 @@ def init(widget=None):
     assert screen is not None
     if _provider is not None:
         Gtk.StyleContext.remove_provider_for_screen(screen, _provider)
-    _css = _CSS_ACCENTS % (
-        _hex(_severity(warning, light)), _hex(_severity(error, light)),
-    )
+    _css = _CSS_ACCENTS % (text_warn, text_bad)
     _provider = Gtk.CssProvider()
     _provider.load_from_data(_css.encode("utf-8"))
     Gtk.StyleContext.add_provider_for_screen(

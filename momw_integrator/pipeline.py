@@ -15,7 +15,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from . import baseline as baseline_store
-from . import discovery, model, rule_paths
+from . import discovery, model, mlox_sort, rule_paths, run_log
 from .anchors import get_anchor
 from .config import OPENMW_CFG_PATH
 from .custom_scan import scan_incremental
@@ -37,7 +37,6 @@ from .seed_yaml import parse_data_rules_yaml, parse_plugin_order_yml, plugin_ind
 from .settings import Settings
 from .simulation import apply_inserts_to_base
 from .sort_data import build_data_before_anchors, sort_data_paths
-from .sort_plugins import sort_plugins
 from .state import CustomState
 from .toml_writer import build_toml
 
@@ -59,6 +58,7 @@ class SortResult:
     stats: dict = field(default_factory=dict)
     data_hard: set = field(default_factory=set)
     plugin_hard: set = field(default_factory=set)
+    warnings: list = field(default_factory=list)
     # Generator inputs carried for the WYSIWYG preview (brief 43): the TOML tab
     # regenerates result.toml with the selected indent through the SAME
     # build_toml call, so it needs exactly what the first call received.
@@ -187,31 +187,21 @@ def run(progress=None, state=None):
     )
 
 
-def hard_nearend(rule_pack, all_data, all_plugins):
-    """The generator's hard [NearEnd] source, shared with the MOVED labeling.
+def data_hard_rules(rule_pack, all_data):
+    """The data-path hard [NearEnd] source, shared with the MOVED labeling.
 
-    Hard [NearEnd] comes from every individual per-pack mlox file (my_rules and
-    the pack's other rules) and from mlox_*.d.txt. In mlox_base.txt /
-    mlox_user.txt the rule merely biases an entry toward the end ("move this
-    plugin closer to the end, where possible"), so those files never trigger
-    the relocation. Returns (data_near_end, plugin_hard_order, standard_ne,
-    my_ne, data_patterns).
+    Data paths are still sorted by the internal engine: [NearEnd] in every
+    mlox_*.d.txt means the absolute end. Plugin sorting moved to the mlox CLI,
+    where [NearEnd] is only a bias, so plugins no longer have a hard source
+    here. Returns (data_near_end, data_patterns).
     """
-    _order_blocks, standard_ne, my_ne = parse_mlox_rules(
-        rule_paths.plugin_rule_files(pack=rule_pack)
-    )
     data_patterns, near_end_patterns = [], []
     for file in rule_paths.data_path_rule_files(pack=rule_pack):
         blocks, near = parse_data_path_order_blocks(file)
         data_patterns.extend(blocks)
         near_end_patterns.extend(near)
     data_near_end = expand_data_near_end(near_end_patterns, all_data)
-    plugin_hard_order = []
-    for pattern in my_ne:
-        for name in resolve_pattern(pattern, all_plugins):
-            if name not in plugin_hard_order:
-                plugin_hard_order.append(name)
-    return data_near_end, plugin_hard_order, standard_ne, my_ne, data_patterns
+    return data_near_end, data_patterns
 
 
 def absent_predicates(data_hard, plugin_hard_lower, removed, pack_root):
@@ -301,9 +291,6 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     custom_data_set = set(custom_data_list) - replaced_dests
 
     report(0.40, "Parsing rules")
-    my_order_blocks, _, _ = parse_mlox_rules(
-        [rule_paths.my_rules_file(pack=rule_pack)]
-    )
     yml_index = plugin_index(parse_plugin_order_yml(rule_paths.plugin_order_file()))
     yaml_order = parse_data_rules_yaml(rule_paths.data_rules_file())
 
@@ -311,14 +298,8 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     for p in sorted(custom_data_set):
         if p not in all_data:
             all_data.append(p)
-    all_plugins = list(base_plugins_list)
-    for p in sorted(custom_plugins_set):
-        if p.lower() not in base_plugins_set:
-            all_plugins.append(p)
 
-    data_near_end, plugin_hard_order, standard_ne, my_ne, data_patterns = (
-        hard_nearend(rule_pack, all_data, all_plugins)
-    )
+    data_near_end, data_patterns = data_hard_rules(rule_pack, all_data)
     near_end_set = set(data_near_end)
     data_rules_blocks = expand_data_rule_blocks(data_patterns, all_data)
 
@@ -331,9 +312,11 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         data_rules_blocks,
         data_near_end,
     )
-    sorted_plugins, plugin_forced = sort_plugins(
-        all_plugins, base_plugins_set, yml_index, my_order_blocks, standard_ne, my_ne
+    data_warnings = run_log.pop_warnings()
+    sorted_plugins, plugin_hard_order = mlox_sort.plugin_sort(
+        rule_pack, base_plugins_list, custom_plugins_list, yml_index
     )
+    plugin_forced = {}
     data_forced = build_data_before_anchors(
         data_rules_blocks, custom_data_set, base_data_set
     )
@@ -416,13 +399,13 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
             continue
         if plugin not in custom_plugins_set and not hard:
             continue
-        if hard and last_plugin is not None:
-            anchor = ("after", last_plugin)
-        else:
-            anchor = get_anchor(
-                plugin, sorted_plugins, base_plugins_set, is_plugin=True,
-                forced=plugin_forced, unavailable=plugin_absent,
-            )
+        # mlox already placed every entry; anchor to its nearest surviving base
+        # neighbour in the mlox order (a relocated base entry is absent, so the
+        # walk skips it). No forced tail pin: [NearEnd] is a bias under mlox.
+        anchor = get_anchor(
+            plugin, sorted_plugins, base_plugins_set, is_plugin=True,
+            forced=plugin_forced, unavailable=plugin_absent,
+        )
         if anchor:
             kind, target = anchor
             if target in replace_map:
@@ -514,6 +497,7 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         stats=stats,
         data_hard=set(data_hard),
         plugin_hard=set(plugin_hard_lower),
+        warnings=data_warnings,
         remove_data=list(remove_data_rel),
         remove_content=list(plugin_relocate),
         list_name=pack_name,
@@ -522,13 +506,13 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
 
 def moved_base_entries(rule_pack, base_data, base_content, base_plugins,
                        custom_data, custom_plugins):
-    """Base entries a hard [NearEnd] relocates to the tail: path/name -> rule file.
+    """Base entries the sort relocates: path/name -> rule file.
 
     MOVED means the generator strips the entry from its base position AND
-    re-inserts it into the final order; an owner-disabled entry the order does
-    not restore stays OFF. With a surviving tail anchor every hard base entry
-    is re-inserted unconditionally, so the cheap path mirrors the generator's
-    own relocation decision; without an anchor the full simulation decides.
+    re-inserts it into the final order. A plugin is relocated when the mlox
+    order moves it out of the base skeleton's relative order; a data path when
+    a hard [NearEnd] pins it to the tail. An owner-disabled entry the order does
+    not restore stays OFF.
     Returns ({abs path: file name}, {lower plugin name: file name}).
     """
     if not base_data and not base_content:
@@ -549,10 +533,12 @@ def moved_base_entries(rule_pack, base_data, base_content, base_plugins,
     for p in sorted(set(custom_plugins)):
         if p.lower() not in base_plugins_set:
             all_plugins.append(p)
-    data_near_end, plugin_hard_order, _std, _my, _patterns = hard_nearend(
-        rule_pack, all_data, all_plugins
-    )
+    data_near_end, _patterns = data_hard_rules(rule_pack, all_data)
     data_hard = set(data_near_end)
+    yml_index = plugin_index(parse_plugin_order_yml(rule_paths.plugin_order_file()))
+    _sorted_plugins, plugin_hard_order = mlox_sort.plugin_sort(
+        rule_pack, list(base_plugins), list(custom_plugins), yml_index
+    )
     plugin_hard_lower = {n.lower() for n in plugin_hard_order}
 
     toml_path = getattr(config, "TOML_PATH", "") or ""
@@ -565,25 +551,22 @@ def moved_base_entries(rule_pack, base_data, base_content, base_plugins,
         data_hard, plugin_hard_lower, removed, pack_root
     )
     last_base = tail_anchor(base_data_list, base_data_set, data_absent)
-    last_plugin = tail_anchor(
-        base_plugins, base_plugins_set, plugin_absent, lower=True
-    )
 
-    sim_data = sim_plugins = None
-    if last_base is None or last_plugin is None:
+    sim_data = None
+    if last_base is None:
         result = simulate_order(
             rule_pack, replace_map, list(base_plugins), list(base_data),
             list(custom_plugins), list(custom_data), list(base_content),
         )
-        sim_data, sim_plugins = set(result.sim_data), set(result.sim_plugins)
+        sim_data = set(result.sim_data)
     moved_data = {
         p for p in base_data_list
         if p in data_hard and (last_base is not None or p in sim_data)
     }
+    # mlox relocates exactly the moved set; an owner-disabled entry it keeps in
+    # place is not in the moved set and stays OFF.
     moved_plugins = {
-        n.lower() for n in base_content
-        if n.lower() in plugin_hard_lower
-        and (last_plugin is not None or n in sim_plugins)
+        n.lower() for n in base_content if n.lower() in plugin_hard_lower
     }
     # Attribute each moved entry to the individual rule file that names it.
     data_files = {}

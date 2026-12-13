@@ -35,6 +35,7 @@ from momw_integrator import (
     custom_scan,
     discovery,
     model,
+    mlox_cli,
     pack_store,
     pending_rules,
     pipeline,
@@ -107,6 +108,7 @@ class App:
         self._pulling = False
         self._net_available = True
         self._auto_checked = False
+        self._startup_done = False
         self._version_state = {}
         self._catalog_gen = 0
         self._catalog_stage = "idle"
@@ -192,6 +194,7 @@ class App:
         # No disk work here: only settings and state were read.
         self.goto("paths" if not self.settings.ready() else "packs")
         GLib.idle_add(self._auto_update_check)
+        GLib.idle_add(self._mark_startup_done)
 
     # ---------- progress ----------
 
@@ -1205,6 +1208,9 @@ class App:
             if name:
                 label += " (%s)" % self.pack_title(name)
         self.hb.set_subtitle("Step %d of %d - %s" % (idx, len(STEPS), label))
+        if key == "paths":
+            self.refresh_rules_status()
+            self.check_mlox_update()
         if key == "packs":
             self.ensure_packs()
         if key == "mods":
@@ -1330,17 +1336,73 @@ class App:
         self.refresh_rules_status()
 
     def refresh_rules_status(self):
-        st = rule_paths.status(pack=self.current_list())
-        self.screens["mods"].set_rules_ready(st["ready"], st["missing"])
+        st = rule_paths.status(pack=self.current_list(), on_mlox=self._mlox_probed)
+        self._mlox_pending = st["mlox"]["state"] == "pending"
+        self.screens["mods"].set_rules_ready(
+            st["ready"], st["missing"], st.get("mlox")
+        )
         return st
+
+    def _mlox_probed(self, _result):
+        # Only a pending probe owes a re-refresh; a cache hit must not
+        # schedule another one (idle loop).
+        if getattr(self, "_mlox_pending", False):
+            self._mlox_pending = False
+            GLib.idle_add(self._refresh_rules_idle)
+
+    def _refresh_rules_idle(self):
+        # idle_add re-arms any callback that does not return False;
+        # refresh_rules_status returns the status dict (owner 12-13 hang).
+        self.refresh_rules_status()
+        return False
+
+    def _mark_startup_done(self):
+        self._startup_done = True
+        return False
+
+    def check_mlox_update(self):
+        """Once per process: ask upstream whether a newer mlox release exists.
+
+        Triggered only when the Paths screen opens AFTER startup, never on the
+        boot navigation: the event-route gates boot the App offline (sometimes
+        with empty settings, landing on Paths) and assert zero network calls.
+        The answer only renames/re-arms the Download MLOX button; an offline
+        or drifted response claims nothing (update_available stays None).
+        """
+        if not getattr(self, "_startup_done", False):
+            return
+        if getattr(self, "_mlox_update_checked", False):
+            return
+        if not getattr(self, "_net_available", True):
+            return
+        self._mlox_update_checked = True
+
+        def work():
+            mlox_cli.fetch_latest()
+            GLib.idle_add(self._mlox_update_ready)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _mlox_update_ready(self):
+        self.screens["paths"].refresh_rule_state()
+        return False
+
+    def _net_idle_guard(self):
+        """Shared precondition for the network jobs: online and not busy.
+
+        Says the reason and returns False when the job must not start.
+        """
+        if not getattr(self, "_net_available", True):
+            self.say(OFF_TIP, "warn")
+            return False
+        if self.is_busy():
+            self.say("Busy - wait for the current task to finish.")
+            return False
+        return True
 
     def pull_rules(self, group):
         """Download one rule group in a worker thread, driving the progress bar."""
-        if not getattr(self, "_net_available", True):
-            self.say(OFF_TIP, "warn")
-            return
-        if self.is_busy():
-            self.say("Busy - wait for the current task to finish.")
+        if not self._net_idle_guard():
             return
         key = "mlox_dir" if group == "mlox" else "order_dir"
         dest = self.screens["paths"].rows[key].value()
@@ -1370,6 +1432,55 @@ class App:
                 GLib.idle_add(self._pull_done, group, ok, results)
 
         threading.Thread(target=work, daemon=True).start()
+
+    def download_mlox(self):
+        """Install the mlox CLI in a worker thread (variant A, owner 12-13).
+
+        The binary lands in ~/.local/bin (no path dialog, owner decision
+        12-13); detection and the Sort gate re-probe afterwards.
+        """
+        if not self._net_idle_guard():
+            return
+        self._pulling = True
+        self._gate_nav(False)
+        self.busy(True)
+        self._job_note("Downloading MLOX 1.1.5", 0.0)
+
+        def report(done, total):
+            # A queued progress note must not outlive the download: once _pulling
+            # is False the finish message owns the surfaces (owner 12-13 hang).
+            if not getattr(self, "_pulling", False):
+                return False
+            GLib.idle_add(
+                self._job_note,
+                "Downloading MLOX (%d/%d MB)" % (done >> 20, total >> 20),
+                done / total if total else 0.0,
+            )
+
+        def work():
+            path, error = "", "download did not complete"
+            try:
+                path, error = mlox_cli.download(progress=report)
+            finally:
+                GLib.idle_add(self._download_mlox_done, path, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _download_mlox_done(self, path, error):
+        self._pulling = False
+        self._gate_nav(True)
+        self.busy(False)
+        # The download note lives in the background header label too; clear it
+        # so "Downloading MLOX (93/93 MB)" cannot linger after the finish.
+        self._catalog_say("")
+        if path:
+            self._finish_progress("MLOX installed and verified: " + path)
+        else:
+            # The Download button stays active: clicking it again is the Retry.
+            self._finish_progress("MLOX download failed: " + error, "error")
+        self.screens["paths"].refresh_rule_state()
+        self.refresh_rules_status()
+        return False
 
     def is_busy(self):
         return (
@@ -1414,7 +1525,10 @@ class App:
                 " %d [NearEnd] entry(ies) are base paths and cannot be moved "
                 "by insert blocks." % len(stuck)
             )
-        self._finish_progress(note)
+        warnings = getattr(result, "warnings", []) or []
+        if warnings:
+            note += " " + " ".join(warnings)
+        self._finish_progress(note, "warn" if warnings else "")
         on_done(result)
         return False
 

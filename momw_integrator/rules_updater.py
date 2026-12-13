@@ -48,11 +48,7 @@ def _fetch(name, url, dest):
         tmp.replace(dest / name)
         return (name, True, "%d bytes" % len(raw))
     except (OSError, ValueError, urllib.error.URLError) as exc:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+        momw_api.discard_partial(tmp)
         return (name, False, momw_api.brief_error(exc))
 
 

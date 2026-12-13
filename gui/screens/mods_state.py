@@ -481,7 +481,10 @@ class ModsState:
         # Display-only remap overlay (brief 56): the tree shows the new folder
         # for a re-pointed base path. validate_rules above stays on the clean
         # paths so the removeData old rule keeps resolving against the base.
-        display_paths = paths if custom else base_remap.overlay(paths, m.get("name"))
+        display_paths = (
+            paths if custom
+            else base_remap.overlay(paths, m.get("name"), remap=m.get("base_remap"))
+        )
         tree = build_display_tree(
             display_paths, self.app.root_dir, custom=custom, extra_rules=extra_rules
         )

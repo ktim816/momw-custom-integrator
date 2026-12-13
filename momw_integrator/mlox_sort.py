@@ -2,11 +2,14 @@
 
 mlox reads a ``./mlox`` repository relative to its cwd and a ``-f`` input
 list. The real rule files are never modified: the repository is built from
-COPIES. Shared base/user are copied as-is; the pack's individual rule files
-are concatenated into mlox_my_rules.txt in REVERSE dialog order, because mlox
-keeps the FIRST matching rule (my_rules > user > base) while the dialog's
-model is "later files override earlier". A lowest-priority [Order] block
-encoding the seed order is appended to the base copy so mlox preserves the
+COPIES. Shared base/user are copied as-is ([NearEnd] keeps its standard bias
+meaning); the pack's individual rule files are concatenated into
+mlox_my_rules.txt in REVERSE dialog order, because mlox keeps the FIRST
+matching rule (my_rules > user > base) while the dialog's model is "later
+files override earlier". Their [NearEnd] blocks are STRIPPED: the generator
+owns the absolute-tail pull for individual rules (owner 12-13), mlox must
+not also bias those entries. A lowest-priority [Order] block encoding the
+seed order is appended to the base copy so mlox preserves the
 plugin-order.yml positions wherever the real rules are silent.
 
 mlox only understands .esp/.esm. Every other extension (.omwaddon,
@@ -94,6 +97,24 @@ def map_rule_text(text, subs):
     for src, dst in subs.items():
         text = re.sub(re.escape(src) + r"\b", dst, text, flags=re.IGNORECASE)
     return text
+
+
+def strip_nearend(text):
+    """Drop [NearEnd] directive blocks from an individual rule copy.
+
+    Section tracking mirrors parse_mlox_rules: a '[' line opens a directive,
+    comments never reset it. Only individual copies are stripped; shared
+    base/user keep [NearEnd] as the standard mlox bias.
+    """
+    out = []
+    directive = None
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped.startswith("["):
+            directive = stripped[1:].split("]")[0].strip().lower()
+        if directive != "nearend":
+            out.append(line)
+    return "".join(out)
 
 
 def slot_for(base_yml, y):
@@ -192,13 +213,14 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
     )
 
     # Individual pack files, reversed dialog order -> mlox first-wins preserves
-    # the dialog's "later overrides".
+    # the dialog's "later overrides". [NearEnd] is stripped: the generator
+    # pulls those entries to the absolute tail itself (owner 12-13).
     individual = [
         n for n in rule_paths.ordered_names(directory, rule_pack)
         if n not in rule_paths.SHARED_RULE_NAMES
     ]
     chunks = [
-        map_rule_text(read_src(directory / rule_pack / n), subs)
+        map_rule_text(strip_nearend(read_src(directory / rule_pack / n)), subs)
         for n in reversed(individual)
     ]
     (repo / rule_paths.MY_RULES_NAME).write_text("\n".join(chunks), encoding="utf-8")
@@ -268,45 +290,32 @@ def mlox_order(repo):
     return [repo.reverse.get(n.lower(), n) for n in mapped]
 
 
-def moved_base_plugins(base_plugins, sorted_plugins):
-    """Base entries the mlox order relocated relative to the base skeleton.
-
-    A base entry keeps its place when it belongs to the longest increasing
-    subsequence of base ranks in the mlox order; every other base entry must be
-    removed (removeContent) and re-inserted at its mlox position. Returns the
-    moved entries in mlox order, original case.
-    """
-    base_lower = {b.lower() for b in base_plugins}
-    rank = {b.lower(): i for i, b in enumerate(base_plugins)}
-    actual = [p for p in sorted_plugins if p.lower() in base_lower]
-    seq = [rank[p.lower()] for p in actual]
-    n = len(seq)
-    dp = [1] * n
-    parent = [-1] * n
-    for i in range(n):
-        for j in range(i):
-            if seq[j] < seq[i] and dp[j] + 1 > dp[i]:
-                dp[i] = dp[j] + 1
-                parent[i] = j
-    kept = set()
-    if n:
-        end = max(range(n), key=lambda i: dp[i])
-        while end != -1:
-            kept.add(actual[end].lower())
-            end = parent[end]
-    return [p for p in actual if p.lower() not in kept]
-
-
 def plugin_sort(rule_pack, base_plugins, custom_plugins, yml_index, mlox=None):
-    """Sort plugins through the mlox CLI; return (sorted_plugins, moved_base).
+    """Sort plugins through the mlox CLI; return (sorted_plugins, hard_order).
 
-    Builds the temp repository, runs mlox, maps the result back and derives the
-    relocated base entries. The repository is always cleaned up.
+    Builds the temp repository (individual [NearEnd] stripped), runs mlox,
+    maps the result back, then pulls the hard [NearEnd] entries to the
+    absolute tail in rule-file order (owner 12-13). hard_order names every
+    matched entry, base and custom, in rule order; the caller derives the
+    base relocation set from it. The repository is always cleaned up.
     """
+    from .mlox_rules import plugin_hard_order
+
+    base = [p for p in base_plugins if map_plugin_name(p) is not None]
+    custom = [p for p in custom_plugins if map_plugin_name(p) is not None]
+    base_lower = {b.lower() for b in base}
+    all_plugins = base + [p for p in custom if p.lower() not in base_lower]
+    hard_order = plugin_hard_order(
+        rule_paths.plugin_rule_files(mlox=mlox, pack=rule_pack), all_plugins
+    )
     repo = build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
                             mlox=mlox)
     try:
-        sorted_plugins = mlox_order(repo)
+        order = mlox_order(repo)
     finally:
         repo.cleanup()
-    return sorted_plugins, moved_base_plugins(base_plugins, sorted_plugins)
+    hard_lower = {n.lower() for n in hard_order}
+    present = {n.lower() for n in order}
+    sorted_plugins = [p for p in order if p.lower() not in hard_lower]
+    sorted_plugins += [p for p in hard_order if p.lower() in present]
+    return sorted_plugins, hard_order

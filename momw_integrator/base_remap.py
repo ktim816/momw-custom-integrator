@@ -10,13 +10,12 @@ validation, so the removeData old rule keeps resolving against the clean base.
 """
 
 import json
-from pathlib import Path
 
 
 def _file(pack):
-    from . import config
+    from .pack_store import pack_path
 
-    return Path(config.STATE_FILE).parent / "base-remap" / ("%s.json" % pack)
+    return pack_path(pack, "base-remap")
 
 
 def load(pack):

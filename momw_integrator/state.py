@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 
+from . import pack_store
 from .config import STATE_FILE
 from .custom_scan import PLUGIN_EXT, RULES_VERSION
 from .text import abs_from_root, expand_home
@@ -87,7 +88,9 @@ class CustomState:
 
     def _load_off(self, raw=None):
         if self._active_pack:
-            off_file = self.path.parent / "custom-off" / ("%s.json" % self._active_pack)
+            off_file = pack_store.pack_path(
+                self._active_pack, "custom-off", root=self.path.parent
+            )
             if off_file.is_file():
                 try:
                     raw = json.loads(off_file.read_text("utf-8"))
@@ -116,7 +119,7 @@ class CustomState:
     def flush(self, _is_path=None):
         """Write the scan cache to state.json; off goes per-pack.
 
-        state.json is solely CustomState-owned (Pending lives in pending/<pack>.json), so
+        state.json is solely CustomState-owned (Pending lives in packs/<pack>/pending.json), so
         this writes the payload directly — a staged toggle never rewrites the cache,
         and any legacy known_*/pending keys are dropped on the first flush.
         """
@@ -126,7 +129,9 @@ class CustomState:
             "custom_cache": self.cache,
         }
         if self._active_pack:
-            off_file = self.path.parent / "custom-off" / ("%s.json" % self._active_pack)
+            off_file = pack_store.pack_path(
+                self._active_pack, "custom-off", root=self.path.parent
+            )
             off_file.parent.mkdir(parents=True, exist_ok=True)
             off_tmp = Path(str(off_file) + ".tmp")
             off_tmp.write_text(

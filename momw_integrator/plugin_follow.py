@@ -29,14 +29,11 @@ def set_active_list(name):
 
 
 def _scoped(legacy_name):
-    from . import config
+    from . import config, pack_store
 
-    base = Path(config.STATE_FILE).parent
     if not _ACTIVE:
-        return base / legacy_name
-    folder = base / legacy_name[:-5]
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder / ("%s.json" % _ACTIVE)
+        return Path(config.STATE_FILE).parent / legacy_name
+    return pack_store.pack_path(_ACTIVE, legacy_name[:-5])
 
 
 def _registry_file():

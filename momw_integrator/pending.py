@@ -1,8 +1,8 @@
 """Session-scoped edits to base blacklists and custom enable state.
 
-Staging persists per pack under pending/<pack>.json: one pack's flush or clear
-never touches another pack's slot, so unapplied edits survive a pack switch.
-The legacy single-slot pending.json migrates once into its pack's file.
+Staging persists per pack under packs/<pack>/pending.json: one pack's flush or
+clear never touches another pack's slot, so unapplied edits survive a pack
+switch. The legacy single-slot pending.json migrates once into its pack's file.
 
 For every kind, "add" means "put into the disabled set" and "drop" means "take
 out of it". removeData is prefix-based, so enabling a folder must drop the
@@ -20,10 +20,10 @@ be forgotten without touching the others or the files on disk.
 import json
 from pathlib import Path
 
+from . import pack_store
 from .config import APP_STATE_DIR
 
 PENDING_FILE = APP_STATE_DIR / "pending.json"  # legacy single slot, migrated once
-PENDING_DIR = APP_STATE_DIR / "pending"
 from .display_tree import TRANSPARENT
 from .text import norm_key, normalize_path_part
 
@@ -107,7 +107,7 @@ class PendingEdits:
         """Per-pack slot; the empty selection keeps the legacy shared file."""
         if not self.pack:
             return PENDING_FILE
-        return PENDING_DIR / ("%s.json" % self.pack)
+        return pack_store.pack_path(self.pack, "pending")
 
     def _read(self):
         path = self._file()

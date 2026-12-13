@@ -293,6 +293,28 @@ def popover_box():
     return box
 
 
+def popover_list_provider():
+    """Row height for a popover checkbox list, matched to the burger-menu
+    reference (owner 12-14): probe a ModelButton's theme min-height and apply it
+    to rows carrying the `folder-row` class. Horizontal padding stays 0 so the
+    checkboxes align with the search entry's left edge; the separator row
+    carries no class and keeps its own padded margin."""
+    probe = Gtk.Popover()
+    ref = Gtk.ModelButton(label="reference")
+    probe.add(ref)
+    min_height = ref.get_style_context().get_property(
+        "min-height", Gtk.StateFlags.NORMAL
+    )
+    provider = Gtk.CssProvider()
+    # Zero the theme's left margin on the check indicator node so the square
+    # starts at the row's left edge, flush with the search entry (owner 12-14).
+    provider.load_from_data(
+        (".folder-row { min-height: %dpx; }"
+         ".folder-row check { margin-left: 0; }" % min_height).encode()
+    )
+    return provider
+
+
 def _separator_probes():
     """Fresh unshown widgets carrying the theme's RAW popover and menu
     separator colours: a standalone Gtk.StyleContext resolves no theme, the

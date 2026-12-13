@@ -442,6 +442,10 @@ class _SwitchDialog(Gtk.Dialog):
         self._reset_btn.set_sensitive(True)
         self._sync_run()
 
+    def _sync_run(self):
+        """Run is blocked only while the flag catalog is unresolved."""
+        self._run_btn.set_sensitive(not self._pending)
+
     def _fail(self, reason, retryable=False):
         """Stay on the loading page with a reason; Retry only for a
         missing/unreadable binary. Reset and Run stay blocked unresolved."""
@@ -674,11 +678,6 @@ class UmoFlagsDialog(_SwitchDialog):
         for comp in self._folder_comps.values():
             if comp is not keep and comp.popover.get_visible():
                 comp.popover.popdown()
-
-    def _sync_run(self):
-        """Run is blocked only while the flag catalog is unresolved; checkbox
-        selection cannot produce an unknown folder (owner 12-14)."""
-        self._run_btn.set_sensitive(not self._pending)
 
     def _changed(self, *_):
         if self._updating:

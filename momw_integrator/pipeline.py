@@ -15,7 +15,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from . import baseline as baseline_store
-from . import discovery, model, mlox_sort, rule_paths
+from . import discovery, model, mlox_sort, rule_paths, run_log
 from .anchors import get_anchor
 from .config import OPENMW_CFG_PATH
 from .custom_scan import scan_incremental
@@ -58,6 +58,7 @@ class SortResult:
     stats: dict = field(default_factory=dict)
     data_hard: set = field(default_factory=set)
     plugin_hard: set = field(default_factory=set)
+    warnings: list = field(default_factory=list)
     # Generator inputs carried for the WYSIWYG preview (brief 43): the TOML tab
     # regenerates result.toml with the selected indent through the SAME
     # build_toml call, so it needs exactly what the first call received.
@@ -311,6 +312,7 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         data_rules_blocks,
         data_near_end,
     )
+    data_warnings = run_log.pop_warnings()
     sorted_plugins, plugin_hard_order = mlox_sort.plugin_sort(
         rule_pack, base_plugins_list, custom_plugins_list, yml_index
     )
@@ -495,6 +497,7 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         stats=stats,
         data_hard=set(data_hard),
         plugin_hard=set(plugin_hard_lower),
+        warnings=data_warnings,
         remove_data=list(remove_data_rel),
         remove_content=list(plugin_relocate),
         list_name=pack_name,

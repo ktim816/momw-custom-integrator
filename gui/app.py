@@ -1518,7 +1518,10 @@ class App:
                 " %d [NearEnd] entry(ies) are base paths and cannot be moved "
                 "by insert blocks." % len(stuck)
             )
-        self._finish_progress(note)
+        warnings = getattr(result, "warnings", []) or []
+        if warnings:
+            note += " " + " ".join(warnings)
+        self._finish_progress(note, "warn" if warnings else "")
         on_done(result)
         return False
 

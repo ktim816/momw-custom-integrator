@@ -280,8 +280,15 @@ def apply_scan(cl, result, model=None, active_name=None):
     cl.flush()
     merged = False
     if model and model.get("name") == active_name:
-        merged_homes = dict(model["plugin_homes"])
-        merged_homes.update(homes)
+        # Union, never replace: a plugin shipped by a pack folder AND a custom
+        # option must keep every home, or follow judges it unreachable and
+        # stages a phantom disable on the first scan merge.
+        merged_homes = {k: list(v) for k, v in model["plugin_homes"].items()}
+        for raw, dirs in homes.items():
+            places = merged_homes.setdefault(raw, [])
+            for d in dirs:
+                if d not in places:
+                    places.append(d)
         model["plugin_homes"] = merged_homes
         merged = True
     if changed:

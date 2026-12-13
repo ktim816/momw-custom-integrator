@@ -1867,11 +1867,14 @@ class App:
             merged, note = custom_scan.apply_scan(
                 self.custom_lists, payload, self.model, self.current_list()
             )
+            # Rebuild before follow: reachability must be judged against the
+            # fresh path lists, not the pre-scan model whose custom_paths still
+            # miss every scanned folder on a cold cache.
+            self._build_model()
             if merged:
                 # Base homes only arrive now; bring their plugins along at once.
                 self.follow_path_blocks("remove_data", False, patch=False)
                 self.screens["mods"].refresh_pending()
-            self._build_model()
             self.screens["packs"].set_index_status(self.custom_summary())
             screen = self.screens["mods"]
             fresh_n = len(getattr(screen, "fresh_paths", ()) or ())

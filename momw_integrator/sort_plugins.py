@@ -3,6 +3,7 @@
 from collections import defaultdict
 
 from .mlox_rules import resolve_pattern
+from .mlox_sort import slot_for
 
 
 def sort_plugins(
@@ -33,13 +34,6 @@ def sort_plugins(
     base_yml = [yml_index.get(b.lower()) for b in skeleton]
     base_pos = {b.lower(): i for i, b in enumerate(skeleton)}
 
-    def slot_for(y):
-        slot = 0
-        for pos, by in enumerate(base_yml):
-            if by is not None and by < y:
-                slot = pos + 1
-        return slot
-
     after_slots = defaultdict(list)  # s: emit after skeleton[s-1]
     before_slots = defaultdict(list)  # i: emit before skeleton[i]
     end_queue = []
@@ -49,7 +43,7 @@ def sort_plugins(
     for p in sorted(customs, key=lambda p: (yml_index.get(p.lower(), 10**9), p)):
         y = yml_index.get(p.lower())
         if y is not None:
-            s = slot_for(y)
+            s = slot_for(base_yml, y)
             after_slots[s].append(p)
             loc[p.lower()] = ("after", s)
         else:

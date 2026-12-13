@@ -263,7 +263,7 @@ class RuleOrderDialog(Gtk.Dialog):
                 "mlox_base.txt and mlox_user.txt are shared by all packs; each "
                 "installed pack's mlox_my_rules.txt and mlox_*.d.txt belong to "
                 "that pack and live in its subfolder. The Plugin rules tab is "
-                "applied by the mlox CLI, the Data path rules tab by the app.",
+                "applied by the MLOX CLI, the Data path rules tab by the app.",
                 wrap=True,
             ),
             False,
@@ -295,11 +295,11 @@ class RuleOrderDialog(Gtk.Dialog):
             data_defaults[pack] = sorted(d_names)
 
         self.plugin_block = _OrderBlock(
-            "Plugin load-order rules, applied by the mlox CLI. Later files "
-            "override earlier ones: pack files are fed to mlox in reverse dialog "
-            "order (mlox keeps the first matching rule). mlox reads shared rules "
+            "Plugin load-order rules, applied by the MLOX CLI. Later files "
+            "override earlier ones: pack files are fed to MLOX in reverse dialog "
+            "order (MLOX keeps the first matching rule). MLOX reads shared rules "
             "as user then base, so their relative order here has no effect. "
-            "[NearEnd] biases a plugin toward the end of the order (standard mlox "
+            "[NearEnd] biases a plugin toward the end of the order (standard MLOX "
             "meaning); it is not an absolute end.",
             shared,
             plugin_groups,

@@ -33,7 +33,7 @@ PULL_SEEDS_TIP = (
     "Download and overwrite plugin-order.yml and data-path-order.yml in this folder."
 )
 DOWNLOAD_MLOX_TIP = (
-    "Download mlox 1.1.5 (~97 MB) from the upstream GitHub release, verify its "
+    "Download MLOX 1.1.5 (~97 MB) from the upstream GitHub release, verify its "
     "sha256 and install it into ~/.local/bin. The binary is not bundled with "
     "the app; Sort needs it to order plugins."
 )
@@ -307,15 +307,15 @@ class PathsScreen(Gtk.Box):
         # status line under the bar (owner 12-13).
         state_note = ""
         if mx["state"] == "ok":
-            state_note = "mlox %s found" % mx["version"]
+            state_note = "MLOX %s found" % mx["version"]
         elif mx["state"] == "not_executable":
-            state_note = "mlox found but NOT executable - run chmod +x on it"
+            state_note = "MLOX found but NOT executable - run chmod +x on it"
         elif mx["state"] == "old":
-            state_note = "mlox %s is too old (need 1.1.5+)" % mx["version"]
+            state_note = "MLOX %s is too old (need 1.1.5+)" % mx["version"]
         elif mx["state"] == "error":
-            state_note = "mlox probe failed: " + mx["detail"]
+            state_note = "MLOX probe failed: " + mx["detail"]
         elif mx["state"] == "pending":
-            state_note = "checking mlox version..."
+            state_note = "checking MLOX version..."
         tip = DOWNLOAD_MLOX_TIP
         if state_note:
             tip += "\n" + state_note
@@ -326,7 +326,11 @@ class PathsScreen(Gtk.Box):
         )
         self.download_mlox_btn.set_sensitive(
             self._nav_enabled and self._net_enabled
-            and (mx["state"] != "ok" or bool(update))
+        )
+        # Installed and current: no download/update needed, hide the button
+        # (owner 12-13) rather than leave a blocked button in the bar.
+        self.download_mlox_btn.set_visible(
+            mx["state"] != "ok" or bool(update)
         )
         problems = []
         if not files_ok:

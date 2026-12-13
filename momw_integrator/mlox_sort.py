@@ -240,7 +240,7 @@ def run_mlox(repo):
 
     exe = mlox_cli.detect()
     if not exe:
-        raise ValueError("mlox CLI not found: install it on step 1 (Download MLOX)")
+        raise ValueError("MLOX CLI not found: install it on step 1 (Download MLOX)")
     argv = sandbox.host_command([exe, "-n", "--local", "-f", repo.input_path])
     proc = subprocess.run(
         argv, cwd=repo.tmp, capture_output=True, text=True, timeout=180
@@ -258,12 +258,12 @@ def mlox_order(repo):
     mapped = parse_output(stdout)
     errors = [l.strip() for l in stdout.splitlines() if "ERROR" in l]
     if errors:
-        raise ValueError("mlox reported an error: " + errors[0])
+        raise ValueError("MLOX reported an error: " + errors[0])
     if not mapped:
-        raise ValueError("mlox produced no load order (parse of base rules failed?)")
+        raise ValueError("MLOX produced no load order (parse of base rules failed?)")
     if len(mapped) != len(repo.seed):
         raise ValueError(
-            "mlox result length %d != input length %d" % (len(mapped), len(repo.seed))
+            "MLOX result length %d != input length %d" % (len(mapped), len(repo.seed))
         )
     return [repo.reverse.get(n.lower(), n) for n in mapped]
 

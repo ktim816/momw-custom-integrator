@@ -363,17 +363,17 @@ class ModsScreen(ModsView, Gtk.Box):
         mx = getattr(self, "_rules_mlox", None) or {}
         state = mx.get("state", "")
         if state == "missing":
-            return ("mlox not found: press Download MLOX on step 1, or install "
+            return ("MLOX not found: press Download MLOX on step 1, or install "
                     "mlox_linux into ~/.local/bin.")
         if state == "not_executable":
-            return "mlox is not executable - run chmod +x on it (step 1)."
+            return "MLOX is not executable - run chmod +x on it (step 1)."
         if state == "old":
-            return ("mlox %s is too old (need 1.1.5+): press Download MLOX on "
+            return ("MLOX %s is too old (need 1.1.5+): press Download MLOX on "
                     "step 1 to update." % mx.get("version", "?"))
         if state == "error":
-            return "mlox probe failed: %s" % mx.get("detail", "unknown reason")
+            return "MLOX probe failed: %s" % mx.get("detail", "unknown reason")
         if state == "pending":
-            return "Checking the mlox version..."
+            return "Checking the MLOX version..."
         return ""
 
     def _apply_sort_gate(self):
@@ -1200,7 +1200,7 @@ class ModsScreen(ModsView, Gtk.Box):
     def sort(self, *_):
         if not self._rules_ok:
             self.app.say(
-                "Load mlox rules, MOMW seeds and the mlox CLI on step 1 first."
+                "Load MLOX rules, MOMW seeds and the MLOX CLI on step 1 first."
             )
             return
         if not self.app._require_sync("Sort"):

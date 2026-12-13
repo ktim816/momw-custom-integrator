@@ -103,7 +103,7 @@ TIPS = {
     "folder that already exists - the app never moves an existing cache.",
     "mlox": "Rule folder. mlox_*.txt are plugin rules, mlox_*.d.txt are data path "
     "rules. [NearEnd] in every mlox_*.d.txt means the absolute end of the data "
-    "path order. Plugin rules are applied by the mlox CLI, where [NearEnd] "
+    "path order. Plugin rules are applied by the MLOX CLI, where [NearEnd] "
     "biases a plugin toward the end. mlox_base.txt and mlox_user.txt come "
     "from upstream; mlox_my_rules.txt holds your manual rules.",
     "order": "MOMW sorting seeds: plugin-order.yml and data-path-order.yml. They "

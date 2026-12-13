@@ -1444,12 +1444,16 @@ class App:
         self._pulling = True
         self._gate_nav(False)
         self.busy(True)
-        self._job_note("Downloading mlox 1.1.5", 0.0)
+        self._job_note("Downloading MLOX 1.1.5", 0.0)
 
         def report(done, total):
+            # A queued progress note must not outlive the download: once _pulling
+            # is False the finish message owns the surfaces (owner 12-13 hang).
+            if not getattr(self, "_pulling", False):
+                return False
             GLib.idle_add(
                 self._job_note,
-                "Downloading mlox (%d/%d MB)" % (done >> 20, total >> 20),
+                "Downloading MLOX (%d/%d MB)" % (done >> 20, total >> 20),
                 done / total if total else 0.0,
             )
 
@@ -1466,11 +1470,14 @@ class App:
         self._pulling = False
         self._gate_nav(True)
         self.busy(False)
+        # The download note lives in the background header label too; clear it
+        # so "Downloading MLOX (93/93 MB)" cannot linger after the finish.
+        self._catalog_say("")
         if path:
-            self._finish_progress("mlox installed and verified: " + path)
+            self._finish_progress("MLOX installed and verified: " + path)
         else:
             # The Download button stays active: clicking it again is the Retry.
-            self._finish_progress("mlox download failed: " + error, "error")
+            self._finish_progress("MLOX download failed: " + error, "error")
         self.screens["paths"].refresh_rule_state()
         self.refresh_rules_status()
         return False

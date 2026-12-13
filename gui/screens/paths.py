@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from gi.repository import Gtk
+from gi.repository import GLib, Gtk
 
 from gui.fields import FIELDS, TIPS
 from gui.netwatch import OFF_TIP
@@ -15,11 +15,13 @@ from gui.widgets import (
     hbox,
     nav_pair,
     scrolled,
+    set_button_label,
     spacer,
     step_tip,
     vbox,
 )
-from momw_integrator import config, discovery, rule_paths
+from momw_integrator import config, discovery, mlox_cli, rule_paths
+from momw_integrator.theme import C
 from momw_integrator.tools import ToolSet
 
 PULL_MLOX_TIP = (
@@ -29,6 +31,11 @@ PULL_MLOX_TIP = (
 )
 PULL_SEEDS_TIP = (
     "Download and overwrite plugin-order.yml and data-path-order.yml in this folder."
+)
+DOWNLOAD_MLOX_TIP = (
+    "Download mlox 1.1.5 (~97 MB) from the upstream GitHub release, verify its "
+    "sha256 and install it into ~/.local/bin. The binary is not bundled with "
+    "the app; Sort needs it to order plugins."
 )
 
 
@@ -101,7 +108,15 @@ class PathsScreen(Gtk.Box):
             self.autodetect()
 
     def _mlox_bar(self, app):
+        box = vbox(spacing=4)
         bar = hbox(spacing=6)
+        self.download_mlox_btn = button(
+            "Download MLOX",
+            lambda *_: app.download_mlox(),
+            tip=DOWNLOAD_MLOX_TIP,
+            style="suggested-action",
+        )
+        bar.pack_start(self.download_mlox_btn, False, False, 0)
         self.pull_mlox_btn = button(
             "Pull MLOX rules", lambda *_: app.pull_rules("mlox"), tip=PULL_MLOX_TIP
         )
@@ -113,7 +128,8 @@ class PathsScreen(Gtk.Box):
         )
         bar.pack_start(self.order_btn, False, False, 0)
         bar.pack_start(spacer(), True, True, 0)
-        return bar
+        box.pack_start(bar, False, False, 0)
+        return box
 
     def _seed_bar(self, app):
         bar = hbox(spacing=6)
@@ -138,15 +154,17 @@ class PathsScreen(Gtk.Box):
         self._validate()
 
     def set_network_enabled(self, enabled):
-        """The two pull actions need the internet; the reason rides in the
-        tooltip while the network is down."""
+        """The pull/download actions need the internet; the reason rides in
+        the tooltip while the network is down."""
         self._net_enabled = enabled
         for btn, tip in (
             (self.pull_mlox_btn, PULL_MLOX_TIP),
             (self.pull_seeds_btn, PULL_SEEDS_TIP),
+            (self.download_mlox_btn, DOWNLOAD_MLOX_TIP),
         ):
             btn.set_sensitive(enabled and self._nav_enabled)
             btn.set_tooltip_text(tip if enabled else OFF_TIP)
+        self._validate()
 
     def _ensure_dir(self, value):
         try:
@@ -205,6 +223,13 @@ class PathsScreen(Gtk.Box):
     def refresh_rule_state(self):
         self._validate()
 
+    def _mlox_probed(self, _result):
+        # Only a pending probe owes a re-validate; a cache hit must not
+        # schedule another one (idle loop).
+        if getattr(self, "_mlox_pending", False):
+            self._mlox_pending = False
+            GLib.idle_add(self.refresh_rule_state)
+
     def _save_dirs(self):
         s = self.app.settings
         s["mlox_dir"] = self.r_mlox.value()
@@ -254,7 +279,9 @@ class PathsScreen(Gtk.Box):
         mlox = self.r_mlox.value()
         order = self.r_order.value()
         st = rule_paths.status(mlox or None, order or None,
-                               pack=self.app.current_list())
+                               pack=self.app.current_list(),
+                               on_mlox=self._mlox_probed)
+        self._mlox_pending = st["mlox"]["state"] == "pending"
         if mlox:
             # app.packs is empty until step 2 scans the catalog; the census
             # comes from disk so first-run pack seeds are counted too.
@@ -275,21 +302,57 @@ class PathsScreen(Gtk.Box):
             self.r_order.set_note(
                 "both seeds present" if not missing else "missing " + ", ".join(missing)
             )
+        mx = st["mlox"]
+        # The detection state rides in the Download MLOX tooltip; there is no
+        # status line under the bar (owner 12-13).
+        state_note = ""
+        if mx["state"] == "ok":
+            state_note = "mlox %s found" % mx["version"]
+        elif mx["state"] == "not_executable":
+            state_note = "mlox found but NOT executable - run chmod +x on it"
+        elif mx["state"] == "old":
+            state_note = "mlox %s is too old (need 1.1.5+)" % mx["version"]
+        elif mx["state"] == "error":
+            state_note = "mlox probe failed: " + mx["detail"]
+        elif mx["state"] == "pending":
+            state_note = "checking mlox version..."
+        tip = DOWNLOAD_MLOX_TIP
+        if state_note:
+            tip += "\n" + state_note
+        self.download_mlox_btn.set_tooltip_text(tip)
+        update = mlox_cli.update_available(mx.get("version", ""))
+        set_button_label(
+            self.download_mlox_btn, "Update MLOX" if update else "Download MLOX"
+        )
+        self.download_mlox_btn.set_sensitive(
+            self._nav_enabled and self._net_enabled
+            and (mx["state"] != "ok" or bool(update))
+        )
         problems = []
         if not files_ok:
-            problems.append("Both config files must exist.")
+            problems.append(("Both config files must exist.", False))
         if not has_cfg:
-            problems.append("momw-configurator must be inside the tools pack.")
+            problems.append(("momw-configurator must be inside the tools pack.", False))
         if tools.not_executable:
             problems.append(
-                "Some tools lack the executable bit - run chmod +x on them."
+                ("Some tools lack the executable bit - run chmod +x on them.", False)
             )
         md = self.r_mods.value()
         if not md or not Path(md).is_dir():
-            problems.append("Set the mods folder so Install knows where to put packs.")
+            problems.append(
+                ("Set the mods folder so Install knows where to put packs.", False)
+            )
         if st["missing"]:
-            problems.append("Rules missing: " + ", ".join(st["missing"]) + ".")
-        self.hint.set_text(" ".join(problems))
+            problems.append(
+                ("Rules missing: " + ", ".join(st["missing"]) + ".", True)
+            )
+        parts = []
+        for text, warn in problems:
+            esc = GLib.markup_escape_text(text)
+            if warn and C.get("text_warn"):
+                esc = '<span foreground="%s">%s</span>' % (C["text_warn"], esc)
+            parts.append(esc)
+        self.hint.set_markup(" ".join(parts))
         self.next_btn.set_sensitive(self._nav_enabled and files_ok and has_cfg)
 
     def _next(self, *_):

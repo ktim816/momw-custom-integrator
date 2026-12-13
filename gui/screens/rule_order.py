@@ -260,10 +260,10 @@ class RuleOrderDialog(Gtk.Dialog):
         area.pack_start(bold("Applied top to bottom"), False, False, 0)
         area.pack_start(
             dim(
-                "Later files override earlier decisions. mlox_base.txt and "
-                "mlox_user.txt are shared by all packs and always apply first; "
-                "each installed pack's mlox_my_rules.txt and mlox_*.d.txt belong "
-                "to that pack and live in its subfolder.",
+                "mlox_base.txt and mlox_user.txt are shared by all packs; each "
+                "installed pack's mlox_my_rules.txt and mlox_*.d.txt belong to "
+                "that pack and live in its subfolder. The Plugin rules tab is "
+                "applied by the mlox CLI, the Data path rules tab by the app.",
                 wrap=True,
             ),
             False,
@@ -295,19 +295,22 @@ class RuleOrderDialog(Gtk.Dialog):
             data_defaults[pack] = sorted(d_names)
 
         self.plugin_block = _OrderBlock(
-            "Plugin load-order rules. Every individual pack rule file "
-            "(mlox_my_rules.txt and the pack's other mlox_*.txt) treats [NearEnd] "
-            "as the absolute end of the plugin order; shared base/user keep the "
-            "standard mlox meaning.",
+            "Plugin load-order rules, applied by the mlox CLI. Later files "
+            "override earlier ones: pack files are fed to mlox in reverse dialog "
+            "order (mlox keeps the first matching rule). mlox reads shared rules "
+            "as user then base, so their relative order here has no effect. "
+            "[NearEnd] biases a plugin toward the end of the order (standard mlox "
+            "meaning); it is not an absolute end.",
             shared,
             plugin_groups,
             plugin_defaults,
             plugin_tips,
         )
         self.data_block = _OrderBlock(
-            "Data path rules. [Order] accepts full paths and wildcards. [NearEnd] "
-            "works in every mlox_*.d.txt file and means the absolute end of the "
-            "data path order - the same semantics mlox_my_rules.txt has for plugins.",
+            "Data path rules, applied by the app; later files override earlier "
+            "decisions. [Order] accepts full paths and wildcards. [NearEnd] works "
+            "in every mlox_*.d.txt file and means the absolute end of the data "
+            "path order.",
             [],
             data_groups,
             data_defaults,

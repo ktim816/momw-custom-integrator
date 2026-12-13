@@ -139,6 +139,7 @@ class ModsScreen(ModsView, Gtk.Box):
         self._pack_args = None
         self._rules_ok = False
         self._rules_missing = []
+        self._rules_mlox = None
         # Step-3 read state (brief 35): loading until the cfg/TOML read resolves,
         # then ready (main/notice) or failed (reason + Retry). set_pack never
         # overrides loading/failed, so an unresolved read is never a verdict.
@@ -352,10 +353,28 @@ class ModsScreen(ModsView, Gtk.Box):
             self.set_pack(*self._pack_args)
         self._apply_sort_gate()
 
-    def set_rules_ready(self, ok, missing):
+    def set_rules_ready(self, ok, missing, mlox=None):
         self._rules_ok = bool(ok)
         self._rules_missing = list(missing)
+        self._rules_mlox = mlox
         self._apply_sort_gate()
+
+    def _mlox_instruction(self):
+        mx = getattr(self, "_rules_mlox", None) or {}
+        state = mx.get("state", "")
+        if state == "missing":
+            return ("mlox not found: press Download MLOX on step 1, or install "
+                    "mlox_linux into ~/.local/bin.")
+        if state == "not_executable":
+            return "mlox is not executable - run chmod +x on it (step 1)."
+        if state == "old":
+            return ("mlox %s is too old (need 1.1.5+): press Download MLOX on "
+                    "step 1 to update." % mx.get("version", "?"))
+        if state == "error":
+            return "mlox probe failed: %s" % mx.get("detail", "unknown reason")
+        if state == "pending":
+            return "Checking the mlox version..."
+        return ""
 
     def _apply_sort_gate(self):
         ok = self._nav_enabled and self.configured and self._rules_ok
@@ -363,10 +382,15 @@ class ModsScreen(ModsView, Gtk.Box):
         if ok:
             self.sort_btn.set_tooltip_text("Dry-run sort preview")
         elif not self._rules_ok:
-            self.sort_btn.set_tooltip_text(
+            parts = [
                 "Load the rules on step 1 first. Missing: "
                 + ", ".join(self._rules_missing)
-            )
+                + "."
+            ]
+            instruction = self._mlox_instruction()
+            if instruction:
+                parts.append(instruction)
+            self.sort_btn.set_tooltip_text(" ".join(parts))
         else:
             self.sort_btn.set_tooltip_text("Select a configured mod pack first.")
 
@@ -1175,7 +1199,9 @@ class ModsScreen(ModsView, Gtk.Box):
     # ---------- sort ----------
     def sort(self, *_):
         if not self._rules_ok:
-            self.app.say("Load mlox rules and MOMW seeds on step 1 first.")
+            self.app.say(
+                "Load mlox rules, MOMW seeds and the mlox CLI on step 1 first."
+            )
             return
         if not self.app._require_sync("Sort"):
             return

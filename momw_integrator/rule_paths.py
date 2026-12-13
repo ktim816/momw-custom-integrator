@@ -202,8 +202,13 @@ def data_rules_file(order=None):
     return (Path(order) if order else order_dir()) / "data-path-order.yml"
 
 
-def status(mlox=None, order=None, pack=None):
-    """Readiness plus the names still missing, for the Sort tooltip."""
+def status(mlox=None, order=None, pack=None, on_mlox=None):
+    """Readiness plus the names still missing, for the Sort tooltip.
+
+    The mlox CLI is auto-detected (mlox_cli.detect) and probed; there is no
+    path setting (owner decision 12-13). on_mlox switches the probe to its
+    async form: a cold -v run must not freeze the UI thread.
+    """
     present = [f for f in plugin_rule_files(mlox, pack) if f.is_file()]
     data_present = [f for f in data_path_rule_files(mlox, pack) if f.is_file()]
     missing = []
@@ -212,10 +217,20 @@ def status(mlox=None, order=None, pack=None):
     for file in (plugin_order_file(order), data_rules_file(order)):
         if not file.is_file():
             missing.append(file.name)
+    from . import mlox_cli
+
+    exe = mlox_cli.detect()
+    if on_mlox is None:
+        mlox_state = mlox_cli.probe(exe)
+    else:
+        mlox_state = mlox_cli.probe_async(exe, on_mlox)
+    if mlox_state["state"] != "ok":
+        missing.append("mlox CLI")
     return {
         "ready": not missing,
         "missing": missing,
         "optional_missing": [] if data_present else [DATA_GLOB],
         "rule_count": len(present),
         "data_rule_count": len(data_present),
+        "mlox": mlox_state,
     }

@@ -1,4 +1,4 @@
-"""Per-pack state layout: packs/<pack>/ paths and their migration (brief 62).
+"""Per-pack state layout: packs/<pack>/ paths, migration and prune (brief 62).
 
 Every per-pack store lives under packs/<pack>/: the flat registries
 (custom-off, auto-off-plugins, plugin-follow-optout, pending, base-remap) and
@@ -12,8 +12,15 @@ migrates once on first access: rename per file, a file present in both
 locations is an explicit error, empty old directories are removed. A legacy
 unscoped baseline/<pack>.json is never moved and never read: it proves no
 site, so it owes a re-capture (baseline.load keeps refusing it).
+
+A pack-list refresh prunes packs/<pack>/ for packs whose folder is gone from
+disk (owner-accepted risk for a temporarily absent pack). Safeguards: a
+missing or unreadable mods_dir skips the whole pass, the active pack is never
+removed, and rules/<pack>/ plus the order YAML sections are never touched.
 """
 
+import os
+import time
 from pathlib import Path
 
 FLAT_KINDS = (
@@ -106,5 +113,79 @@ def _move(src, dest):
 def _rmdir_empty(directory):
     try:
         directory.rmdir()
+    except OSError:
+        pass
+
+
+PRUNE_LOG = "pack-prune.log"
+
+
+def prune(mods_dir, active):
+    """Remove packs/<pack>/ for packs whose folder is gone from disk.
+
+    Called on a pack-list refresh. A missing or unreadable mods_dir skips the
+    whole pass; the active pack is never removed even when absent. Deletion
+    is file-by-file with the directories last, so a resistant file leaves its
+    directory behind. Returns [(pack, [removed paths relative to the pack
+    dir])]; every pruned pack is appended to pack-prune.log in the state root.
+    rules/<pack>/ and the order YAML sections live outside packs/ and are
+    never touched.
+    """
+    base = Path(mods_dir) if mods_dir else None
+    if base is None or not base.is_dir():
+        return []
+    try:
+        os.listdir(base)
+    except OSError:
+        return []
+    root = packs_root()
+    if not root.is_dir():
+        return []
+    removed = []
+    for directory in sorted(root.iterdir()):
+        if not directory.is_dir():
+            continue
+        pack = directory.name
+        if pack == active or (base / pack).is_dir():
+            continue
+        files = _remove_tree(directory)
+        removed.append((pack, files))
+        _log_prune(pack, files)
+    return removed
+
+
+def _remove_tree(directory):
+    """Unlink every file, then rmdir bottom-up; return the removed files.
+
+    A file or directory that resists deletion is skipped, so its parents stay
+    non-empty and survive: a partial prune never escalates to a forced wipe.
+    """
+    files = []
+    for current, dirs, names in os.walk(directory, topdown=False):
+        for name in names:
+            path = Path(current) / name
+            try:
+                path.unlink()
+            except OSError:
+                continue
+            files.append(str(path.relative_to(directory)))
+        for name in dirs:
+            try:
+                (Path(current) / name).rmdir()
+            except OSError:
+                pass
+    _rmdir_empty(directory)
+    return files
+
+
+def _log_prune(pack, files):
+    line = "%s prune pack=%s files=%s\n" % (
+        time.strftime("%Y-%m-%dT%H:%M:%S"),
+        pack,
+        ",".join(sorted(files)) or "-",
+    )
+    try:
+        with open(state_root() / PRUNE_LOG, "a", encoding="utf-8") as fh:
+            fh.write(line)
     except OSError:
         pass

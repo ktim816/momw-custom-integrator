@@ -35,6 +35,7 @@ from momw_integrator import (
     custom_scan,
     discovery,
     model,
+    pack_store,
     pending_rules,
     pipeline,
     preflight,
@@ -1127,6 +1128,7 @@ class App:
             self.settings.data.get("configured_packs") or [],
         )
         self.settings.save()
+        pack_store.prune(self.mods_dir, self.current_list())
         self._loading = False
         self._mods_loaded = True
         self._gate_nav(True)

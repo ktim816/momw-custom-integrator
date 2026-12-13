@@ -17,12 +17,13 @@ error, never a silent drop.
 
 import os
 import re
+import subprocess
 import tempfile
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import rule_paths
+from . import rule_paths, sandbox
 
 # Extensions mlox understands stay untouched; .omwgame is a master, every
 # other unknown extension is treated as a plugin.
@@ -156,7 +157,10 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
     seed = build_seed_input(base_plugins, custom_plugins, yml_index)
     mapped_seed = [forward[p] for p in seed]
 
-    tmp = tempfile.mkdtemp(prefix="momw-mlox-")
+    # Inside Flatpak the sandbox /tmp is private to the host mlox process, so
+    # the working directory must live under home (sandbox.host_run_dir).
+    work_base = str(sandbox.host_run_dir()) if sandbox.is_flatpak() else None
+    tmp = tempfile.mkdtemp(prefix="momw-mlox-", dir=work_base)
     repo = Path(tmp) / "mlox"
     repo.mkdir()
 
@@ -188,3 +192,107 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
     input_path = Path(tmp) / "list.txt"
     input_path.write_text("\n".join(mapped_seed) + "\n", encoding="utf-8")
     return MloxRepo(tmp, str(input_path), str(repo), seed, forward, reverse)
+
+
+# mlox marks each proposed line with its original number wrapped in marker
+# chars: _001_, *002*, *!003*!, !!004!!, !!!005!!!.
+_LOAD_LINE = re.compile(r"^([*_!]{1,3})\d{3}\1\s+(.+?)\s*$")
+
+
+def parse_output(stdout):
+    """The plugin names from the [New Load Order] section, in order."""
+    order = []
+    inside = False
+    for line in stdout.splitlines():
+        if "[New Load Order]" in line:
+            inside = True
+            continue
+        if "[END PROPOSED LOAD ORDER]" in line:
+            break
+        if inside:
+            m = _LOAD_LINE.match(line)
+            if m:
+                order.append(m.group(2))
+    return order
+
+
+def run_mlox(repo):
+    """Run the detected mlox CLI on the prepared repository; return stdout.
+
+    Always -n (no upstream rule auto-download) and --local (./mlox repository);
+    -u is broken in -f mode and never used. The result is read from stdout only.
+    """
+    from . import mlox_cli
+
+    exe = mlox_cli.detect()
+    if not exe:
+        raise ValueError("mlox CLI not found: install it on step 1 (Download MLOX)")
+    argv = sandbox.host_command([exe, "-n", "--local", "-f", repo.input_path])
+    proc = subprocess.run(
+        argv, cwd=repo.tmp, capture_output=True, text=True, timeout=180
+    )
+    return proc.stdout
+
+
+def mlox_order(repo):
+    """The full plugin order in original names; raise on any mlox failure.
+
+    No silent fallback to the internal sorter: an ERROR line, an empty order,
+    or a length mismatch is an explicit Sort failure with a reason.
+    """
+    stdout = run_mlox(repo)
+    mapped = parse_output(stdout)
+    errors = [l.strip() for l in stdout.splitlines() if "ERROR" in l]
+    if errors:
+        raise ValueError("mlox reported an error: " + errors[0])
+    if not mapped:
+        raise ValueError("mlox produced no load order (parse of base rules failed?)")
+    if len(mapped) != len(repo.seed):
+        raise ValueError(
+            "mlox result length %d != input length %d" % (len(mapped), len(repo.seed))
+        )
+    return [repo.reverse.get(n.lower(), n) for n in mapped]
+
+
+def moved_base_plugins(base_plugins, sorted_plugins):
+    """Base entries the mlox order relocated relative to the base skeleton.
+
+    A base entry keeps its place when it belongs to the longest increasing
+    subsequence of base ranks in the mlox order; every other base entry must be
+    removed (removeContent) and re-inserted at its mlox position. Returns the
+    moved entries in mlox order, original case.
+    """
+    base_lower = {b.lower() for b in base_plugins}
+    rank = {b.lower(): i for i, b in enumerate(base_plugins)}
+    actual = [p for p in sorted_plugins if p.lower() in base_lower]
+    seq = [rank[p.lower()] for p in actual]
+    n = len(seq)
+    dp = [1] * n
+    parent = [-1] * n
+    for i in range(n):
+        for j in range(i):
+            if seq[j] < seq[i] and dp[j] + 1 > dp[i]:
+                dp[i] = dp[j] + 1
+                parent[i] = j
+    kept = set()
+    if n:
+        end = max(range(n), key=lambda i: dp[i])
+        while end != -1:
+            kept.add(actual[end].lower())
+            end = parent[end]
+    return [p for p in actual if p.lower() not in kept]
+
+
+def plugin_sort(rule_pack, base_plugins, custom_plugins, yml_index, mlox=None):
+    """Sort plugins through the mlox CLI; return (sorted_plugins, moved_base).
+
+    Builds the temp repository, runs mlox, maps the result back and derives the
+    relocated base entries. The repository is always cleaned up.
+    """
+    repo = build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
+                            mlox=mlox)
+    try:
+        sorted_plugins = mlox_order(repo)
+    finally:
+        repo.cleanup()
+    return sorted_plugins, moved_base_plugins(base_plugins, sorted_plugins)

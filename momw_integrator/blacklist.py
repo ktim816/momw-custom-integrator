@@ -72,7 +72,7 @@ def scan_plugin_homes(paths, pack, progress=None, cache=None, root=None):
     file in place leaves the name set unchanged, while adding, removing or renaming
     one moves the mtime.
 
-    The cache is the per-(pack, site) store base-cache/<site>/<pack>.json
+    The cache is the per-(pack, site) store packs/<pack>/base-cache/<site>.json
     (dir -> {mtime, plugins}) with keys relative to root (brief 54). A pack's
     scan writes only its own file; shared dirs (vanilla Data Files) are cached
     per pack, so two packs may hold different mtimes for one shared dir between
@@ -187,21 +187,15 @@ def read_base_cache(pack):
 BASE_CACHE_SCHEMA = 1
 
 
-def _base_cache_dir():
-    from . import config
-
-    return Path(config.STATE_FILE).parent / "base-cache"
-
-
 def _base_cache_file(pack, site=None):
     """Per-(pack, site) scan store; the active site when none is given.
 
     The site rides in the path because base_paths membership is derived from
     the baseline, and baselines are per (pack, site) (brief 54).
     """
-    from .momw_api import site_mode
+    from .pack_store import pack_path
 
-    return _base_cache_dir() / (site or site_mode()) / ("%s.json" % pack)
+    return pack_path(pack, "base-cache", site)
 
 
 def _migrate_monolith():
@@ -216,11 +210,11 @@ def _migrate_monolith():
     """
     import json
 
-    from . import baseline, config
+    from . import baseline, pack_store
     from .settings import Settings
     from .text import abs_from_root
 
-    monolith = Path(config.STATE_FILE).parent / "base-cache.json"
+    monolith = pack_store.state_root() / "base-cache.json"
     if not monolith.is_file():
         return
     try:
@@ -234,10 +228,12 @@ def _migrate_monolith():
     rules_version = raw.get("rules_version")
     mods_dir = Settings()["mods_dir"] or ""
     complete = True
+    # The layout migration must precede the glob: baselines adopted from the
+    # monolith are read from their NEW packs/<pack>/baseline/ locations.
+    pack_store.migrate()
     for site in baseline.SITES:
-        bdir = Path(config.APP_STATE_DIR) / "baseline" / site
-        for path in sorted(bdir.glob("*.json")):
-            pack = path.stem
+        for path in sorted(pack_store.packs_root().glob("*/baseline/%s.json" % site)):
+            pack = path.parents[1].name
             target = _base_cache_file(pack, site)
             if target.exists():
                 continue

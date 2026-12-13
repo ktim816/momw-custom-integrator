@@ -14,8 +14,9 @@ import os
 import time
 from pathlib import Path
 
-from .config import APP_STATE_DIR, OPENMW_CFG_PATH
+from .config import OPENMW_CFG_PATH
 from .openmw_cfg import read_cfg
+from .pack_store import pack_path
 from .text import normalize_path_part
 
 VERSION = 1
@@ -37,7 +38,7 @@ def _file(pack, site=None):
     and leaving/returning never owes a re-capture (brief 35). A legacy unscoped
     baseline/<pack>.json is never read: it proves no site, so it owes a capture.
     """
-    return APP_STATE_DIR / "baseline" / (site or _site()) / ("%s.json" % pack)
+    return pack_path(pack, "baseline", site)
 
 
 def _read(path):

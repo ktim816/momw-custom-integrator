@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from .pack_store import migrate, pack_path, packs_root, state_root
 
 SITES = ("release", "beta")
 
@@ -22,12 +23,6 @@ def _site():
     return site_mode()
 
 
-def _debt_dir():
-    from momw_integrator.config import APP_STATE_DIR
-
-    return APP_STATE_DIR / "rebuild-debt"
-
-
 def _debt_file(pack, site=None):
     """Per-(pack, site) debt file; the active site when none is given.
 
@@ -36,7 +31,7 @@ def _debt_file(pack, site=None):
     rebuild. One file per (pack, site) (brief 54) keeps a pack's writes inside
     its own files.
     """
-    return _debt_dir() / (site or _site()) / ("%s.json" % pack)
+    return pack_path(pack, "rebuild-debt", site)
 
 
 def _walk(base):
@@ -133,7 +128,7 @@ class Freshness:
         interruption between writes loses nothing: the next run completes the
         remaining records and removes the monolith once (write-new-then-remove).
         """
-        monolith = _debt_dir().parent / "rebuild-debt.json"
+        monolith = state_root() / "rebuild-debt.json"
         try:
             raw = json.loads(monolith.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -176,17 +171,18 @@ class Freshness:
             pass
 
     def _load(self):
+        migrate()
         self._migrate_monolith()
         out = {}
         for site in SITES:
-            for path in sorted((_debt_dir() / site).glob("*.json")):
+            for path in sorted(packs_root().glob("*/rebuild-debt/%s.json" % site)):
                 try:
                     raw = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     continue
                 if not isinstance(raw, dict) or raw.get("schema") != DEBT_SCHEMA:
                     continue
-                out.setdefault(path.stem, {})[site] = self._record(raw)
+                out.setdefault(path.parents[1].name, {})[site] = self._record(raw)
         return out
 
     def _active(self, name):

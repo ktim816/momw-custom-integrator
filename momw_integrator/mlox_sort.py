@@ -28,12 +28,22 @@ from . import rule_paths, sandbox
 # Extensions mlox understands stay untouched; .omwgame is a master, every
 # other unknown extension is treated as a plugin.
 _MASTER_EXT = ".omwgame"
+# Script extensions are not loadable plugins: excluded from the sort input,
+# never mapped to .esp (owner 12-13).
+_NON_PLUGIN_EXT = {".omwscripts"}
 
 
 def map_plugin_name(name):
-    """Map one plugin name to an extension mlox understands."""
+    """Map one plugin name to an extension mlox understands.
+
+    Returns None for a non-plugin file (.omwscripts): it is excluded from the
+    sort input rather than mapped, so it cannot collide with a same-stem
+    .omwaddon (owner 12-13).
+    """
     stem, ext = os.path.splitext(name)
     ext_l = ext.lower()
+    if ext_l in _NON_PLUGIN_EXT:
+        return None
     if ext_l in (".esp", ".esm"):
         return name
     return stem + (".esm" if ext_l == _MASTER_EXT else ".esp")
@@ -42,14 +52,17 @@ def map_plugin_name(name):
 def build_name_map(plugins):
     """Return (forward, reverse) name maps; raise on a collision.
 
-    forward: original -> mapped. reverse: lowered mapped -> original. Two
-    distinct originals mapping to one mlox name (case-insensitive) would lose
-    a plugin silently, so that is a hard error.
+    forward: original -> mapped. reverse: lowered mapped -> original. Non-plugin
+    files (map_plugin_name None) are skipped. Two distinct originals mapping to
+    one mlox name (case-insensitive) would lose a plugin silently, so that is a
+    hard error.
     """
     forward = {}
     reverse = {}
     for p in plugins:
         m = map_plugin_name(p)
+        if m is None:
+            continue
         key = m.lower()
         if key in reverse and reverse[key] != p:
             raise ValueError(
@@ -87,8 +100,7 @@ def slot_for(base_yml, y):
     """The skeleton slot a custom with yml index y inserts after.
 
     Counts base entries whose yml index is strictly below y; a custom sharing
-    a base entry's index therefore lands BEFORE that base entry. Shared with
-    the legacy sort_plugins until that engine is removed (brief 01).
+    a base entry's index therefore lands BEFORE that base entry.
     """
     slot = 0
     for pos, by in enumerate(base_yml):
@@ -149,6 +161,8 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
     user's rule directories.
     """
     directory = Path(mlox) if mlox else rule_paths.mlox_dir()
+    base_plugins = [p for p in base_plugins if map_plugin_name(p) is not None]
+    custom_plugins = [p for p in custom_plugins if map_plugin_name(p) is not None]
     all_plugins = list(base_plugins) + [
         p for p in custom_plugins if p.lower() not in {b.lower() for b in base_plugins}
     ]

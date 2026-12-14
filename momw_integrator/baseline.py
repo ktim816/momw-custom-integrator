@@ -98,6 +98,15 @@ def load(pack):
     return _read(_file(pack))
 
 
+def exists(pack):
+    """The ACTIVE site's snapshot file is present (existence only, no parse).
+
+    Lets a caller decide whether baseline cards are available without reading
+    the snapshot itself (the flags dialog blocks --subset/--skip on absence).
+    """
+    return _file(pack).is_file()
+
+
 def invalidate(pack):
     """Content changed (Update/Remove): drop EVERY site's baseline.
 

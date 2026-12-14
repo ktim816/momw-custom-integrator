@@ -5,9 +5,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk
 
 from gui.netwatch import OFF_TIP
-from gui.widgets import button
-from gui.widgets import dim
-from gui.widgets import vbox
+from gui.widgets import button, loading_column
 
 from gui.screens.packs_tips import CHECK_TIP, RETRY_TIP
 
@@ -35,16 +33,7 @@ class PacksLoad:
         self.remove(content)
         stack.add_named(content, "content")
 
-        box = vbox(spacing=12)
-        box.set_halign(Gtk.Align.CENTER)
-        box.set_valign(Gtk.Align.CENTER)
-        spin = Gtk.Spinner()
-        spin.set_size_request(36, 36)
-        spin.set_halign(Gtk.Align.CENTER)
-        box.pack_start(spin, False, False, 0)
-        note = dim("", wrap=True)
-        note.set_halign(Gtk.Align.CENTER)
-        box.pack_start(note, False, False, 0)
+        box, spin, note = loading_column()
         retry = button(
             "Retry",
             lambda *_: self.app.refresh_catalog_now(),

@@ -236,18 +236,16 @@ class ModsRows:
         download_info (child_map: extract_to -> file_name, owner rework 12-13).
         A root with empty download_info (or outside the cache) keeps its
         disk-scan child labels. Search and sort read node.label, so they follow
-        the displayed name. A failed query leaves labels as-is. Child folders
-        carry no tooltip (owner 12-13).
+        the displayed name. The index is warmed off the UI thread (startup
+        prefetch + the step-3 reader, owner 12-14); a cold cache leaves labels
+        as-is, this never launches umo. Child folders carry no tooltip
+        (owner 12-13).
         """
         from momw_integrator import umo_mods
 
-        tools = getattr(self.app, "tools", None)
-        if tools is None:
-            return
         pack = "custom" if custom else (self.app.model or {}).get("name", "")
-        try:
-            index = umo_mods.query(tools.get("umo"), pack)
-        except RuntimeError:
+        index = umo_mods.cached(pack)
+        if index is None:
             return
         dirmap = index["by_dir"]
         for node in self.nodes[key]:

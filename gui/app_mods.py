@@ -12,6 +12,7 @@ from momw_integrator import model
 from momw_integrator import pack_store
 from momw_integrator import pipeline
 from momw_integrator import replacements
+from momw_integrator import umo_mods
 from momw_integrator.blacklist import scan_plugin_homes
 from momw_integrator.custom_scan import scan_incremental
 from momw_integrator.customizations import collect_removes
@@ -71,6 +72,17 @@ class AppMods:
                     ),
                     root=self.mods_dir,
                 )
+                # Warm the mod-name index off the UI thread (owner 12-14):
+                # the overlay in load() reads the session cache only, so a
+                # cold query extends the loading spinner, never a freeze.
+                binary = self.tools.get("umo")
+                for name in (pack, "custom"):
+                    if not name:
+                        continue
+                    try:
+                        umo_mods.query(binary, name)
+                    except RuntimeError:
+                        pass
                 data = {
                     "cfg_data": cfg_data,
                     "cfg_content": cfg_content,

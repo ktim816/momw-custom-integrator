@@ -128,17 +128,15 @@ class AppOpenmw:
         self._refresh_openmw_gate()
         return False
 
-    def _openmw_probe_async(self, force=False):
-        """Session-cached engine probe off the UI thread.
+    def _openmw_probe_async(self):
+        """Fresh engine probe off the UI thread: Check again and a site switch.
 
-        The catalog worker probes itself; this covers Check again and a site
-        switch. A revoked generation drops its answer.
+        Both callers owe a real measurement (owner 12-14), so the binary-keyed
+        cache is bypassed. The catalog worker probes itself; a revoked
+        generation drops its answer.
         """
         from momw_integrator import openmw_version
 
-        if self._openmw_probe is not None and not force:
-            self._refresh_openmw_gate()
-            return
         if self.is_busy() or self._openmw_busy or getattr(self, "_catalog_busy", False):
             return
         gen = self._openmw_gen
@@ -147,7 +145,7 @@ class AppOpenmw:
 
         def work():
             try:
-                version, raw, error, path = openmw_version.probe()
+                version, raw, error, path = openmw_version.probe(force=True)
             except Exception as exc:
                 version, raw, error, path = (
                     None, "", "version check failed: %s" % exc, ""
@@ -204,4 +202,4 @@ class AppOpenmw:
             self._openmw_dismissed = key
 
     def check_openmw_again(self):
-        self._openmw_probe_async(force=True)
+        self._openmw_probe_async()

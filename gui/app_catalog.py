@@ -31,13 +31,15 @@ class AppCatalog:
         if label is not None:
             label.set_text(text or "")
 
-    def _refresh_catalog_async(self, force=False, auto=False):
+    def _refresh_catalog_async(self, force=False, auto=False, engine_force=False):
         """One job for everything upstream: catalog, shared version, tool flags.
 
         Flag reading is fenced off separately: a broken source file must not
         cancel a perfectly good catalog refresh. The generation token and the
         pinned base travel with the job: a site switch mid-flight revokes its
         UI rights, and its fetches never drift to the newly chosen site.
+        engine_force: a List Source switch re-measures the engine even when
+        the catalog itself answers from the cache (owner 12-14).
         """
         from momw_integrator import momw_api, openmw_version
 
@@ -121,11 +123,14 @@ class AppCatalog:
                 GLib.idle_add(self._catalog_phase, "failed", 1.0, "", gen)
                 finish()
                 return
-            # Both sources run the engine stage (brief 60).
+            # Both sources run the engine stage (brief 60); a warm auto-check
+            # answers it from the binary-keyed cache (owner 12-14).
             GLib.idle_add(self._catalog_phase, "engine", None, "", gen)
             GLib.idle_add(self._openmw_begin, ogen)
             try:
-                version, raw, omw_error, omw_path = openmw_version.probe()
+                version, raw, omw_error, omw_path = openmw_version.probe(
+                    force=force or engine_force
+                )
             except Exception as exc:
                 version, raw, omw_error, omw_path = (
                     None, "", "version check failed: %s" % exc, ""
@@ -316,11 +321,12 @@ class AppCatalog:
         """The source toggle flipped: step 2 reloads from the newly chosen branch.
 
         A cached catalog for the new source rebuilds the cards in place: no
-        loading page, and no spinner at all when every version is cached too.
-        A cold catalog drops the old cards and enters the loading state; a
-        failed fetch lands on the Retry page, never on the previous site's
-        content. The generation token revokes an in-flight job's UI rights so
-        its answer cannot overwrite the new site's cards.
+        loading page, and no catalog fetch when every version is cached too;
+        the engine is still re-measured (owner 12-14). A cold catalog drops
+        the old cards and enters the loading state; a failed fetch lands on
+        the Retry page, never on the previous site's content. The generation
+        token revokes an in-flight job's UI rights so its answer cannot
+        overwrite the new site's cards.
         """
         from momw_integrator import momw_api
 
@@ -346,15 +352,16 @@ class AppCatalog:
                 screen.populate(self.packs)
                 screen.set_index_status(self.custom_summary())
             self._say_pack_state()
-            # The probe measures the installed binary, not the site: a warm
-            # switch keeps the session cache and re-gates against the new
-            # source's requirement (brief 60).
-            self._openmw_probe_async()
             if getattr(self, "_catalog_busy", False):
                 self._site_switch_pending = True
                 return
+            # A switch always re-measures the engine (owner 12-14): the job's
+            # forced engine stage covers it when one runs, else a standalone
+            # probe. The requirement itself is re-gated per source.
             if self._missing_version_slugs(base):
-                self._refresh_catalog_async()
+                self._refresh_catalog_async(engine_force=True)
+            else:
+                self._openmw_probe_async()
             return
         if getattr(self, "_catalog_busy", False):
             self._site_switch_pending = True
@@ -363,7 +370,7 @@ class AppCatalog:
         if screen is not None:
             screen.begin_load("Fetching mod lists from the MOMW GitLab repository...")
         self.say("")
-        self._refresh_catalog_async()
+        self._refresh_catalog_async(engine_force=True)
 
     def refresh_catalog_now(self):
         """Header menu action: fetch again regardless of cache freshness."""

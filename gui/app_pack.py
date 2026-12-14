@@ -10,7 +10,6 @@ from momw_integrator import baseline as baseline_store
 from momw_integrator import commands
 from momw_integrator import preflight
 from momw_integrator import rule_paths
-from momw_integrator import run_log
 
 
 class AppPack:
@@ -91,10 +90,6 @@ class AppPack:
             title + " " + pack,
             self.umo_command("install", pack),
             lambda: self._after_umo(pack, pair),
-            on_partial=lambda: freshness.tracker().poll(pack, self._pack_root(pack)),
-            capture_log=True,
-            log_check=run_log.umo_current,
-            verdict_alone=True,
             note=note,
         )
 
@@ -190,10 +185,8 @@ class AppPack:
         is left describing the pack without customizations; Rebuild Config on
         step 3 reapplies the TOML when the user decides to.
 
-        Success needs both pieces of evidence: the log must show the load-order
-        line plus at most a validator-only finding, and the openmw.cfg artifact
-        must actually have been produced. A rewritten cfg alone does not prove
-        the run was sound, because the tooling runs after the write.
+        Success is the user's Accept in the terminal dialog, judged from the
+        log; a Reject reopens the rebuild debt via on_bad.
         """
         if not self._pack_gate_ok(pack):
             return
@@ -217,9 +210,6 @@ class AppPack:
             note="Runs with --no-customizations to capture the clean pack order. "
             "openmw.cfg is left without customizations; Rebuild Config on step 3 "
             "reapplies momw-customizations.toml.",
-            artifact=commands.cfg_file(self.settings),
-            capture_log=True,
-            log_check=run_log.configurator_ok,
             on_bad=lambda: freshness.tracker().reopen(pack),
         )
 
@@ -278,7 +268,6 @@ class AppPack:
         self._reload_packs()
         self.goto("mods")
         # Auto-landing on step 3 after the final chain job: focus the main window.
-        # Never between runs (the next terminal must stay frontmost) or on Next.
         self.win.present()
 
     def run_configurator(self, pack):
@@ -305,9 +294,6 @@ class AppPack:
             note="You may be asked for openmw-iniimporter and "
             "openmw-navmeshtool paths. Navmesh generation can "
             "take several minutes.",
-            artifact=commands.cfg_file(self.settings),
-            capture_log=True,
-            log_check=run_log.configurator_ok,
             on_bad=lambda: freshness.tracker().reopen(pack),
         )
 
@@ -361,5 +347,5 @@ class AppPack:
             title,
             command,
             done,
-            note="Folder: %s. The terminal closes on success." % ml.root,
+            note="Folder: %s. Accept the result when the command finishes." % ml.root,
         )

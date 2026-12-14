@@ -42,6 +42,9 @@ ICON_BY_LABEL = {
     "Sort": "view-sort-ascending-symbolic",
     "Accept changes": "emblem-ok-symbolic",
     "Reject changes": "process-stop-symbolic",
+    # embedded terminal dialog
+    "Accept": "emblem-ok-symbolic",
+    "Reject": "process-stop-symbolic",
     # umo flags dialog
     "Reset to defaults": "document-revert-symbolic",
     "Run": "media-playback-start-symbolic",

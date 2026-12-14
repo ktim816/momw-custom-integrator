@@ -13,10 +13,25 @@ finish-args:
   # the user chooses; home covers the common case. Paths outside home need an
   # explicit grant, e.g. via Flatseal.
   - --filesystem=home
-  # Jobs run the MOMW tools and the terminal emulator as host processes.
+  # Jobs run the MOMW tools as host processes (embedded terminal spawns them).
   - --talk-name=org.freedesktop.Flatpak
 
 modules:
+  # Embedded terminal (VTE 2.91, GTK3 widget); the GNOME 51 runtime ships no
+  # Vte typelib, so it is built here (owner 12-14). GTK4 line and Vala bindings
+  # are off: the app is GTK3 and Python-only.
+  - name: vte
+    buildsystem: meson
+    config-opts:
+      - -Dgtk4=false
+      - -Dglade=false
+      - -Dvapi=false
+      - -D_systemd=false
+      - -Ddocs=false
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/vte/0.76/vte-0.76.2.tar.xz
+        sha256: e3dc6082d5bd70f8aafaaad2cdfcaf7e51da6ba00a919b11ddac6efa09c72847
   # GTK3 source editor for the TOML preview; the GNOME 51 runtime only ships
   # GtkSourceView 5 (GTK4), so the GTK3 line is built here (owner 12-08).
   - name: gtksourceview

@@ -109,7 +109,6 @@ class Freshness:
     def __init__(self):
         self._marks = {}
         self._folders = {}
-        self._watched = {}
         self._pending = self._load()
 
     @staticmethod
@@ -331,19 +330,6 @@ class Freshness:
 
     def delta(self, name):
         return self._active(name) or {"added": [], "removed": []}
-
-    def watch(self, name, root):
-        if name and root:
-            self._watched[name] = str(root)
-
-    def poll_watched(self):
-        hits = []
-        for name, root in list(self._watched.items()):
-            if self.poll(name, root):
-                hits.append((name, self.delta(name)))
-                self._watched.pop(name, None)
-        return hits
-
 
 _TRACKER = Freshness()
 

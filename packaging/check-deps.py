@@ -23,6 +23,7 @@ MANUAL = {
     "gir1.2-gtk-3.0": "Gdk/Gtk typelibs via gi.require_version",
     "gir1.2-pango-1.0": "Pango/PangoCairo typelibs via gi.require_version",
     "gir1.2-gtksource-3.0": "GtkSource typelib via gi.require_version (TOML preview editor)",
+    "gir1.2-vte-2.91": "Vte typelib via gi.require_version (embedded terminal)",
     "libglib2.0-bin": "gio trash, used by commands.remove_command",
 }
 

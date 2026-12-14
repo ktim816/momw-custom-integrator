@@ -5,7 +5,6 @@ Every command is preceded by its flag dialog, which carries the Run button.
 
 import os
 import queue
-import threading
 from pathlib import Path
 
 import gi
@@ -92,8 +91,6 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
         self._pulse_src = None
 
         self.win = Gtk.Window(title="MOMW Custom Integrator")
-        # Returning from the terminal is the completion signal for umo.
-        self.win.connect("focus-in-event", self._poll_freshness)
         self.win.connect("destroy", self._quit)
         self.win.connect("key-press-event", self._key)
         self.window_state.attach(self.win)
@@ -446,38 +443,6 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
 
     def rule_report(self, force=False):
         return rule_coverage.rule_report(self.model, self.root_dir, self._caches, force)
-
-    def _poll_freshness(self, *_args):
-        """Look for a landed update when the window regains focus.
-
-        umo runs in the user's own terminal, so there is no exit code to read.
-        Coming back to the app is the signal, and only watched packs are
-        examined, which keeps this free when no update is in flight.
-        """
-        from momw_integrator import freshness
-
-        if not freshness.tracker()._watched:
-            return False
-
-        def work():
-            hits = freshness.tracker().poll_watched()
-            if hits:
-                GLib.idle_add(self._freshness_changed)
-
-        threading.Thread(target=work, daemon=True).start()
-        return False
-
-    def _freshness_changed(self):
-        """Surface the pending rebuild without writing anything."""
-        screen = self.screens.get("packs")
-        if screen is not None and getattr(self, "packs", None):
-            screen.populate(self.packs)
-            screen.set_index_status(self.custom_summary())
-        hook = getattr(screen, "refresh_rebuild_state", None)
-        if callable(hook):
-            hook()
-        self.say("Mod pack changed on disk - run Refresh Baseline, then Rebuild Config.")
-        return False
 
     def _pack_fingerprint(self):
         return pending_rules.pack_fingerprint(self.model, self.root_dir)

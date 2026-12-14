@@ -15,7 +15,6 @@ Three things do not cross that boundary on their own:
 """
 
 import os
-import subprocess
 from pathlib import Path
 
 SPAWN = "/usr/bin/flatpak-spawn"
@@ -52,7 +51,7 @@ def host_command(argv, cwd=None, env=None, watch=False):
     out = [SPAWN, "--host"]
     if watch:
         # Killing flatpak-spawn alone leaves the host process running.
-        # Use for cancellable jobs, not for a detached terminal window.
+        # Use for cancellable jobs (the embedded terminal's Reject).
         out.append("--watch-bus")
     if cwd:
         out.append("--directory=%s" % cwd)
@@ -61,24 +60,6 @@ def host_command(argv, cwd=None, env=None, watch=False):
         if source.get(key):
             out.append("--env=%s=%s" % (key, source[key]))
     return out + argv
-
-
-def host_terminal(candidates):
-    """Absolute path of a host terminal emulator, or None outside Flatpak.
-
-    find_terminal() searches PATH, which inside the sandbox belongs to the
-    runtime: host emulators live in the host /usr/bin and are invisible there.
-    One spawn resolves the whole candidate list. The caller passes its own
-    preference order (terminal.TERMINALS) so the sandbox and the host pick
-    the same emulator; a second list here would drift out of sync.
-    """
-    if not is_flatpak():
-        return None
-    probe = 'for t in %s; do command -v "$t" && break; done' % " ".join(candidates)
-    run = subprocess.run([SPAWN, "--host", "sh", "-c", probe],
-                         capture_output=True, text=True)
-    found = run.stdout.strip().splitlines()
-    return found[0] if run.returncode == 0 and found else None
 
 
 def _selftest():
@@ -95,9 +76,6 @@ def _selftest():
         ),
     )
     print("probe path     :", probe)
-    # Probe only: the app passes terminal.TERMINALS.
-    print("host terminal  :",
-          host_terminal(("gnome-terminal", "xfce4-terminal", "xterm")))
 
 
 if __name__ == "__main__":

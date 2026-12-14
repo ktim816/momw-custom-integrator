@@ -87,14 +87,6 @@ def cfg_file(settings):
     return os.path.expanduser("~/.config/openmw/openmw.cfg")
 
 
-def artifact_stamp(path):
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    return (st.st_mtime_ns, st.st_size)
-
-
 def pack_root(packs, mods_dir, pack):
     """Folder of a pack, for fingerprinting; falls back to the mods layout."""
     for ml in packs or []:

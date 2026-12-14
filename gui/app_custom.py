@@ -44,9 +44,9 @@ class AppCustom:
 
         targets is [(mod name, absolute mod folder)]. The confirmation lists
         every target; consent runs one umo remove per mod through the same
-        terminal path as Update custom mods. Only after a clean umo exit does
-        the explicit checkbox allow permanent deletion of the mod folder and
-        its cached archive, under the guarded two-root plan.
+        terminal path as Update custom mods. Only after the user Accepts the
+        result does the explicit checkbox allow permanent deletion of the mod
+        folder and its cached archive, under the guarded two-root plan.
         """
         if not self._require_mods_dir():
             return
@@ -69,8 +69,7 @@ class AppCustom:
         def refused():
             if delete_disk:
                 self.say(
-                    "umo did not finish successfully - nothing was moved "
-                    "to the trash."
+                    "umo result rejected - nothing was moved to the trash."
                 )
 
         self._run_terminal(
@@ -84,7 +83,7 @@ class AppCustom:
         )
 
     def _after_custom_remove(self, targets, delete_disk=False):
-        """umo remove exited 0: optional guarded trash move, then rescan."""
+        """umo remove accepted: optional guarded trash move, then rescan."""
         if not delete_disk:
             self._finish_custom_remove(targets, report_survivors=True)
             return
@@ -155,9 +154,10 @@ class AppCustom:
         if report_survivors:
             survived = [path for _name, path in targets if os.path.isdir(path)]
             if survived:
-                # exit 0 with the folder still on disk is not a clean removal.
+                # An accepted run with the folder still on disk is not a clean
+                # removal.
                 self.say(
-                    "umo exited 0, but these folders are still on disk: "
+                    "umo was accepted, but these folders are still on disk: "
                     + ", ".join(survived)
                 )
 

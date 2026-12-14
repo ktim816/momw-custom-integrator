@@ -4,10 +4,12 @@ Brief 61 (owner rework 12-13): the tools' own OFFLINE help is the only source â€
 configurator `<bin> config --help`, umo `<bin> install --help`. The help runs
 ONCE per process (the first dialog open) and is then session-cached until
 restart; there is NO refresh button. The owner accepts that a Tools Pack update
-is not picked up inside a running session. The binary is resolved dynamically
-inside the selected Tools Pack (tools.ToolSet), never hardcoded; a
-missing/unreadable binary is an explicit error naming the path (Retry is offered
-only for that case).
+is not picked up inside a running session. Owner 12-14: a successful read also
+persists against the binary's identity (path + mtime_ns + size, the OpenMW
+probe's key), so a warm app start answers from disk without launching the tool.
+The binary is resolved dynamically inside the selected Tools Pack
+(tools.ToolSet), never hardcoded; a missing/unreadable binary is an explicit
+error naming the path (Retry is offered only for that case).
 
 Both help layouts share one grammar once box-drawing is stripped: an option line
 is `--long[, -s] [METAVAR] [prose]`, and the prose may continue on the following
@@ -31,11 +33,13 @@ A failed run or a usage flag absent from the help is an explicit error, never a
 silent stale. The flag request budget is 0 (no network).
 """
 
+import json
 import os
 import re
 import subprocess
 
 from . import sandbox
+from .config import TOOLS_FLAGS_FILE
 from .settings import DEFAULT_FLAGS, UMO_DEFAULT_FLAGS, UMO_DEFAULT_VALUES
 
 # The subcommand whose flags the app reads for each tool.
@@ -221,9 +225,78 @@ def empty_help_flags(flags, tool):
     return sorted(f for f in shown_flags(tool) if f in sub and not sub[f]["help"])
 
 
-def cached(tool):
-    """The once-per-process session flags for a tool, or None until first read."""
-    return _SESSION.get(tool)
+def _identity(binary):
+    """(path, mtime_ns, size) of an executable file; None when unresolvable."""
+    if not binary or not os.path.isfile(binary) or not os.access(binary, os.X_OK):
+        return None
+    try:
+        st = os.stat(binary)
+    except OSError:
+        return None
+    return binary, st.st_mtime_ns, st.st_size
+
+
+def _validate(tool, grouped):
+    if tool == "umo":
+        validate_whitelist(grouped)
+    else:
+        validate_configurator(grouped)
+
+
+def _load_disk(tool, binary):
+    """The stored catalog while the binary keeps its path, mtime and size.
+
+    None on any mismatch, unreadable cache or whitelist drift (an app update
+    may use a flag the stored help lacks): the caller measures again. A file
+    read plus one stat, cheap enough for the UI thread (owner 12-14).
+    """
+    identity = _identity(binary)
+    if identity is None:
+        return None
+    try:
+        entry = json.loads(TOOLS_FLAGS_FILE.read_text("utf-8"))[tool]
+        if (entry["path"], entry["mtime_ns"], entry["size"]) != identity:
+            return None
+        grouped = entry["flags"]
+        _validate(tool, grouped)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
+        return None
+    return grouped
+
+
+def _store_disk(tool, identity, grouped):
+    """Persist one tool's answer, keeping the other tool's entry."""
+    try:
+        store = json.loads(TOOLS_FLAGS_FILE.read_text("utf-8"))
+    except (OSError, ValueError):
+        store = {}
+    if not isinstance(store, dict):
+        store = {}
+    store[tool] = {
+        "path": identity[0],
+        "mtime_ns": identity[1],
+        "size": identity[2],
+        "flags": grouped,
+    }
+    try:
+        TOOLS_FLAGS_FILE.write_text(json.dumps(store), "utf-8")
+    except OSError:
+        pass
+
+
+def cached(tool, binary=""):
+    """The session flags for a tool, else the disk answer for this binary.
+
+    None until the first successful read. A disk hit fills the session cache,
+    so the rest of the process answers from memory. Without a binary path only
+    the session is consulted.
+    """
+    if tool in _SESSION:
+        return _SESSION[tool]
+    grouped = _load_disk(tool, binary)
+    if grouped is not None:
+        _SESSION[tool] = grouped
+    return grouped
 
 
 def read(tool, binary=""):
@@ -231,19 +304,22 @@ def read(tool, binary=""):
 
     Runs the local --help ONCE per process (owner rework 12-13): the first
     successful read fills the session cache, later calls answer from it until
-    restart. A failed read is never cached, so Retry re-runs the binary.
-    Failures raise RuntimeError with the short reason. `binary` is the
-    dynamically resolved Tools Pack path (no PATH fallback, no hardcode).
+    restart. A warm app start answers from the binary-keyed disk cache instead
+    of launching the tool (owner 12-14). A failed read is never cached, so
+    Retry re-runs the binary. Failures raise RuntimeError with the short
+    reason. `binary` is the dynamically resolved Tools Pack path (no PATH
+    fallback, no hardcode).
     """
-    if tool in _SESSION:
-        return _SESSION[tool]
+    hit = cached(tool, binary)
+    if hit is not None:
+        return hit
     flags = parse_help(_run_help(tool, binary))
     if not flags:
         raise RuntimeError("%s --help produced no parseable options (%s)" % (tool, binary))
     grouped = {_HELP_COMMAND[tool]: flags}
-    if tool == "umo":
-        validate_whitelist(grouped)
-    else:
-        validate_configurator(grouped)
+    _validate(tool, grouped)
     _SESSION[tool] = grouped
+    identity = _identity(binary)
+    if identity is not None:
+        _store_disk(tool, identity, grouped)
     return grouped

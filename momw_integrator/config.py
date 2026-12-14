@@ -10,6 +10,9 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 APP_STATE_DIR = Path.home() / ".config" / "momw-custom-integrator"
 STATE_FILE = APP_STATE_DIR / "state.json"
+# Tool-flags catalog cache, keyed by binary identity (owner 12-14); shared by
+# every pack and site because the catalog belongs to the tool binary.
+TOOLS_FLAGS_FILE = APP_STATE_DIR / "tool-flags.json"
 
 BASE_DIR = Path.home() / ".config" / "openmw"
 TOML_PATH = BASE_DIR / "momw-customizations.toml"

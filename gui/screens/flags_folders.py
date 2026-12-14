@@ -82,30 +82,7 @@ class _FolderCompletion:
         self.buttons = {}
         self._rows = {}
         for name in choices:
-            cb = Gtk.CheckButton(label=name)
-            cb.set_active(name in self._selected)
-            cb.connect("toggled", self._on_toggled, name)
-            label = cb.get_child()
-            label.set_xalign(0)
-            label.set_ellipsize(Pango.EllipsizeMode.END)
-            # Tooltip only when the name actually got ellipsized (owner 12-14).
-            label.connect("size-allocate", self._on_label_alloc, cb, name)
-            self.buttons[name] = cb
-            row = Gtk.ListBoxRow()
-            row.set_selectable(False)
-            row.get_style_context().add_class("folder-row")
-            # GTK3 providers do not cascade from the ListBox to its rows;
-            # attach per row so the burger metrics actually apply.
-            row.get_style_context().add_provider(
-                self._row_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-            )
-            # The check-indicator rule targets a sub-node of the CheckButton;
-            # GTK3 providers do not cascade, so attach on the button too.
-            cb.get_style_context().add_provider(
-                self._row_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-            )
-            row.add(cb)
-            self._rows[name] = row
+            self._make_row(name)
         self._sep = Gtk.ListBoxRow()
         self._sep.set_selectable(False)
         self._sep.set_activatable(False)
@@ -122,6 +99,54 @@ class _FolderCompletion:
             "map", lambda *_: GLib.idle_add(self._focus_search)
         )
         entry.connect("focus-out-event", self._on_focus_out)
+
+    def _make_row(self, name):
+        cb = Gtk.CheckButton(label=name)
+        cb.set_active(name in self._selected)
+        cb.connect("toggled", self._on_toggled, name)
+        label = cb.get_child()
+        label.set_xalign(0)
+        label.set_ellipsize(Pango.EllipsizeMode.END)
+        # Tooltip only when the name actually got ellipsized (owner 12-14).
+        label.connect("size-allocate", self._on_label_alloc, cb, name)
+        self.buttons[name] = cb
+        row = Gtk.ListBoxRow()
+        row.set_selectable(False)
+        row.get_style_context().add_class("folder-row")
+        # GTK3 providers do not cascade from the ListBox to its rows;
+        # attach per row so the burger metrics actually apply.
+        row.get_style_context().add_provider(
+            self._row_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+        # The check-indicator rule targets a sub-node of the CheckButton;
+        # GTK3 providers do not cascade, so attach on the button too.
+        cb.get_style_context().add_provider(
+            self._row_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+        row.add(cb)
+        self._rows[name] = row
+
+    def set_choices(self, names):
+        """Swap in a new folder list without losing the entry's selection.
+
+        The momw cache index arrives in the background (owner 12-14 follow-up):
+        the picker first shows the instant disk-scan list, then upgrades to the
+        cache dirs. Rows rebuild exactly as on open; a selected name absent
+        from the new list drops out, since selection can only hold known folders.
+        """
+        names = list(names)
+        if names == self.choices:
+            return
+        keep = {t.strip() for t in self.entry.get_text().split(",") if t.strip()}
+        self.choices = names
+        self._selected = [n for n in names if n in keep]
+        self._order = list(names)
+        self.buttons = {}
+        self._rows = {}
+        for name in names:
+            self._make_row(name)
+        self._build_list()
+        self._sync_entry()
 
     def _build_list(self):
         for child in self.listbox.get_children():

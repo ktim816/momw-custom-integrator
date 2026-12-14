@@ -2,9 +2,11 @@
 
 Flags are read from the tool's local --help ONCE per process (brief 61 owner
 rework 12-13): the first open runs it, the result is session-cached until
-restart, and there is no refresh button. The grid shows the app's usage
+restart, and there is no refresh button. A successful read also persists
+against the binary's identity (owner 12-14), so a warm app start renders from
+disk with no --help run and no spinner. The grid shows the app's usage
 whitelist (settings owns the constants), long options only. A shown flag with no
-upstream help stays visible but disabled. Nothing is persisted to disk.
+upstream help stays visible but disabled.
 """
 
 import os
@@ -144,11 +146,13 @@ class _SwitchDialog(Gtk.Dialog):
         """Brief 61 owner rework 12-13: the local --help runs once per process
         (tool_flags session cache); later opens answer from it, no refresh. A
         warm cache renders immediately with NO loading spinner and NO "Flag
-        catalog ready" progress notification (owner 12-13)."""
+        catalog ready" progress notification (owner 12-13). Owner 12-14: the
+        binary-keyed disk cache makes the FIRST open of a new process warm too,
+        so the resolved Tools Pack path is passed to the lookup."""
         self._tool = tool
         self._flags = None
         self._empty_help = []
-        cached = tool_flags.cached(tool)
+        cached = tool_flags.cached(tool, self.app.tools.get(tool))
         if cached is not None:
             self._flags = cached
             self._empty_help = tool_flags.empty_help_flags(cached, tool)
@@ -415,19 +419,21 @@ class UmoFlagsDialog(_SwitchDialog):
             self.entries[key] = entry
             vgrid.attach(entry, 1, i, 1, 1)
         self.body.pack_start(vgrid, False, False, 0)
+        self._warm_folder_index()
         self._pack_preview()
         self._sync_run()
 
     def _folder_choices(self):
-        """Mod folder names for --subset/--skip completion: the momw cache dirs,
-        falling back to the disk scan when the cache is empty/unavailable."""
-        try:
-            res = umo_mods.query(self.app.tools.get("umo"), self.pack)
+        """Mod folder names for --subset/--skip completion, never blocking:
+        the warm momw cache index, else the disk scan. A cold cache index is
+        loaded by _warm_folder_index off the UI thread and upgrades the picker
+        (owner 12-14 follow-up: the umo AppImage costs seconds per launch, and
+        a synchronous query here delayed the whole dialog window)."""
+        res = umo_mods.cached(self.pack)
+        if res:
             dirs = sorted(res["by_dir"])
             if dirs:
                 return dirs
-        except Exception:
-            pass
         mods_dir = self.app.settings["mods_dir"]
         if not mods_dir:
             return []
@@ -458,6 +464,37 @@ class UmoFlagsDialog(_SwitchDialog):
         for comp in self._folder_comps.values():
             if comp is not keep and comp.popover.get_visible():
                 comp.popover.popdown()
+
+    def _warm_folder_index(self):
+        """Load the momw cache index in a worker, never on the UI thread.
+
+        The dialog already shows the instant disk-scan folders; when the index
+        lands the pickers upgrade to the cache dirs. A destroyed or superseded
+        dialog (generation bumped) ignores the answer.
+        """
+        if not self._folder_comps or umo_mods.cached(self.pack) is not None:
+            return
+        binary = self.app.tools.get("umo")
+        pack = self.pack
+        gen = self.app._flags_gen
+
+        def work():
+            try:
+                res = umo_mods.query(binary, pack)
+            except Exception:
+                return
+            GLib.idle_add(self._folders_ready, gen, res)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _folders_ready(self, gen, res):
+        if gen != self.app._flags_gen:
+            return False
+        dirs = sorted(res["by_dir"])
+        if dirs:
+            for comp in self._folder_comps.values():
+                comp.set_choices(dirs)
+        return False
 
     def _changed(self, *_):
         if self._updating:

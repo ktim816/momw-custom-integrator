@@ -125,6 +125,22 @@ def dim(text, wrap=False, lines=0):
     return lb
 
 
+def loading_column():
+    """Centered spinner + dim note column: the shared loading page of the
+    flags dialogs and the folder mini-window (one creation point, DRY)."""
+    box = vbox(spacing=12)
+    box.set_halign(Gtk.Align.CENTER)
+    box.set_valign(Gtk.Align.CENTER)
+    spin = Gtk.Spinner()
+    spin.set_size_request(36, 36)
+    spin.set_halign(Gtk.Align.CENTER)
+    box.pack_start(spin, False, False, 0)
+    note = dim("", wrap=True)
+    note.set_halign(Gtk.Align.CENTER)
+    box.pack_start(note, False, False, 0)
+    return box, spin, note
+
+
 def frame(label, child, padding=14):
     fr = Gtk.Frame(label=label)
     box = vbox(spacing=12)

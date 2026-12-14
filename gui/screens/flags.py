@@ -17,9 +17,15 @@ import gi
 gi.require_version("Pango", "1.0")
 from gi.repository import GLib, Gtk
 
-from gui.screens.flags_folders import _FolderCompletion
-from gui.widgets import SEPARATOR_GAP, bold, button, dim, vbox
-from momw_integrator import custom_scan, momw_api, tool_flags, umo_mods
+from gui.screens.flags_folders import _FolderPicker
+from gui.widgets import SEPARATOR_GAP, bold, button, dim, loading_column, vbox
+from momw_integrator import (
+    baseline,
+    custom_scan,
+    display_tree,
+    momw_api,
+    tool_flags,
+)
 from momw_integrator.settings import (
     DEFAULT_FLAGS,
     UMO_DEFAULT_FLAGS,
@@ -101,16 +107,7 @@ class _SwitchDialog(Gtk.Dialog):
         self._stack = Gtk.Stack()
         self._stack.set_transition_type(Gtk.StackTransitionType.NONE)
         self._stack.add_named(sw, "content")
-        loading = vbox(spacing=12)
-        loading.set_halign(Gtk.Align.CENTER)
-        loading.set_valign(Gtk.Align.CENTER)
-        self._spin = Gtk.Spinner()
-        self._spin.set_size_request(36, 36)
-        self._spin.set_halign(Gtk.Align.CENTER)
-        loading.pack_start(self._spin, False, False, 0)
-        self._note = dim("", wrap=True)
-        self._note.set_halign(Gtk.Align.CENTER)
-        loading.pack_start(self._note, False, False, 0)
+        loading, self._spin, self._note = loading_column()
         self._retry = button(
             "Retry", self._on_retry, tip=_RETRY_TIP
         )
@@ -349,6 +346,8 @@ class UmoFlagsDialog(_SwitchDialog):
         )
         self.switches = {}
         self.entries = {}
+        self.action = action
+        self._folder_pickers = {}
         beta_on = bool(app.settings["use_beta_site"])
         # beta/sync are owned by the global site switch. beta ON forces sync ON.
         self._locked = {"beta": beta_on}
@@ -375,7 +374,7 @@ class UmoFlagsDialog(_SwitchDialog):
 
         live = (self._flags or {}).get("install") or {}
         self.entries = {}
-        self._folder_comps = {}
+        self._folder_pickers = {}
         vgrid = Gtk.Grid(row_spacing=8, column_spacing=12)
         current = self.app.settings.umo_values(self.pack)
         # Value options are the usage whitelist (UMO_DEFAULT_VALUES); an
@@ -414,87 +413,133 @@ class UmoFlagsDialog(_SwitchDialog):
             if no_help:
                 entry.set_sensitive(False)
             if key in _FOLDER_VALUES and not no_help:
-                self._attach_folder_completion(entry)
+                if self._folders_available():
+                    self._attach_folder_picker(entry, key)
+                else:
+                    # No folder source: the field stays visible but blocked,
+                    # the reason lives in the tooltip (owner 12-14 rework).
+                    entry.set_sensitive(False)
+                    entry.set_tooltip_text(self._folders_blocked_reason())
             entry.connect("changed", self._changed)
             self.entries[key] = entry
             vgrid.attach(entry, 1, i, 1, 1)
         self.body.pack_start(vgrid, False, False, 0)
-        self._warm_folder_index()
         self._pack_preview()
         self._sync_run()
 
-    def _folder_choices(self):
-        """Mod folder names for --subset/--skip completion, never blocking:
-        the warm momw cache index, else the disk scan. A cold cache index is
-        loaded by _warm_folder_index off the UI thread and upgrades the picker
-        (owner 12-14 follow-up: the umo AppImage costs seconds per launch, and
-        a synchronous query here delayed the whole dialog window)."""
-        res = umo_mods.cached(self.pack)
-        if res:
-            dirs = sorted(res["by_dir"])
-            if dirs:
-                return dirs
-        mods_dir = self.app.settings["mods_dir"]
-        if not mods_dir:
-            return []
+    def _folders_available(self):
+        """The folder source exists: the custom scan cache for custom, else
+        the baseline file. Existence only - the folders themselves load when
+        a picker opens, never at dialog open (owner 12-14 rework)."""
         if self.pack == "custom":
-            roots = custom_scan.mod_dirs(mods_dir)
-        else:
-            root = os.path.join(mods_dir, self.pack)
-            roots = []
-            if os.path.isdir(root):
-                for cat in os.scandir(root):
-                    if cat.is_dir():
-                        roots += [m.path for m in os.scandir(cat.path)
-                                  if m.is_dir()]
-        return sorted({os.path.basename(p) for p in roots})
+            return self.app.custom_index_ready()
+        return baseline.exists(self.pack)
 
-    def _attach_folder_completion(self, entry):
-        """Checkbox folder picker in a Gtk.Popover (owner 12-14): the entry is a
-        read-only open/close trigger; a SearchEntry filters by substring and a
-        Gtk.Stack splits Checked/Unchecked CheckButton pages. Selection can only
-        hold known folders, so there is no error highlight and no Run block."""
-        comp = _FolderCompletion(entry, self._folder_choices())
-        self._folder_comps[entry] = comp
-        # Only one folder popover at a time: opening one closes the others
-        # (owner 12-14), so subset and skip cannot both stay open.
-        comp.popover.connect("show", lambda *_: self._close_other_pops(comp))
+    def _folders_blocked_reason(self):
+        if self.pack == "custom":
+            return ("The custom mods cache is not formed yet - the first "
+                    "Update custom mods run must be without --subset/--skip; "
+                    "the scan after that run fills the cache")
+        return ("No baseline for this pack - run Refresh Baseline on step 2 "
+                "first")
 
-    def _close_other_pops(self, keep):
-        for comp in self._folder_comps.values():
-            if comp is not keep and comp.popover.get_visible():
-                comp.popover.popdown()
+    def _folder_choices(self):
+        """Mod folder names for --subset/--skip, loaded when a picker opens.
 
-    def _warm_folder_index(self):
-        """Load the momw cache index in a worker, never on the UI thread.
-
-        The dialog already shows the instant disk-scan folders; when the index
-        lands the pickers upgrade to the cache dirs. A destroyed or superseded
-        dialog (generation bumped) ignores the answer.
+        custom: the custom scan cache folders. Otherwise the baseline cards
+        (the display-tree roots, vanilla excluded). No disk scan and no umo
+        query: opening the flags dialog itself loads no folders.
         """
-        if not self._folder_comps or umo_mods.cached(self.pack) is not None:
+        mods_dir = self.app.settings["mods_dir"]
+        if self.pack == "custom":
+            cache = self.app.custom_lists.cache.get("mods") or {}
+            return sorted({os.path.basename(k) for k in cache})
+        snap = baseline.load(self.pack)
+        paths, _content = baseline.base_lists(snap, mods_dir)
+        root = os.path.join(mods_dir, self.pack) if mods_dir else ""
+        tree = display_tree.build_display_tree(paths, root)
+        names, seen = [], set()
+        for node in display_tree.flatten(tree):
+            if node.is_root and not node.locked and node.label not in seen:
+                seen.add(node.label)
+                names.append(node.label)
+        return names
+
+    def _attach_folder_picker(self, entry, key):
+        """Checkbox folder mini-dialog centered OVER this dialog (owner 12-14
+        rework): a real modal window, so the GTK grab blocks the windows
+        behind; the entry is a read-only open/close trigger. Selection can
+        only hold known folders, so there is no error highlight and no Run
+        block."""
+        note = (
+            "Scanning custom mod folders…" if self.pack == "custom"
+            else "Loading folders…"
+        )
+        picker = _FolderPicker(
+            entry, "--" + key, self._load_folders, note, self
+        )
+        self._folder_pickers[entry] = picker
+        # Only one folder mini-window at a time: opening one closes the others
+        # (owner 12-14), so subset and skip cannot both stay open.
+        picker.widget.connect(
+            "show", lambda *_: self._close_other_pickers(picker)
+        )
+
+    def _load_folders(self, done):
+        """Feed an opening picker: a pack answers from the baseline cards at
+        once; custom first refreshes the scan cache like step 3, then answers
+        from the updated cache (owner 12-14 rework)."""
+        if self.pack != "custom":
+            done(self._folder_choices())
             return
-        binary = self.app.tools.get("umo")
-        pack = self.pack
-        gen = self.app._flags_gen
+        self._scan_then_show(done)
 
-        def work():
-            try:
-                res = umo_mods.query(binary, pack)
-            except Exception:
-                return
-            GLib.idle_add(self._folders_ready, gen, res)
+    def _scan_then_show(self, done):
+        """Incremental custom walk in a worker, then the folders from the
+        refreshed cache. Cache-only: no model rebuild, follow blocks or
+        migration offers from inside the modal flags dialog. A step-3 scan
+        already in flight is awaited instead of racing it; a destroyed or
+        superseded dialog (generation bumped) ignores the answer."""
+        app = self.app
+        gen = app._flags_gen
 
-        threading.Thread(target=work, daemon=True).start()
+        def start():
+            if gen != app._flags_gen:
+                return False
+            if getattr(app, "_scanning", False):
+                return True
+            mods_dir = app.settings["mods_dir"]
+            cache = app.custom_lists.cache
 
-    def _folders_ready(self, gen, res):
-        if gen != self.app._flags_gen:
+            def work():
+                try:
+                    result = custom_scan.scan_incremental(mods_dir, cache)
+                except Exception:
+                    result = None
+                GLib.idle_add(finish, result)
+
+            threading.Thread(target=work, daemon=True).start()
             return False
-        dirs = sorted(res["by_dir"])
-        if dirs:
-            for comp in self._folder_comps.values():
-                comp.set_choices(dirs)
-        return False
+
+        def finish(result):
+            if result is not None:
+                custom_scan.apply_scan(app.custom_lists, result)
+            if gen == app._flags_gen:
+                done(self._folder_choices())
+            return False
+
+        GLib.timeout_add(100, start)
+
+    def _close_other_pickers(self, keep):
+        for picker in self._folder_pickers.values():
+            if picker is not keep and picker.widget.get_visible():
+                picker.close()
+
+    def _on_destroy(self, *_):
+        for picker in self._folder_pickers.values():
+            picker.close()
+            picker.widget.destroy()
+        super()._on_destroy()
 
     def _changed(self, *_):
         if self._updating:

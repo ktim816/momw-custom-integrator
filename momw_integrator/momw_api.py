@@ -1016,7 +1016,8 @@ def _stamp_book(raw):
     """installed_versions keyed by site; a legacy flat map is release's.
 
     Each site keeps its own per-pack stamps, so a site switch compares against
-    that site's recorded pair and never across. Entries are pairs
+    that site's recorded pair; the one cross-site read is the synced-pair
+    adoption in update_status (owner 12-14). Entries are pairs
     {"version": ..., "items": ..., "count_rule": "site"}; legacy bare strings,
     rule-less and raw-rule pairs stay readable (KEEP list) and rebase once.
     """
@@ -1083,6 +1084,15 @@ def _legacy_stamp(stamp):
     )
 
 
+def _pair_equal(stamp, version, items):
+    """A stamp holding exactly this (version, items) pair."""
+    return (
+        isinstance(stamp, dict)
+        and str(stamp.get("version") or "") == version
+        and stamp.get("items") == items
+    )
+
+
 def update_status(pack=None, force=False, cached_only=False):
     """Per-pack verdict under the ONE pair rule, identical on both sources.
 
@@ -1097,6 +1107,10 @@ def update_status(pack=None, force=False, cached_only=False):
     the SAME version adopts the site items silently, so the count-rule switch
     raises no phantom Update badge; a differing version keeps the normal
     verdict, so real updates are never suppressed.
+
+    Cross-site sync (owner 12-14): a remote pair equal to the OTHER site's
+    site-rule stamp means the branches carry the same data, so the pair is
+    adopted as the active site's stamp and the pack reads Up to date.
     """
     remote = (
         list_version(pack, force=force, cached_only=cached_only)
@@ -1114,17 +1128,25 @@ def update_status(pack=None, force=False, cached_only=False):
         )
         if local_version == got:
             stamp = mark_installed(pack, {"version": got, "items": items})
+    same = _pair_equal(stamp, got, items)
+    if pack and known and not same:
+        book = _stamp_book(_read_cache())
+        other = "release" if site_mode() == "beta" else "beta"
+        other_stamp = (book.get(other) or {}).get(pack)
+        if (
+            _pair_equal(other_stamp, got, items)
+            and other_stamp.get("count_rule") == "site"
+        ):
+            # The branches synced: the installed content already matches this
+            # site's offer, so record it here instead of offering Update.
+            stamp = mark_installed(pack, {"version": got, "items": items})
+            same = True
     if isinstance(stamp, dict):
         local = str(stamp.get("version") or "")
     else:
         local = str(stamp or "")
     recorded = recorded_version(pack) if pack else ""
     older = known and recorded and version_key(got) < version_key(recorded)
-    same = (
-        isinstance(stamp, dict)
-        and str(stamp.get("version") or "") == got
-        and stamp.get("items") == items
-    )
     return {
         "available": known and not older and not same,
         "local": local,

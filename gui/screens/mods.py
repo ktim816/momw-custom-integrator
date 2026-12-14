@@ -121,8 +121,8 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
         body = dim(
             "The mod files are on disk, but openmw.cfg has no data= entries for this "
             "pack yet. Run momw-configurator once to generate the load order, merged "
-            "plugins and the navmesh cache. It opens in your own terminal and may ask "
-            "for the paths of openmw-iniimporter and openmw-navmeshtool.",
+            "plugins and the navmesh cache. It runs in the embedded terminal and may "
+            "ask for the paths of openmw-iniimporter and openmw-navmeshtool.",
             wrap=True,
         )
         body.set_max_width_chars(56)

@@ -10,7 +10,6 @@ from gui.widgets_terminal import TerminalProgressDialog
 
 from momw_integrator import commands
 from momw_integrator.terminal import TerminalJob
-from momw_integrator.terminal import classify_outcome
 
 
 class AppJobs:
@@ -39,81 +38,81 @@ class AppJobs:
         dlg.destroy()
         return answer == Gtk.ResponseType.OK
 
-    @staticmethod
-    def _artifact_stamp(path):
-        return commands.artifact_stamp(path)
+    def _run_terminal(self, title, command, on_ok, note="", on_bad=None):
+        """Run the command in the embedded terminal; the user judges the result.
 
-    def _run_terminal(
-        self,
-        title,
-        command,
-        on_ok,
-        note="",
-        artifact=None,
-        on_partial=None,
-        capture_log=False,
-        log_check=None,
-        on_bad=None,
-        verdict_alone=False,
-    ):
+        Accept (unlocked only after the child exits) continues the chain as ok;
+        Reject stops a running command and takes the error path. The exit code
+        is shown for review, never classified into success automatically.
+        """
         if self._job:
             self.say("A terminal job is already running.")
             return
         dlg = TerminalProgressDialog(self.win, title, note)
-        before = self._artifact_stamp(artifact) if artifact else None
+        # Reject (and the close cross) shuts the window at once but defers the
+        # error path until the child is really dead, so a killed tool cannot
+        # rewrite openmw.cfg after the reload. settled guards a double close.
+        state = {"rejected": False, "settled": False}
 
-        def done(code, error):
+        def settle(outcome, message):
+            if state["settled"]:
+                return
+            state["settled"] = True
             dlg.destroy()
             self.busy(False)
-            job, self._job = self._job, None
-            after = self._artifact_stamp(artifact) if artifact else None
-            artifact_changed = bool(artifact and after is not None and after != before)
-            # Lazy side effects: the partial-sync poll and the log classifier only
-            # run on a non-zero exit. The classifier still runs when the artifact
-            # changed, because a validator-only finding plus a produced artifact is
-            # an ok, while a fatal tool failure must stay a failure. An interrupted
-            # run (code None) has no exit status, so neither runs and no cfg evidence
-            # can upgrade it - completeness is never inferred from cfg (brief 05).
-            partial_ok = False
-            verdict = ""
-            if code is not None and code != 0:
-                if on_partial is not None:
-                    partial_ok = bool(on_partial())
-                if not partial_ok and capture_log and log_check is not None and job is not None:
-                    verdict = log_check(job.read_log())
-            outcome, message = classify_outcome(
-                title, code, error, artifact_changed, partial_ok, verdict,
-                verdict_alone=verdict_alone,
-            )
-            if outcome == "incomplete" and artifact:
-                message += " openmw.cfg was not rebuilt."
+            self._job = None
             self._last_outcome = outcome
             self.say(message)
-            if outcome in ("ok", "warn"):
+            if outcome == "ok":
                 on_ok()
-                if outcome == "warn":
-                    # Keep the warning visible over whatever on_ok reported.
-                    self.say(message)
             else:
                 if on_bad is not None:
                     on_bad()
                 self.refresh_all(keep_screen=True)
 
-        self._job = TerminalJob(
+        def finished(code, error):
+            if state["settled"]:
+                return
+            if state["rejected"]:
+                settle("rejected", title + ": rejected - the command was stopped.")
+                return
+            if error:
+                settle("fail", title + " failed: " + error)
+                return
+            dlg.set_finished(code)
+
+        def accept():
+            settle("ok", title + ": done.")
+
+        def reject():
+            if state["rejected"] or state["settled"]:
+                return
+            state["rejected"] = True
+            job.cancel()
+            # Hide, don't destroy: a destroyed VTE never delivers child-exited,
+            # and the deferred error path waits for that signal. settle destroys.
+            dlg.hide()
+            self.busy(False)
+            if job.finished:
+                settle("rejected", title + ": rejected.")
+            else:
+                self._last_outcome = "rejected"
+                self.say(title + ": rejected - stopping the command…")
+
+        job = TerminalJob(
+            dlg.terminal,
             title,
             self.settings["tools_pack"],
             command,
-            done,
+            finished,
             self.tools.env_path(),
-            capture_log=capture_log,
         )
-        dlg.connect_cancel(self._job.cancel)
+        dlg.connect_accept(accept)
+        dlg.connect_reject(reject)
+        self._job = job
         dlg.show_all()
         self.busy(True)
-        if not self._job.start():
-            dlg.destroy()
-            self.busy(False)
-            self._job = None
+        job.start()
 
     def _require(self, key, label):
         if commands.has_tool(self.tools, key):

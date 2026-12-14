@@ -1,409 +1,132 @@
-"""Run a command in the user's own terminal emulator and report its exit code.
+"""Run a command in an embedded VTE terminal and report its exit code.
 
-The command is wrapped in a temporary bash script. The script writes the exit
-code to a status file which the GTK main loop polls. On success the terminal
-window closes by itself; on failure it waits for a keypress so the log stays
-readable. Interactive prompts (umo setup, configurator binary paths) work
-because this is a real TTY, not a pipe.
+The command runs through bash inside a Vte.Terminal widget owned by the
+progress dialog: a real PTY, so interactive prompts (umo setup, configurator
+binary paths) work. The exit code comes from the child-exited signal; success
+or not is the user's verdict (Accept/Reject), never inferred here. stderr is
+tee'd to a persistent state log for post-mortem diagnostics (no classifier).
+Every external process still goes through sandbox.host_command().
 """
 
-import fcntl
 import os
-import re
 import shlex
-import shutil
-import subprocess
-import tempfile
-import time
+import signal
 from pathlib import Path
 
-from gi.repository import GLib
+import gi
+
+gi.require_version("Vte", "2.91")
+from gi.repository import GLib, Vte
+
 from . import sandbox
 
-_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_swept = False
-# Startup grace: between mkdtemp and the wrapper's flock the lock may not
-# exist yet (the terminal server starts bash asynchronously), so a concurrent
-# sweep must spare young dirs. Liveness stays the primary criterion; this
-# only covers the startup window. A wrapper-side flock retry cannot: by then
-# the sweep has already removed the dir. Sized from the measured cold start
-# on this HDD (8.19 s, brief 19) plus terminal-server startup under load:
-# 60 s gives ~7x overlap. Cost: a dead young dir survives until the next app
-# start, already accepted by brief 22.
-_START_GRACE = 60.0
-
-
-def _sweep_stale(base):
-    """Remove job dirs whose owner is gone, judged by the lock, never by age.
-
-    The wrapper holds an exclusive flock on <dir>/lock for the whole run, so a
-    busy lock means a live job - even one owned by another app instance or left
-    behind when the owner closed its window. A non-blocking grab that succeeds
-    means nobody holds it: the dir is a leftover and is removed. Dirs without a
-    lock file (older-version remnants) are treated as dead and removed too.
-    Dirs younger than _START_GRACE are spared: their wrapper may not have
-    grabbed the lock yet."""
-    global _swept
-    if _swept:
-        return
-    _swept = True
-    now = time.time()
-    for p in base.glob("momw-term-*"):
-        if not p.is_dir():
-            continue
-        try:
-            if now - p.stat().st_mtime < _START_GRACE:
-                continue
-            fd = os.open(p / "lock", os.O_CREAT | os.O_RDWR, 0o600)
-        except OSError:
-            continue
-        try:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                continue  # held -> live job, never touch it
-            shutil.rmtree(p)
-        except OSError:
-            pass
-        finally:
-            os.close(fd)
-
-TERMINALS = (
-    "gnome-terminal",
-    "xfce4-terminal",
-    "mate-terminal",
-    "konsole",
-    "tilix",
-    "alacritty",
-    "kitty",
-    "xterm",
-    "x-terminal-emulator",
-)
-
-
-def find_terminal():
-    for name in TERMINALS:
-        path = shutil.which(name)
-        if path:
-            return path
-    return ""
-
-
-def _argv(exe, title, script):
-    name = os.path.basename(exe)
-    if name in ("gnome-terminal", "mate-terminal", "tilix"):
-        return [exe, "--title=" + title, "--", "bash", script]
-    if name == "xfce4-terminal":
-        return [exe, "--title=" + title, "--disable-server", "-x", "bash", script]
-    if name in ("konsole", "alacritty", "kitty"):
-        return [exe, "--title", title, "-e", "bash", script]
-    return [exe, "-T", title, "-e", "bash", script]
-
-
-def _build_script(cwd, title, command, status_path, log_path=None, lock_path=None):
-    safe_title = title.replace("'", "").replace("\\", "")
-    st = shlex.quote(status_path)
-    st_tmp = shlex.quote(status_path + ".tmp")
-    if log_path:
-        # A subshell, not a brace group: a brace group runs in this shell, so an
-        # `exit` inside the command would end the wrapper before the status file is
-        # written. Only stderr is duplicated - every phrase the classifiers look
-        # for comes from Go's log package, which writes there - so stdout stays a
-        # real TTY and setup prompts keep working. No pipeline means $? is the
-        # command's own code; the pause lets tee flush before the app reads it.
-        run = "(\n" + command + "\n) 2> >(tee -a " + shlex.quote(log_path) + " >&2)"
-        capture = "__code=$?\nsleep 0.3"
-    else:
-        run = command
-        capture = "__code=$?"
-    # Atomic publish (brief 05): write a sibling temp file, then rename it onto
-    # the status path. rename(2) is atomic, so the poll never reads a half-written
-    # code. Success is only an explicit zero in that file; absence is never success.
-    publish = (
-        '__pub() { printf \'%s\' "$1" > ' + st_tmp + " && mv -f " + st_tmp + " " + st + "; }"
-    )
-    lines = [
-        "#!/usr/bin/env bash",
-        "# Generated by MOMW Custom Integrator.",
-        publish,
-        "cd " + shlex.quote(cwd) + " || { echo 'cannot change directory'; "
-        "__pub 90; read -n 1 -s -r; exit 90; }",
-        # Closing the window sends SIGHUP; the EXIT trap then publishes the
-        # interruption marker. kill -9 fires no trap and leaves no status at all -
-        # the app reads that absence as incomplete, never success (brief 05).
-        'trap \'__pub "${__code:-interrupted}"\' EXIT',
-        "trap 'exit 130' HUP INT TERM",
-    ]
-    if lock_path:
-        lines += [
-            # Held until bash exits (the kernel drops it on any exit, including
-            # kill): the startup sweep probes this lock to tell a live job from a
-            # leftover, across app restarts.
-            "exec 9>" + shlex.quote(lock_path),
-            "flock -n 9 || exit 1",
-            # Positive liveness signal (brief 24): touched only after the lock is
-            # held, so the app never probes the exec/flock startup window. Once it
-            # exists, a free lock means the wrapper died without publishing.
-            "touch " + shlex.quote(str(Path(lock_path).parent / "started")),
-        ]
-    lines += [
-        "printf '\\n=== " + safe_title + " ===\\n\\n'",
-        run,
-        capture,
-        'if [ "$__code" -eq 0 ]; then',
-        "  printf '\\n=== Finished successfully. Closing... ===\\n'",
-        "  sleep 1",
-        "else",
-        "  printf '\\n=== FAILED (exit %s). Press any key to close. ===\\n' \"$__code\"",
-        "  read -n 1 -s -r",
-        "fi",
-        # Published last: the app polls this file, so writing it earlier would
-        # start the next command while this terminal still waits for a keypress.
-        # The chain follows the terminal, never precedes it.
-        '__pub "$__code"',
-        'exit "$__code"',
-    ]
-    return "\n".join(lines) + "\n"
+# Grace between SIGTERM and SIGKILL on Reject: a well-behaved tool exits on
+# SIGTERM; one that ignores it (or children in its own process group) is force
+# killed so a rejected job cannot keep writing openmw.cfg after the window closes.
+_KILL_GRACE_MS = 2000
 
 
 class TerminalJob:
-    """One external terminal run. on_finish(code, error) runs on the main thread."""
+    """One command inside an embedded VTE terminal.
 
-    def __init__(self, title, cwd, command, on_finish, env_path="", capture_log=False):
+    on_finish(code, error) runs on the main thread when the child exits or
+    spawning fails. code is the command's exit status; a signal death maps to
+    128+signum. error is non-empty only when the command never ran.
+    """
+
+    def __init__(self, terminal, title, cwd, command, on_finish, env_path=""):
+        self.terminal = terminal
         self.title = title
         self.cwd = cwd
         self.command = command
         self.on_finish = on_finish
         self.env_path = env_path
-        self.capture_log = capture_log
-        self.log_file = ""
+        self.finished = False
         self.cancelled = False
-        self._tmp = None
-        self._status = None
-        self._status_tmp = None
-        self._script = None
-        self._lock = None
-        self._started_path = None
-        self._started = False
-        self._proc = None
-        self._reap_tries = 0
-
-    def read_log(self):
-        """Output of the last captured run, ANSI stripped; empty when capture was off.
-
-        umo colourises its summary, so escape sequences can sit between words and
-        defeat a plain substring test. They are removed here so callers can match
-        phrases directly. The log lives beside the state file, not in the job's
-        temp dir, so cleanup cannot remove it before it is read.
-        """
-        if not self.log_file:
-            return ""
-        try:
-            raw = Path(self.log_file).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return ""
-        return _ANSI_RE.sub("", raw)
+        self.log_file = ""
+        self._pid = None
+        self._kill_src = None
+        terminal.connect("child-exited", self._child_exited)
 
     def start(self):
-        exe = sandbox.host_terminal(TERMINALS) or find_terminal()
-        if not exe:
-            GLib.idle_add(
-                self._finish,
-                127,
-                "No terminal emulator found (tried: %s)" % ", ".join(TERMINALS),
-            )
-            return False
         if not Path(self.cwd).is_dir():
             GLib.idle_add(self._finish, 90, "Working directory missing: " + self.cwd)
-            return False
+            return
+        from momw_integrator.config import STATE_FILE
 
-        # A host terminal cannot read the sandbox-private /tmp.
-        base = (Path(sandbox.host_run_dir()) if sandbox.is_flatpak()
-                else Path(tempfile.gettempdir()))
-        _sweep_stale(base)
-        self._tmp = Path(tempfile.mkdtemp(prefix="momw-term-", dir=str(base)))
-        self._status = self._tmp / "exit.code"
-        self._status_tmp = self._tmp / "exit.code.tmp"
-        self._script = self._tmp / "run.sh"
-        self._lock = self._tmp / "lock"
-        self._started_path = self._tmp / "started"
-        self._started = False
-        command = self.command
-        if self.env_path:
-            command = (
-                "export PATH=" + shlex.quote(self.env_path) + ':"$PATH"\n' + command
-            )
-        if self.capture_log:
-            from momw_integrator.config import STATE_FILE
+        log = Path(STATE_FILE).parent / "last-terminal.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("", encoding="utf-8")
+        self.log_file = str(log)
 
-            log = Path(STATE_FILE).parent / "last-terminal.log"
-            log.parent.mkdir(parents=True, exist_ok=True)
-            log.write_text("", encoding="utf-8")
-            self.log_file = str(log)
-        self._script.write_text(
-            _build_script(
-                self.cwd, self.title, command, str(self._status),
-                self.log_file or None, str(self._lock),
-            ),
-            encoding="utf-8",
+        script = (
+            "cd " + shlex.quote(self.cwd)
+            + " || { echo 'cannot change directory'; exit 90; }\n"
         )
-        self._script.chmod(0o700)
+        if self.env_path:
+            script += "export PATH=" + shlex.quote(self.env_path) + ':"$PATH"\n'
+        # A subshell so an `exit` inside the command cannot skip the code capture;
+        # only stderr is duplicated (the tools log there), stdout stays a real TTY
+        # for prompts. The short sleep lets tee flush before the child is reaped.
+        script += (
+            "(\n" + self.command + "\n) 2> >(tee -a "
+            + shlex.quote(self.log_file) + " >&2)\n"
+            "__code=$?\nsleep 0.2\nexit \"$__code\"\n"
+        )
+        # watch=True: killing flatpak-spawn alone leaves the host process
+        # running; --watch-bus ties it to the spawn client (Reject cancels).
+        argv = sandbox.host_command(["bash", "-c", script], cwd=self.cwd, watch=True)
+        self.terminal.spawn_async(
+            Vte.PtyFlags.DEFAULT, self.cwd, argv, None,
+            GLib.SpawnFlags.DEFAULT, None, None, -1, None,
+            self._spawned, None,
+        )
 
-        try:
-            self._proc = subprocess.Popen(
-                sandbox.host_command(_argv(exe, self.title, str(self._script)),
-                                     cwd=str(self._tmp), watch=False),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except OSError as exc:
-            GLib.idle_add(self._finish, 126, str(exc))
-            return False
-        GLib.timeout_add(400, self._check)
-        return True
-
-    def _check(self):
+    def _spawned(self, terminal, pid, error, user_data):
+        if error is not None:
+            GLib.idle_add(self._finish, 126, error.message)
+            return
+        self._pid = pid
+        # Reject can land before the spawn callback; apply it once the pid exists
+        # so a rejected job never keeps running uncancelled.
         if self.cancelled:
-            # Finish, not merely clean up: on_finish is what closes the progress
-            # dialog and clears the busy state. Skipping it left the modal open and
-            # made every later run report a job already in progress.
-            self._finish(130, "Cancelled by user.")
-            return False
-        if self._status is None:
-            return True
-        raw = self._read_status()
-        if raw:
-            return self._consume(raw)
-        # No status yet. A wrapper that died without publishing (kill -9, or a
-        # window close that fired no trap) must end the job as incomplete, not
-        # wait forever. Probe the lock only after the post-flock "started" marker
-        # proves the wrapper took the lock: probing earlier races the exec/flock
-        # startup window and can steal the lock from a live wrapper (brief 24).
-        if not self._started:
-            self._started = bool(self._started_path and self._started_path.exists())
-            return True
-        fd = self._grab_lock()
-        if fd is None:
-            return True  # lock held -> wrapper alive
-        # We hold the lock, so the wrapper is gone. Re-read status: it may have
-        # been published just before exit. Absence now is definitive.
-        os.close(fd)
-        raw = self._read_status()
-        if raw:
-            return self._consume(raw)
-        self._finish(None, "")
-        return False
+            self._signal(signal.SIGTERM)
+            self._kill_src = GLib.timeout_add(_KILL_GRACE_MS, self._escalate)
 
-    def _read_status(self):
-        try:
-            return self._status.read_text("utf-8").strip()
-        except OSError:
-            return ""
-
-    def _consume(self, raw):
-        if raw == "interrupted":
-            self._finish(None, "")
-        else:
-            try:
-                code = int(raw)
-            except ValueError:
-                code = 1
-            self._finish(code, "")
-        return False
-
-    def _grab_lock(self):
-        """Non-blocking grab of the job lock; returns an open fd or None.
-
-        A successful grab means nobody holds the lock. Only called after the
-        started marker, so it never races a live wrapper's startup."""
-        if self._lock is None:
-            return None
-        try:
-            fd = os.open(self._lock, os.O_RDWR)
-        except OSError:
-            return None
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            os.close(fd)
-            return None
-        return fd
+    def _child_exited(self, terminal, status):
+        code = os.waitstatus_to_exitcode(status)
+        if code < 0:
+            code = 128 - code
+        self._finish(code, "")
 
     def _finish(self, code, error):
-        # Keep the script on failure only while the terminal process lives;
-        # the reaper removes it once the emulator is gone. No process means
-        # nothing can still read it.
-        self._cleanup(code == 0 or self._proc is None)
-        if self._proc is not None:
-            self._reap_tries = 0
-            GLib.timeout_add(500, self._reap)
+        if self.finished:
+            return False
+        self.finished = True
+        if self._kill_src is not None:
+            GLib.source_remove(self._kill_src)
+            self._kill_src = None
         self.on_finish(code, error)
         return False
 
-    def _reap(self):
-        # poll() reaps the emulator child (no zombie) and marks the terminal
-        # gone. bash reads the script through an open fd, so unlinking after
-        # the status file was published is safe even if the window lingers.
-        # The cap covers an emulator that never exits.
-        self._reap_tries += 1
-        if self._proc.poll() is not None or self._reap_tries >= 240:
-            self._cleanup(True)
-            return False
-        return True
-
     def cancel(self):
+        """Stop the command. VTE puts the child in its own process group, so
+        killpg reaches bash and the tool it waits for; SIGKILL escalates if the
+        group ignores SIGTERM, so a rejected job cannot outlive the window."""
         self.cancelled = True
-        if self._proc and self._proc.poll() is None:
-            try:
-                self._proc.terminate()
-            except OSError:
-                pass
+        if self._pid is None or self.finished:
+            return
+        self._signal(signal.SIGTERM)
+        self._kill_src = GLib.timeout_add(_KILL_GRACE_MS, self._escalate)
 
-    def _cleanup(self, remove_script):
-        for path, allowed in (
-            (self._status, True),
-            (self._status_tmp, True),
-            (self._started_path, True),
-            (self._script, remove_script),
-            (self._lock, remove_script),
-        ):
-            if path is not None and allowed and path.exists():
-                try:
-                    path.unlink()
-                except OSError:
-                    pass
-        if remove_script and self._tmp is not None:
-            try:
-                self._tmp.rmdir()
-            except OSError:
-                pass
+    def _escalate(self):
+        self._kill_src = None
+        if not self.finished:
+            self._signal(signal.SIGKILL)
+        return False
 
-
-def classify_outcome(title, code, error, artifact_changed, partial_ok, verdict,
-                     verdict_alone=False):
-    """Decide a terminal job's outcome from exit code and artifact/log evidence.
-
-    Returns (outcome, message); outcome is ok/warn/cancelled/fail/incomplete. The
-    caller maps ok/warn to continuing the chain and the rest to a reload.
-    code is None when the run ended without an explicit exit status (interrupted
-    or killed): that is incomplete, never success, and no artifact/log evidence
-    can upgrade it - completeness is not inferred from cfg contents (brief 05).
-    """
-    if code is None:
-        return "incomplete", title + ": interrupted - the run did not finish."
-    if code == 0:
-        return "ok", title + ": done."
-    detail = error or ("exit code %d" % code)
-    # Narrow tolerance: a log verdict (only the diagnostic validator complained)
-    # upgrades to ok solely when the artifact was actually produced. A rewritten
-    # cfg alone is not success - the tooling runs after the write - so an empty
-    # verdict with a changed artifact stays a failure, never a warning.
-    # umo writes nothing when every mod is current, so its verdict needs no artifact.
-    if verdict and (artifact_changed or verdict_alone):
-        return "ok", title + ": " + verdict
-    if partial_ok:
-        return "warn", title + ": completed with warnings (%s)." % detail
-    if code == 130:
-        return "cancelled", title + ": cancelled."
-    msg = error or ("Command exited with code %d. See the terminal log." % code)
-    return "fail", title + " failed: " + msg
+    def _signal(self, sig):
+        try:
+            os.killpg(self._pid, sig)
+        except OSError:
+            pass

@@ -9,16 +9,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
-from gui.icons import (
-    ICON_PIXELS,
-    MENU_GAP,
-    _icon_image,
-    button_image,
-    decorate,
-    decorate_menu_item,
-    gtk_settings,
-    menu_icon,
-)
+from gui.icons import ICON_PIXELS, button_image, decorate, decorate_menu_item
 from momw_integrator.text import expand_home, normalize_path_part
 
 STEP_LABELS = ("Paths", "Mod Packs", "Mods")
@@ -36,14 +27,8 @@ ADAPT_BODY_WIDTH = 568  # RuleAdaptDialog content box
 ADAPT_TABLE_WIDTH = 536  # RuleAdaptDialog table scroll
 MODS_TAB_WIDTH = 150  # custom mods tab labels
 PENDING_TAB_WIDTH = 104  # Pending tab label
-# Run in terminal: one pinned footprint for every task, measured from Refresh
-# Baseline (brief 58). The wrap cap keeps the labels' natural width inside it.
-TERMINAL_WIDTH = 470
-TERMINAL_HEIGHT = 266
-TERMINAL_LABEL_CHARS = 54
 SEPARATOR_GAP = 4  # flags dialog footer separator padding
 SEPARATOR_GAP_NONE = 0  # step-body separator padding (packs, paths)
-POPOVER_SEPARATOR_MARGIN = 3  # Mint-X reference breathing room (owner 12-11)
 
 
 def fixed_dialog(dialog):
@@ -240,155 +225,6 @@ def menu_item(label, cb=None, args=(), tip=None, sensitive=True, icon=None):
     return item
 
 
-def popover_row(label, cb=None, args=(), tip=None, sensitive=True, icon=None):
-    """The single Gtk.ModelButton creation point (brief 50): a row for a
-    hand-composed popover. ModelButton's own icon property never shows beside
-    text (update_visibility: iconic || !has_text), so the row carries its own
-    icon+label box; gtk-menu-images visibility is a settings notify handler,
-    disconnected on destroy."""
-    row = Gtk.ModelButton()
-    row.set_property("centered", False)
-    row.set_sensitive(sensitive)
-    if tip:
-        row.set_tooltip_text(tip)
-    if cb is not None:
-        row.connect("clicked", cb, *args)
-    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=MENU_GAP)
-    name = icon or menu_icon(label)
-    theme = Gtk.IconTheme.get_default()
-    if name and theme is not None and theme.has_icon(name):
-        image = _icon_image(name, Gtk.IconSize.MENU, ICON_PIXELS)
-        image.set_no_show_all(True)
-        settings = gtk_settings()
-        if settings is None:
-            image.show()
-        else:
-            def sync(*_):
-                image.set_visible(bool(settings.get_property("gtk-menu-images")))
-
-            handler = settings.connect("notify::gtk-menu-images", sync)
-            row.connect("destroy", lambda *_: settings.disconnect(handler))
-            sync()
-        box.pack_start(image, False, False, 0)
-    box.pack_start(Gtk.Label(label=label, xalign=0.0), True, True, 0)
-    # GtkBin.add refuses a second child: drop ModelButton's internal box first.
-    inner = row.get_child()
-    if inner is not None:
-        row.remove(inner)
-    row.add(box)
-    box.show_all()
-    return row
-
-
-POPOVER_PAD = 6  # burger-menu reference border, the popover standard (owner 12-14)
-
-
-def popover_box():
-    """The standard popover content container (burger-menu reference, owner
-    12-14): a zero-spacing vbox with the reference border. Pack popover_row()
-    and popover_separator() into it so every popover shares the burger's
-    padding and row rhythm."""
-    box = vbox(spacing=0)
-    box.set_border_width(POPOVER_PAD)
-    return box
-
-
-def popover_list_provider():
-    """Row height for a popover checkbox list, matched to the burger-menu
-    reference (owner 12-14): probe a ModelButton's theme min-height and apply it
-    to rows carrying the `folder-row` class. Horizontal padding stays 0 so the
-    checkboxes align with the search entry's left edge; the separator row
-    carries no class and keeps its own padded margin."""
-    probe = Gtk.Popover()
-    ref = Gtk.ModelButton(label="reference")
-    probe.add(ref)
-    min_height = ref.get_style_context().get_property(
-        "min-height", Gtk.StateFlags.NORMAL
-    )
-    provider = Gtk.CssProvider()
-    # Zero the theme's left margin on the check indicator node so the square
-    # starts at the row's left edge, flush with the search entry (owner 12-14).
-    provider.load_from_data(
-        (".folder-row { min-height: %dpx; }"
-         ".folder-row check { margin-left: 0; }" % min_height).encode()
-    )
-    return provider
-
-
-def _separator_probes():
-    """Fresh unshown widgets carrying the theme's RAW popover and menu
-    separator colours: a standalone Gtk.StyleContext resolves no theme, the
-    live separator's own context would include our correction, and a cached
-    probe menu keeps stale colours across theme switches (probed)."""
-    pop = Gtk.Popover()
-    psep = Gtk.Separator()
-    pop.add(psep)
-    menu = Gtk.Menu()
-    msep = Gtk.SeparatorMenuItem()
-    menu.append(msep)
-    # The menu must outlive the call: dropping it unparents the probe item
-    # and its style path loses the menu ancestor (probed).
-    return pop, psep, msep, menu
-
-
-def _separator_rule():
-    """Uniform Mint-X reference margin on every theme (owner 12-11), plus a
-    colour fix where the theme paints `popover separator` with the popover
-    background itself (Mint-L/Mint-Y, light and dark): an invisible line.
-    Borrow the theme's own menu separator colour there. Themes drawing a
-    visible line - background or borders, as Mint-X does - keep their colour."""
-    pop, psep, msep, _menu = _separator_probes()
-    state = Gtk.StateFlags.NORMAL
-    bg = pop.get_style_context().get_background_color(state)
-    ctx = psep.get_style_context()
-    invisible = ctx.get_background_color(state).to_string() == bg.to_string()
-    if invisible:
-        for side in ("top", "bottom"):
-            # border-*-color defaults to opaque currentColor even at zero width.
-            if ctx.get_property("border-%s-width" % side, state) == 0:
-                continue
-            border = ctx.get_property("border-%s-color" % side, state)
-            if border.alpha > 0 and border.to_string() != bg.to_string():
-                invisible = False
-    rule = "separator { margin: %dpx 0;" % POPOVER_SEPARATOR_MARGIN
-    if invisible:
-        color = msep.get_style_context().get_background_color(state)
-        rule += " background-color: %s;" % color.to_string()
-    return rule + " }"
-
-
-def popover_separator():
-    """The single Gtk.Separator creation point for popover content (owner
-    12-11): a per-widget provider applies _separator_rule(), re-decided on
-    gtk-theme-name changes so theme switches re-evaluate. Healthy themes
-    keep the theme's own line colour; the vertical margin follows the Mint-X
-    reference on every theme."""
-    sep = Gtk.Separator()
-    provider = Gtk.CssProvider()
-    sep.get_style_context().add_provider(
-        provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-    )
-    applied = {"rule": ""}
-
-    def sync(*_):
-        rule = _separator_rule()
-        if rule != applied["rule"]:
-            applied["rule"] = rule
-            provider.load_from_data(rule.encode("utf-8"))
-
-    settings = gtk_settings()
-    if settings is not None:
-        # Idle: the screen's theme provider reloads after the notify, and a
-        # hidden popover's separator gets no style-updated of its own.
-        handler = settings.connect(
-            "notify::gtk-theme-name",
-            lambda *_: GLib.idle_add(lambda: (sync(), False)[1]),
-        )
-        sep.connect("destroy", lambda *_: settings.disconnect(handler))
-    sync()
-    return sep
-
-
 def nav_pair(*buttons, spacing=6):
     row = hbox(spacing=0)
     group = hbox(spacing=spacing)
@@ -580,52 +416,3 @@ class PathRow(Gtk.Box):
         self.entry.set_text(v or "")
 
 
-class TerminalProgressDialog(Gtk.Dialog):
-    """Non-modal notice shown while an external terminal owns the workflow."""
-
-    def __init__(self, parent, title, note=""):
-        super().__init__(title="Running in terminal", transient_for=parent, modal=False)
-        # One pinned footprint for every task (brief 58). resizable=False sizes
-        # to the content's NATURAL request, so the wrap cap below keeps the
-        # natural width inside the pin instead of widening the window.
-        self.set_default_size(TERMINAL_WIDTH, TERMINAL_HEIGHT)
-        self.set_resizable(False)
-        self.set_size_request(TERMINAL_WIDTH, TERMINAL_HEIGHT)
-        self.set_deletable(False)
-        # The notice must not steal focus from the terminal it announces: under
-        # focus-stealing prevention a focused dialog makes the asynchronously
-        # mapped terminal open behind it (brief 21).
-        self.set_focus_on_map(False)
-        area = self.get_content_area()
-        area.set_spacing(10)
-        area.set_border_width(16)
-        # no_show_all: show_all() must not resurrect the empty action-area box
-        action_box = area.get_children()[0]
-        action_box.set_no_show_all(True)
-        action_box.hide()
-        row = hbox(spacing=10)
-        spinner = Gtk.Spinner()
-        spinner.start()
-        row.pack_start(spinner, False, False, 0)
-        row.pack_start(bold(title), True, True, 0)
-        area.pack_start(row, False, False, 0)
-        body = dim(
-            "The command runs in your own terminal window and closes automatically "
-            "on success. On failure the window stays open so you can read the log.",
-            wrap=True,
-        )
-        body.set_max_width_chars(TERMINAL_LABEL_CHARS)
-        area.pack_start(body, False, False, 0)
-        if note:
-            note_label = dim(note, wrap=True)
-            note_label.set_max_width_chars(TERMINAL_LABEL_CHARS)
-            area.pack_start(note_label, False, False, 0)
-        self.cancel_btn = button(
-            "Cancel", tip="Stop waiting and terminate the running command"
-        )
-        bar = hbox()
-        bar.pack_end(self.cancel_btn, False, False, 0)
-        area.pack_end(bar, False, False, 0)
-
-    def connect_cancel(self, callback):
-        self.cancel_btn.connect("clicked", lambda *_: callback())

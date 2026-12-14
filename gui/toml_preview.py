@@ -36,13 +36,12 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GtkSource", "3.0")
 gi.require_version("PangoCairo", "1.0")
-from gi.repository import Gdk, GLib, Gtk, GtkSource, PangoCairo  # noqa: E402
+from gi.repository import GLib, Gtk, GtkSource, PangoCairo
 
 from gui.icons import gtk_settings  # noqa: E402
 from gui.widgets import dim, scrolled  # noqa: E402
 from momw_integrator import syntax_schemes as syn  # noqa: E402
 from momw_integrator.config import TOML_PATH  # noqa: E402
-from momw_integrator.theme import FOLD_MARK_ALPHA  # noqa: E402
 from momw_integrator.toml_writer import AUTO_MARKER, build_toml  # noqa: E402
 
 _INDENT_LABELS = (("2", "2 spaces"), ("4", "4 spaces"), ("8", "8 spaces"),
@@ -52,58 +51,6 @@ _KEY = re.compile(r"([A-Za-z0-9_.-]+)\s*=")
 _STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 _LITERAL = re.compile(r"'[^']*'")
 _SCAN = re.compile(r'"(?:[^"\\]|\\.)*"|\'[^\']*\'|[\[\],=]|#')
-
-
-def _pack_spans(lines):
-    """(listName, lo, hi) per [[Customizations]] block, in file order. hi is
-    the next plain heading (or len); a block without a listName yields None.
-    The single span source for the generation marks and the pack selector."""
-    heads = [i for i, l in enumerate(lines)
-             if re.match(r"^\[\[Customizations\]\][ \t]*$", l)]
-    out = []
-    for k, lo in enumerate(heads):
-        hi = heads[k + 1] if k + 1 < len(heads) else len(lines)
-        name = None
-        for j in range(lo + 1, hi):
-            m = re.match(r"\s*listName\s*=\s*[\"']([^\"']+)", lines[j])
-            if m:
-                name = m.group(1)
-                break
-        out.append((name, lo, hi))
-    return out
-
-
-def _hex(r, g, b):
-    return "#%02x%02x%02x" % (
-        max(0, min(255, round(r * 255))),
-        max(0, min(255, round(g * 255))),
-        max(0, min(255, round(b * 255))),
-    )
-
-
-def line_body(buf, i):
-    """Line text without the diff prefix."""
-    it = buf.get_iter_at_line(i)
-    en = it.copy()
-    en.forward_to_line_end()
-    t = buf.get_text(it, en, False)
-    return t[3:] if t[1:2] in (" ", "+", "-") else t
-
-
-def _rgb(hexstr):
-    c = Gdk.RGBA()
-    c.parse(hexstr)
-    return (c.red, c.green, c.blue)
-
-
-def _band(base, hue_hex, fraction):
-    hue = Gdk.RGBA()
-    hue.parse(hue_hex)
-    return _hex(
-        base.red + (hue.red - base.red) * fraction,
-        base.green + (hue.green - base.green) * fraction,
-        base.blue + (hue.blue - base.blue) * fraction,
-    )
 
 
 class _DiffNumberColumn(GtkSource.GutterRenderer):
@@ -146,9 +93,12 @@ class _DiffNumberColumn(GtkSource.GutterRenderer):
         cr.move_to(cell_area.x + cell_area.width - w,
                    cell_area.y + (cell_area.height - h) // 2)
         PangoCairo.show_layout(cr, layout)
+from gui.toml_preview_tags import TomlPreviewTags
+from gui.toml_preview_fold import TomlPreviewFold
+from gui.toml_preview_util import _pack_spans, _hex, line_body, _rgb, _band
 
 
-class TomlPreview(Gtk.Box):
+class TomlPreview(TomlPreviewTags, TomlPreviewFold, Gtk.Box):
     """TOML tab: select row top-right, diff + syntax-highlighted view below."""
 
     def __init__(self, app, result):
@@ -383,98 +333,7 @@ class TomlPreview(Gtk.Box):
             col.queue_draw()
 
     # ---- folding (view-only; buffer bytes never change) ----
-    def _fold_regions(self):
-        """(head, end) buffer line spans: pack/insert headings, multi-line
-        arrays and insertBlock bodies. end is exclusive."""
-        buf = self.view.get_buffer()
-        heads = []
-        for i in range(buf.get_line_count()):
-            t = line_body(buf, i)
-            if re.match(r"^\[\[Customizations(\.insert)?\]\]", t):
-                heads.append((i, "head"))
-            elif t.rstrip().endswith('"""') and t.count('"""') == 1:
-                heads.append((i, "block"))
-            elif re.match(r"^[A-Za-z0-9_.-]+\s*=\s*\[", t) \
-                    and not t.rstrip().endswith("]"):
-                heads.append((i, "array"))
-        regions = []
-        for n, (start, kind) in enumerate(heads):
-            if kind == "head":
-                end = heads[n + 1][0] if n + 1 < len(heads) else buf.get_line_count()
-            elif kind == "block":
-                end = start + 1
-                while end < buf.get_line_count():
-                    if '"""' in line_body(buf, end):
-                        end += 1
-                        break
-                    end += 1
-            else:
-                end = start + 1
-                while end < buf.get_line_count():
-                    if line_body(buf, end).strip().startswith("]"):
-                        end += 1
-                        break
-                    end += 1
-            if end > start + 1:
-                regions.append((start, end))
-        return regions
 
-    def _apply_folds(self):
-        buf = self.view.get_buffer()
-        buf.remove_tag_by_name("folded", buf.get_start_iter(), buf.get_end_iter())
-        for start, end in self._regions:
-            if start in self._folded:
-                s = buf.get_iter_at_line(start + 1)
-                e = buf.get_iter_at_line(end)
-                buf.apply_tag_by_name("folded", s, e)
-        self.view.queue_draw()
-
-    def _toggle_fold(self, head):
-        if head in self._folded:
-            self._folded.discard(head)
-        else:
-            self._folded.add(head)
-        self._apply_folds()
-
-    def _on_click(self, view, event):
-        bx, by = view.window_to_buffer_coords(
-            Gtk.TextWindowType.WIDGET, int(event.x), int(event.y))
-        it = view.get_iter_at_location(bx, by)[1]
-        line = it.get_line()
-        for start, _end in self._regions:
-            if start == line:
-                self._toggle_fold(line)
-                return True
-        return False
-
-    def _draw_fold_marks(self, view, cr):
-        """Trailing ellipsis on folded heads; decoration only."""
-        if not self._folded:
-            return
-        buf = view.get_buffer()
-        ctx = view.get_style_context()
-        found, fg = ctx.lookup_color("theme_fg_color")
-        if not found:
-            return
-        cr.set_source_rgba(fg.red, fg.green, fg.blue, FOLD_MARK_ALPHA)
-        cr.select_font_face("Monospace", 0, 0)
-        cr.set_font_size(12)
-        ascent = cr.font_extents()[0]
-        rect = view.get_visible_rect()
-        for start, _end in self._regions:
-            if start not in self._folded:
-                continue
-            it = buf.get_iter_at_line(start)
-            y, _h = view.get_line_yrange(it)
-            if y < rect.y - 20 or y > rect.y + rect.height:
-                continue
-            end = it.copy()
-            end.forward_to_line_end()
-            loc = view.get_iter_location(end)
-            wx, wy = view.buffer_to_window_coords(
-                Gtk.TextWindowType.WIDGET, loc.x, loc.y)
-            cr.move_to(wx + 6, wy + ascent)
-            cr.show_text("...")
 
     def _on_map(self, view):
         view.disconnect(self._map_handler)
@@ -508,79 +367,9 @@ class TomlPreview(Gtk.Box):
                 break
         return False
 
-    def _tag(self, buf, name, start, end):
-        if end > start:
-            buf.apply_tag_by_name(
-                name, buf.get_iter_at_offset(start), buf.get_iter_at_offset(end))
 
-    def _tag_content(self, buf, text, off):
-        """Syntax tags for one TOML line; offset is its buffer position."""
-        if self._in_block:
-            close = text.find(self._in_block)
-            if close == -1:
-                self._tag(buf, "string", off, off + len(text))
-                return
-            self._tag(buf, "string", off, off + close + 3)
-            self._in_block = ""
-            self._tag_content(buf, text[close + 3:], off + close + 3)
-            return
-        stripped = text.lstrip()
-        lead = len(text) - len(stripped)
-        if not stripped:
-            return
-        if stripped.startswith("#"):
-            self._tag(buf, "comment", off + lead, off + len(text))
-            return
-        if stripped.startswith("["):
-            close = text.find("]", off + lead)
-            end = close + 1 if close != -1 else len(text)
-            self._tag(buf, "heading", off + lead, off + end)
-            return
-        m = _KEY.match(text, lead)
-        if m:
-            self._tag(buf, "key", off + m.start(1), off + m.end(1))
-            eq = text.find("=", m.end(1))
-            self._tag(buf, "punct", off + eq, off + eq + 1)
-            self._tag_value(buf, text, m.end(), off)
-            return
-        self._tag_scan(buf, text, off)
-
-    def _tag_value(self, buf, text, vs, off):
-        # _KEY ends at '=', so the value may start after spaces or a tab
-        while vs < len(text) and text[vs] in " \t":
-            vs += 1
-        value = text[vs:]
-        if value.startswith(('"""', "'''")):
-            delim = value[:3]
-            close = text.find(delim, vs + 3)
-            if close == -1:
-                self._tag(buf, "string", off + vs, off + vs + 3)
-                self._in_block = delim
-                self._tag(buf, "string", off + vs + 3, off + len(text))
-            else:
-                # triple-quoted string closed on its own line
-                self._tag(buf, "string", off + vs, off + close + 3)
-                self._tag_content(buf, text[close + 3:], off + close + 3)
-        elif value.startswith('"'):
-            m = _STRING.match(text, vs)
-            end = m.end() if m else len(text)
-            self._tag(buf, "string", off + vs, off + end)
-        elif value.startswith("'"):
-            m = _LITERAL.match(text, vs)
-            end = m.end() if m else len(text)
-            self._tag(buf, "string", off + vs, off + end)
-        elif value.startswith("["):
-            self._tag_scan(buf, text, off, start=vs)
         # numbers / booleans stay in the theme's plain foreground
 
-    def _tag_scan(self, buf, text, off, start=0):
-        for m in _SCAN.finditer(text, start):
-            tok = m.group(0)
-            if tok.startswith("#"):
-                self._tag(buf, "comment", off + m.start(), off + len(text))
-                break
-            role = "string" if tok[0] in ('"', "'") else "punct"
-            self._tag(buf, role, off + m.start(), off + m.end())
 
     # ---- live restyle ----
     def _restyle(self):

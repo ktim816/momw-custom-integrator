@@ -7,6 +7,8 @@ are assembled by hand for the same reason: Gtk.ImageMenuItem resets its image to
 icon-size MENU, which discards any explicit pixel size.
 """
 
+from pathlib import Path
+
 from gi.repository import GObject, Gtk
 
 # Standard symbolic names, present in Mint-Y, Mint-X and Adwaita alike.
@@ -28,7 +30,7 @@ ICON_BY_LABEL = {
     "List Source: Beta": "network-server-symbolic",
     "List Source: Release": "network-server-symbolic",
     "Check for updates": "view-refresh-symbolic",
-    "Update": "software-update-available-symbolic",
+    "Update": "momw-update-symbolic",
     "Open Config Folder": "folder-symbolic",
     "About": "help-about-symbolic",
     "Download & Install": "folder-download-symbolic",
@@ -141,7 +143,10 @@ def _resolve(label, theme):
     if isinstance(extra, str):
         extra = (extra,)
     for name in (primary,) + tuple(extra):
-        if theme.has_icon(name):
+        if name == OVERRIDE_ICON:
+            if _private_theme().has_icon(name):
+                return name
+        elif theme.has_icon(name):
             return name
     return None
 
@@ -158,8 +163,44 @@ def menu_icon(label):
     return _resolve(_normalise(label), theme)
 
 
+# Mint-X ships software-update-available-symbolic as a solid burst: its SVG
+# carries no arrow cut-out (Adwaita's does), so the Update glyph ships with the
+# app in icon_assets/ and is recolored by GTK's own symbolic loader. A private
+# (non-singleton) IconTheme supplies the bundled name; the default theme keeps
+# serving every other icon.
+OVERRIDE_ICON = "momw-update-symbolic"
+_override_theme = None
+
+
+def _private_theme():
+    global _override_theme
+    if _override_theme is None:
+        theme = Gtk.IconTheme.new()
+        theme.prepend_search_path(str(Path(__file__).parent / "icon_assets"))
+        theme.set_custom_theme("MomwSymbols")
+        _override_theme = theme
+    return _override_theme
+
+
+def _override_image(pixels):
+    info = _private_theme().lookup_icon(OVERRIDE_ICON, pixels, 0)
+    image = Gtk.Image()
+
+    def refresh(*_args):
+        result = info.load_symbolic_for_context(image.get_style_context())
+        pixbuf = result[0] if isinstance(result, tuple) else result
+        image.set_from_pixbuf(pixbuf)
+
+    image.connect("style-updated", refresh)
+    image.connect("state-flags-changed", refresh)
+    refresh()
+    return image
+
+
 def _icon_image(name, icon_size, pixels=None):
     """The single Gtk.Image.new_from_icon_name creation point (brief 49)."""
+    if name == OVERRIDE_ICON:
+        return _override_image(pixels or 16)
     image = Gtk.Image.new_from_icon_name(name, icon_size)
     if pixels is not None:
         image.set_pixel_size(pixels)

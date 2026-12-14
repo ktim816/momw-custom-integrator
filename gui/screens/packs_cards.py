@@ -348,9 +348,10 @@ class PacksCards:
         if ml.installed:
             # Per-pack verdict (brief 21): updating one pack must not mark another
             # Up to date. One pair rule on both sites (brief 27): Up to date when
-            # the remote pair is complete and equals the stamp, or the remote
-            # version is older than the recorded one (umo never downgrades, owner
-            # 12-08); an unknown remote offers Update, never a claim of currency.
+            # the remote pair is complete and equals the stamp on either site
+            # (synced branches, owner 12-14), or the remote version is older than
+            # the recorded one (umo never downgrades, owner 12-08); an unknown
+            # remote offers Update, never a claim of currency.
             # The badge tells not-requested and fetching apart from a real failure
             # (brief 29).
             info = momw_api.update_status(ml.name, cached_only=True)

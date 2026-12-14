@@ -14,8 +14,9 @@ from . import sandbox
 from .config import APP_STATE_DIR
 
 # A successful probe is stored against the binary's identity (owner 12-14):
-# an unchanged OpenMW is never re-run on a warm app start. Check for updates
-# and a List Source switch force a fresh measurement.
+# an unchanged OpenMW is never re-run on a warm app start or a site switch
+# (the binary is site-independent). Only Check for updates forces a fresh
+# measurement.
 PROBE_CACHE = APP_STATE_DIR / "openmw-probe.json"
 
 _BARE = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
@@ -57,10 +58,12 @@ def _binary_path():
     return (run.stdout or "").strip() if run.returncode == 0 else ""
 
 
-def _cached_probe():
+def cached_probe():
     """The stored answer while the binary keeps its path, mtime and size.
 
     None on any mismatch or unreadable cache: the caller measures again.
+    A file read plus one stat, cheap enough for the UI thread: a warm site
+    switch settles the gate without a worker or a spinner (owner 12-14).
     """
     try:
         entry = json.loads(PROBE_CACHE.read_text("utf-8"))
@@ -97,7 +100,7 @@ def probe(force=False):
     is cached: failures stay cheap and are retried on the next probe.
     """
     if not force:
-        cached = _cached_probe()
+        cached = cached_probe()
         if cached is not None:
             return cached
     path = _binary_path()

@@ -54,13 +54,18 @@ def forget(pack, olds):
             pass
 
 
-def overlay(paths, pack):
+def overlay(paths, pack, remap=None):
     """Display-only old->new substitution for the Base Paths tree.
 
     A remapped target already present in the list is not duplicated: the old
     entry drops out instead. Rule validation never sees this mapping.
+    A caller that already holds the registry (the model build) passes it in
+    so the render path stays disk-free.
     """
-    remap = load(pack)
+    if remap is None:
+        if not pack:
+            return list(paths)
+        remap = load(pack)
     if not remap:
         return list(paths)
     out, seen = [], set()

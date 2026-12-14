@@ -1,0 +1,208 @@
+"""App status/progress mixin: the statusbar line, pulse and busy state."""
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import GLib, Gtk
+
+
+class AppStatus:
+    # ---------- progress ----------
+    def _queue_status_resize(self):
+        """GTK3 does not guarantee the statusbar label re-allocates when a
+        sibling's visibility or request changes, so a narrow share can outlive
+        its cause and ellipsize a short text until an unrelated resize
+        (owner 12-09, measured). One idle pass at the settled geometry keeps
+        the label's allocation equal to its current share."""
+        if self._status_resize_src is None:
+            self._status_resize_src = GLib.idle_add(self._status_resize)
+
+    def _status_resize(self):
+        self._status_resize_src = None
+        self._status_label.queue_resize()
+        return False
+
+    def _status_share_stale(self):
+        """The label must render min(natural text width, message area width).
+        The first map can allocate it before text/style settle and later passes
+        need not revisit it; a focus round-trip heals it (owner 12-09). An empty
+        label renders nothing, and GTK gives it 1 px against natural 0, so
+        enforcing the equality there would spin the idle resize forever."""
+        if not self._status_label.get_text():
+            return False
+        nat = self._status_label.get_preferred_width()[1]
+        share = self._status_label.get_parent().get_allocation().width
+        return self._status_label.get_allocation().width != min(nat, share)
+
+    def _on_status_label_alloc(self, *_args):
+        if self._status_share_stale():
+            self._queue_status_resize()
+
+    def _on_status_alloc(self, *_args):
+        if self._status_share_stale():
+            self._queue_status_resize()
+
+    def _on_status_focus(self, *_args):
+        self._queue_status_resize()
+
+    def _set_progress(self, fraction, text, level=""):
+        if self._progress_hide is not None:
+            GLib.source_remove(self._progress_hide)
+            self._progress_hide = None
+        self.progress.show()
+        if fraction is None:
+            # Indeterminate load: pulse until a real fraction or the finish.
+            if self._pulse_src is None:
+                self._pulse_src = GLib.timeout_add(100, self._pulse_progress)
+        else:
+            self._stop_pulse()
+            self.progress.set_fraction(max(0.0, min(1.0, fraction)))
+        if text:
+            self.say(text, level)
+        self._queue_status_resize()
+        return False
+
+    def _pulse_progress(self):
+        self.progress.pulse()
+        return True
+
+    def _stop_pulse(self):
+        if self._pulse_src is not None:
+            GLib.source_remove(self._pulse_src)
+            self._pulse_src = None
+
+    def _job_note(self, text, fraction=None):
+        """One writer for every in-flight load: the centred loader note during
+        the first catalog load, otherwise the header note, plus the status line
+        and the progress bar with the same text (owner 12-09). fraction None
+        pulses for loads whose length is unknown."""
+        screen = self.screens.get("packs")
+        if screen is not None and screen.is_loading():
+            screen.update_load(text)
+        else:
+            self._catalog_say(text)
+        self._set_progress(fraction, text)
+        return False
+
+    def _catalog_note_free(self):
+        """The catalog renders only while no foreground job owns the surfaces.
+        Its own engine probe does not count: that probe is part of the job."""
+        return not self.is_busy() and not (
+            self._openmw_busy and not getattr(self, "_catalog_busy", False)
+        )
+
+    def flag_note_free(self):
+        """The flag dialog's fetch is background too: it renders on the main
+        surfaces only while no foreground job, catalog or engine probe does."""
+        return (
+            not self.is_busy()
+            and not getattr(self, "_catalog_busy", False)
+            and not self._openmw_busy
+        )
+
+    def _finish_progress(self, text="", level=""):
+        self._set_progress(1.0, text, level)
+        self._progress_hide = GLib.timeout_add(500, self._hide_progress)
+
+    def _gate_nav(self, enabled):
+        for screen in self.screens.values():
+            screen.set_nav_enabled(enabled)
+    # ---------- chrome ----------
+
+    def say(self, text, level=""):
+        """The single status line, free for foreground jobs and step changes.
+
+        level: "" neutral, "warn" or "error" tints the line with the theme's
+        warning/error token. Every call resets the previous tint, so a new
+        message always carries its own severity.
+        """
+        if getattr(self, "status", None) is None:
+            return
+        self.status.pop(self.ctx)
+        self.status.push(self.ctx, text)
+        ctx = self.status.get_style_context()
+        ctx.remove_class("momw-status-warn")
+        ctx.remove_class("momw-status-error")
+        if level == "warn":
+            ctx.add_class("momw-status-warn")
+        elif level == "error":
+            ctx.add_class("momw-status-error")
+        self._queue_status_resize()
+
+    def busy(self, on, owner="job"):
+        """Spinner with owner counting, so concurrent jobs cannot stop it early.
+
+        Existing callers keep the default owner; the catalog passes its own, so a
+        scan finishing no longer halts the spinner while a fetch is still running.
+        """
+        owners = getattr(self, "_spin_owners", None)
+        if owners is None:
+            owners = set()
+            self._spin_owners = owners
+        if on:
+            owners.add(owner)
+        else:
+            owners.discard(owner)
+        spinner = getattr(self, "spinner", None)
+        if spinner is None:
+            return
+        spinner.start() if owners else spinner.stop()
+
+    def _hide_progress(self):
+        self._progress_hide = None
+        self._stop_pulse()
+        self.progress.hide()
+        self._queue_status_resize()
+        return False
+
+    def on_network_change(self, available):
+        """Gate every request button on live connectivity; while the network
+        is down the reason rides in the tooltip (GTK3 shows tooltips on
+        insensitive widgets). Screens derive their own busy state on top.
+        A lost network also aborts the in-flight requests: each job then
+        reports its own short failure instead of waiting out its timeouts."""
+        from momw_integrator import momw_api
+
+        if available:
+            momw_api.reset_abort()
+        else:
+            momw_api.abort_requests()
+        self._net_available = available
+        self.screens["paths"].set_network_enabled(available)
+        self.screens["packs"].set_network_enabled(available)
+
+    def _ensure_bg_label(self):
+        """Background text beside the header spinner, in a fixed 260px box.
+
+        size_request sets the minimum while max_width_chars keeps the natural
+        request far below it, so minimum and natural both resolve to 260 for any
+        text. HeaderBar allocates natural width, therefore the left group never
+        changes size and neither the spinner nor the centred title can move.
+        Ellipsis is applied against the allocated 260px.
+        """
+        if getattr(self, "bg_label", None) is not None:
+            return self.bg_label
+        spinner = getattr(self, "spinner", None)
+        if spinner is None:
+            return None
+        parent = spinner.get_parent()
+        if parent is None:
+            return None
+        from gi.repository import Pango
+
+        label = Gtk.Label(xalign=0.0)
+        label.set_ellipsize(Pango.EllipsizeMode.END)
+        label.set_width_chars(0)
+        label.set_max_width_chars(1)
+        label.set_size_request(280, -1)
+        label.get_style_context().add_class("dim-label")
+        label.set_no_show_all(True)
+        if isinstance(parent, Gtk.HeaderBar):
+            parent.pack_start(label)
+        elif isinstance(parent, Gtk.Box):
+            parent.pack_start(label, False, False, 0)
+            parent.reorder_child(label, parent.get_children().index(spinner) + 1)
+        else:
+            return None
+        label.show()
+        self.bg_label = label
+        return label

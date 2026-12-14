@@ -2,7 +2,7 @@
 
 import os
 
-from . import baseline, blacklist, replacements
+from . import baseline, base_remap, blacklist, replacements
 
 
 def base_paths_for(packs, mods_dir, name, cfg_data, cfg_content):
@@ -167,5 +167,8 @@ def build_model(name, packs, mods_dir, settings_data, cfg_data, cfg_content,
         "disk_off_paths": disk_off_paths,
         "disk_off_plugins": disk_off_plugins,
         "plugin_homes": homes,
+        # Display-only remap registry, loaded here so the step-3 render stays
+        # disk-free (check_custom_sort counters); writers refresh the model.
+        "base_remap": base_remap.load(name),
     }
     return root_dir, replace_index, model

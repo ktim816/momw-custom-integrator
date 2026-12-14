@@ -16,6 +16,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Pango", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango
 
+from gui.icons import decorate_dialog
 from gui.widgets import dim, loading_column, vbox
 from gui.widgets_popover import popover_list_provider, popover_separator
 
@@ -24,7 +25,8 @@ class _FolderPicker:
     """Checkbox folder mini-dialog for a --subset/--skip value (owner 12-14).
 
     A real window centered over the flags dialog, smaller than it, with a
-    native HeaderBar titlebar (centered flag title + WM close cross).
+    native HeaderBar titlebar (centered flag title + WM close cross) and a
+    bottom Close button.
     Non-modal for the WM; a GTK grab blocks input to the windows behind while
     open. The value entry is a read-only trigger that only opens/closes it.
     Inside: a
@@ -62,8 +64,13 @@ class _FolderPicker:
         self.header.set_show_close_button(True)
         self.header.set_title(title)
         self.widget.set_titlebar(self.header)
-        # The WM cross and Escape mean close, not destroy: the picker instance
-        # lives with the flags dialog and reopens with a fresh folder load.
+        close = self.widget.add_button("Close", Gtk.ResponseType.CLOSE)
+        close.set_tooltip_text("Keep the selection and close")
+        decorate_dialog(self.widget)
+        # No run() here: the response signal is the button's only wiring.
+        self.widget.connect("response", lambda *_: self.close())
+        # The WM cross, Escape and Close mean close, not destroy: the picker
+        # instance lives with the flags dialog and reopens with a fresh load.
         self.widget.connect("delete-event", lambda *_: self.close() or True)
         self.widget.connect("key-press-event", self._on_key)
         self.widget.connect("button-press-event", self._on_outside_click)

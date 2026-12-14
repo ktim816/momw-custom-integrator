@@ -263,6 +263,7 @@ class AppCatalog:
 
         self.tools = ToolSet(self.settings["tools_pack"])
         self.mods_dir = self.settings["mods_dir"] or ""
+        self._warm_umo_index()
         self.packs = []
         self._packs_loaded = True
         screen = self.screens["packs"]
@@ -277,6 +278,38 @@ class AppCatalog:
             screen.begin_load("Fetching mod lists from the MOMW GitLab repository...")
             self.say("")
             self._refresh_catalog_async(force=True)
+
+    def _warm_umo_index(self):
+        """Silent background warm-up of the installed-mods session cache.
+
+        umo is an AppImage: every invocation mounts its payload anew, and a
+        cold cache query costs seconds (measured 7.5 s cold vs 1.1 s warm).
+        Filling the cache here makes the first step-3 visit answer from memory
+        instead of freezing the UI thread. Best-effort: a failure stays silent,
+        the step-3 reader retries and the real paths report their own errors.
+        Flag catalogs stay lazy (brief 54); their disk cache already answers
+        without launching the tool.
+        """
+        from momw_integrator import umo_mods
+
+        binary = self.tools.get("umo")
+        if not binary:
+            return
+        packs = [
+            p for p in (self.current_list(), "custom")
+            if p and umo_mods.cached(p) is None
+        ]
+        if not packs:
+            return
+
+        def work():
+            for name in packs:
+                try:
+                    umo_mods.query(binary, name)
+                except RuntimeError:
+                    pass
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _packs_from_catalog(self):
         self.packs = discovery.packs_from_catalog(

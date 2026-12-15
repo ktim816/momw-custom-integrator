@@ -154,6 +154,27 @@ def display_parts(parts, mi, index):
     return parts
 
 
+def _prune_extracted(parent, keep):
+    """Drop sibling extraction trees whose source binary is gone (owner 12-15).
+
+    A tree without a readable stamp never completed (a crashed extraction),
+    so it is safe to drop too. Runs under _LOCK: no sibling is mid-extraction.
+    """
+    try:
+        entries = list(parent.iterdir())
+    except OSError:
+        return
+    for tree in entries:
+        if tree == keep or not tree.is_dir():
+            continue
+        try:
+            path = json.loads((tree / "stamp.json").read_text())["path"]
+        except (OSError, ValueError, KeyError, TypeError):
+            path = None
+        if path is None or not os.path.exists(path):
+            shutil.rmtree(tree, ignore_errors=True)
+
+
 def extracted_binary(binary):
     """AppRun of a one-time AppImage extraction, or the binary itself.
 
@@ -161,10 +182,11 @@ def extracted_binary(binary):
     mounts its squashfs payload through FUSE, and that dominates the run cost
     (measured 6-10 s per cold cache query vs ~1 s from the extracted tree,
     byte-identical output). Extract once under the app state dir (host-visible,
-    so the Flatpak host-spawn sees it), keyed by mtime+size: a Tools Pack
-    update re-extracts. Callers: the cache query, the flag-catalog help fetch,
-    and a background thread alongside the Update terminal jobs (owner 12-15).
-    Best-effort: any failure answers with the original binary.
+    so the Flatpak host-spawn sees it), keyed by path+mtime+size: a Tools Pack
+    update re-extracts, and trees of vanished binaries are pruned. Callers:
+    the cache query, the flag-catalog help fetch, and a background thread
+    alongside the Update terminal jobs (owner 12-15). Best-effort: any failure
+    answers with the original binary.
     """
     from . import config
 
@@ -175,13 +197,12 @@ def extracted_binary(binary):
             if head[:4] != b"\x7fELF" or head[8:11] != b"AI\x02":
                 return binary
             st = os.stat(binary)
-            base = (
-                config.APP_STATE_DIR / "umo-extracted"
-                / hashlib.sha1(binary.encode()).hexdigest()
-            )
+            parent = config.APP_STATE_DIR / "umo-extracted"
+            base = parent / hashlib.sha1(binary.encode()).hexdigest()
+            _prune_extracted(parent, base)
             stamp, root = base / "stamp.json", base / "root"
             appr = root / "AppRun"
-            want = {"mtime_ns": st.st_mtime_ns, "size": st.st_size}
+            want = {"path": binary, "mtime_ns": st.st_mtime_ns, "size": st.st_size}
             try:
                 if json.loads(stamp.read_text()) == want and os.access(appr, os.X_OK):
                     return str(appr)

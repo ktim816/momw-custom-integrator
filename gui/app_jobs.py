@@ -17,21 +17,6 @@ class AppJobs:
     def umo_command(self, action, pack="", mod=""):
         return commands.umo_command(self.tools, self.settings, action, pack, mod=mod)
 
-    def _extract_umo_async(self):
-        """Extract the umo AppImage alongside the terminal job (owner 12-15).
-
-        The one-time ~4 s extraction hides inside the long update run; the
-        cache queries afterwards answer from the extracted tree (~1 s cold
-        instead of 6-10 s through the FUSE mount).
-        """
-        from momw_integrator import umo_mods
-
-        binary = self.tools.get("umo")
-        if binary:
-            threading.Thread(
-                target=umo_mods.extracted_binary, args=(binary,), daemon=True
-            ).start()
-
     def configurator_command(self, pack, baseline_refresh=False):
         return commands.configurator_command(
             self.tools, self.settings, self.mods_dir, pack, baseline_refresh

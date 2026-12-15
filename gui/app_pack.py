@@ -86,7 +86,6 @@ class AppPack:
 
         pair = momw_api.current_pair(pack)
         freshness.tracker().mark(pack, self._pack_root(pack))
-        self._extract_umo_async()
         self._run_terminal(
             title + " " + pack,
             self.umo_command("install", pack),

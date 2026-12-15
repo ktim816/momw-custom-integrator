@@ -259,10 +259,19 @@ class AppCatalog:
         """
         if self._packs_loaded:
             return
-        from momw_integrator import momw_api
+        from momw_integrator import momw_api, umo_mods
 
         self.tools = ToolSet(self.settings["tools_pack"])
         self.mods_dir = self.settings["mods_dir"] or ""
+        # Extract the umo AppImage in parallel with the catalog/engine load
+        # (owner 12-15): queries and the flag fetch then answer from the
+        # extracted tree instead of paying the FUSE mount. The lock in
+        # umo_mods serializes this with the warm-up's first query.
+        umo_binary = self.tools.get("umo")
+        if umo_binary:
+            threading.Thread(
+                target=umo_mods.extracted_binary, args=(umo_binary,), daemon=True
+            ).start()
         self._warm_umo_index()
         self.packs = []
         self._packs_loaded = True

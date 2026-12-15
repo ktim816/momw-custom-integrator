@@ -52,10 +52,13 @@ sha-ledger; the changelog dir holds its tree oid). Per-list list:/oid keys
 are gone (brief 59). A Release cache is never served for Beta. The cache
 holds parse results, never page bodies. Tool flags are NOT stored here
 (brief 54): they live in a session-only store in tool_flags, fetched lazily
-when a flags dialog opens. Stamps are keyed by site and hold the pair plus
-count_rule="site"; legacy stamps (bare string, flat map, rule-less or
-raw-rule pair) stay readable and rebase once at equal version so the
-site-count switch raises no phantom Update badge.
+when a flags dialog opens. Stamps are keyed by site and hold the triple
+(version, items, cl_oid) plus count_rule="site"; cl_oid is the git blob oid
+of the changelog file that MENTIONS the slug (brief 02), so an in-place
+edit without a version bump still raises Update. Legacy stamps (bare
+string, flat map, rule-less, raw-rule or oid-less pair) stay readable and
+rebase once at equal (version, items) so the schema switches raise no
+phantom Update badge.
 
 Stdlib only, no authentication.
 """
@@ -108,7 +111,9 @@ USER_AGENT = "momw-custom-integrator/1.0 (+https://gitlab.com/modding-openmw)"
 # the parse result, never a page body. Schema 6 (brief 59): cards come from
 # the site index; the GitLab list-file parses, their sha-ledger entries and
 # the branch+build catalog records are dropped once on the first read.
-SCHEMA = 6
+# Schema 7 (brief 02): changelog identity — the cl/idx/pair records carry the
+# mentioning file's blob oid; schema-6 entries refetch once and rewrite.
+SCHEMA = 7
 
 # Changelog descent transport (brief 53): the two newest files are fetched as
 # one batch; a cold run may top up to the cap in a second batch query.
@@ -442,6 +447,7 @@ def _pair_result(entry):
         "version": entry["version"],
         "items": entry["items"],
         "date": entry.get("date", ""),
+        "cl_oid": entry.get("cl_oid") or "",
         "error": "",
     }
 
@@ -464,7 +470,7 @@ def _run():
     if state is None:
         state = {
             "req": 0, "budget": None, "cold": False, "degraded": False,
-            "cl": {}, "cl_fetched": {}, "cl_errors": {},
+            "cl": {}, "cl_oid": {}, "cl_fetched": {}, "cl_errors": {},
         }
         _RUN.state = state
     return state
@@ -787,9 +793,19 @@ def _cached_cl(br, version):
     return None
 
 
-def _cl_cache_put(br, version, slugs):
+def _cl_oid(br, version):
+    """The mentioning file's blob oid stored beside the parse (brief 02)."""
+    entry = _read_cache().get(_cl_key(br, version)) or {}
+    if entry.get("schema") == SCHEMA:
+        return entry.get("oid") or ""
+    return ""
+
+
+def _cl_cache_put(br, version, slugs, oid):
     raw = _read_cache()
-    raw[_cl_key(br, version)] = {"schema": SCHEMA, "at": time.time(), "slugs": slugs}
+    raw[_cl_key(br, version)] = {
+        "schema": SCHEMA, "at": time.time(), "slugs": slugs, "oid": oid,
+    }
     _write_cache(raw)
 
 
@@ -804,17 +820,24 @@ def _index(br):
     return {}
 
 
-def _index_merge(br, version, slugs):
-    """The persistent slug->version index: only a numerically newer mention
-    moves an entry; it is built from already fetched files and survives runs."""
+def _index_merge(br, version, slugs, oid):
+    """The persistent slug->version index: a numerically newer mention moves
+    an entry; an EQUAL version refreshes date+oid when the fresh parse differs
+    (brief 02: an in-place edit keeps the version but moves the file oid).
+    Built from already fetched files, it survives runs."""
     raw = _read_cache()
     key = "idx:%s" % br
     book = (raw.get(key) or {}).get("slugs") or {}
     changed = False
     for slug, date in slugs.items():
-        old = book.get(slug)
-        if not old or version_key(version) > version_key(old.get("version")):
-            book[slug] = {"version": version, "date": date}
+        old = book.get(slug) or {}
+        old_key = version_key(old.get("version"))
+        new_key = version_key(version)
+        if not old or new_key > old_key or (
+            new_key == old_key
+            and (date != old.get("date") or oid != old.get("oid"))
+        ):
+            book[slug] = {"version": version, "date": date, "oid": oid}
             changed = True
     if changed:
         raw[key] = {"schema": SCHEMA, "at": time.time(), "slugs": book}
@@ -822,8 +845,11 @@ def _index_merge(br, version, slugs):
 
 
 def _resolve_version(slug, versions, br, base, force):
-    """(version, date) of the newest changelog mentioning the slug, by BATCH
-    descent (brief 53).
+    """(version, date, cl_oid) of the newest changelog mentioning the slug,
+    by BATCH descent (brief 53). cl_oid is the blob oid of the file that
+    MENTIONS the slug — the descent-resolved file, never the newest window
+    file by default (brief 02); it comes from the fetched node, the cl cache
+    or the index, wherever the answer came from.
 
     The WINDOW=2 newest files are fetched as one flat batch query. A cold run
     whose slug is absent and whose index is empty tops up to DESCENT_CAP=8
@@ -834,6 +860,7 @@ def _resolve_version(slug, versions, br, base, force):
     idx = _index(br).get(slug)
     run = _run()
     run_cl = run["cl"].setdefault(br, {})
+    run_oid = run["cl_oid"].setdefault(br, {})
     force = force or _force_active()
 
     def batch(need):
@@ -844,10 +871,15 @@ def _resolve_version(slug, versions, br, base, force):
             if node is None or node.get("body") is None:
                 raise ApiError("changelog missing on %s: %s" % (br, v))
             slugs = parse_changelog(node["body"])
-            _cl_cache_put(br, v, slugs)
-            _index_merge(br, v, slugs)
+            oid = node.get("oid") or ""
+            _cl_cache_put(br, v, slugs, oid)
+            _index_merge(br, v, slugs, oid)
             run_cl[v] = slugs
+            run_oid[v] = oid
         run["cl_fetched"][br] = run["cl_fetched"].get(br, 0) + len(need)
+
+    def oid_of(version):
+        return run_oid.get(version) or _cl_oid(br, version)
 
     cl_errors = run["cl_errors"].setdefault(br, {})
     want = [
@@ -867,7 +899,7 @@ def _resolve_version(slug, versions, br, base, force):
         if slugs is None:
             if idx:
                 # Warm budget spent: the index answers, no deeper fetch.
-                return idx["version"], idx["date"]
+                return idx["version"], idx["date"], idx.get("oid") or ""
             fetched = run["cl_fetched"].get(br, 0)
             if not run["cold"] or fetched >= DESCENT_CAP:
                 raise ApiError(
@@ -886,11 +918,11 @@ def _resolve_version(slug, versions, br, base, force):
             if slugs is None:
                 raise ApiError("changelog missing on %s: %s" % (br, version))
         if slug in slugs:
-            return version, slugs[slug]
+            return version, slugs[slug], oid_of(version)
         if idx and version_key(version) <= version_key(idx["version"]):
-            return idx["version"], idx["date"]
+            return idx["version"], idx["date"], idx.get("oid") or ""
     if idx:
-        return idx["version"], idx["date"]
+        return idx["version"], idx["date"], idx.get("oid") or ""
     raise ApiError("slug not found in %s changelogs: %s" % (br, slug))
 
 
@@ -940,13 +972,14 @@ def _lists_page(base=None):
 
 
 def list_version(slug, force=False, cached_only=False, base=None):
-    """Newest build pair of ONE list: {version, items, date, error}.
+    """Newest build pair of ONE list: {version, items, date, cl_oid, error}.
 
     version "" / items None mean UNKNOWN; error carries the reason for a
     tooltip. The version comes from the GitLab changelog descent, the item
-    count from the site card cached with the catalog (brief 59). No fallback
-    of any kind: a missing slug, an uncached card or the descent cap is an
-    explicit error, never a guess.
+    count from the site card cached with the catalog (brief 59), cl_oid is
+    the mentioning file's blob oid (brief 02). No fallback of any kind: a
+    missing slug, an uncached card or the descent cap is an explicit error,
+    never a guess.
     """
     base = _base(base)
     br = branch_of(base)
@@ -957,7 +990,10 @@ def list_version(slug, force=False, cached_only=False, base=None):
     if cached_only:
         if valid:
             return _pair_result(entry)
-        return {"version": "", "items": None, "date": "", "error": "changelog not cached"}
+        return {
+            "version": "", "items": None, "date": "", "cl_oid": "",
+            "error": "changelog not cached",
+        }
     if not force and not _force_active() and valid:
         return _pair_result(entry)
     try:
@@ -971,7 +1007,7 @@ def list_version(slug, force=False, cached_only=False, base=None):
         refetch = (force or _force_active()) and (
             _ledger_get(br, CHANGELOG_DIR) != old_tree_oid
         )
-        version, date = _resolve_version(slug, versions, br, base, refetch)
+        version, date, cl_oid = _resolve_version(slug, versions, br, base, refetch)
         card = info_for(slug, base)
         if not card:
             raise ApiError("site card not cached: %s" % slug)
@@ -979,15 +1015,22 @@ def list_version(slug, force=False, cached_only=False, base=None):
         if items is None:
             raise ApiError("site card carries no mod count: %s" % slug)
     except ApiError as exc:
-        return {"version": "", "items": None, "date": "", "error": str(exc)}
+        return {
+            "version": "", "items": None, "date": "", "cl_oid": "",
+            "error": str(exc),
+        }
     except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
-        return {"version": "", "items": None, "date": "", "error": brief_error(exc)}
+        return {
+            "version": "", "items": None, "date": "", "cl_oid": "",
+            "error": brief_error(exc),
+        }
     pair = {
         "schema": SCHEMA,
         "at": time.time(),
         "version": version,
         "items": items,
         "date": date,
+        "cl_oid": cl_oid,
     }
     # Re-read: the descent wrote changelog parses and the index while this
     # call ran; a stale snapshot would clobber them.
@@ -998,11 +1041,15 @@ def list_version(slug, force=False, cached_only=False, base=None):
 
 
 def current_pair(slug):
-    """The complete remote pair for one list, or None when unknown."""
+    """The complete remote triple for one list, or None when unknown."""
     info = list_version(slug)
     if info.get("error") or not info.get("version") or info.get("items") is None:
         return None
-    return {"version": info["version"], "items": info["items"]}
+    return {
+        "version": info["version"],
+        "items": info["items"],
+        "cl_oid": info.get("cl_oid") or "",
+    }
 
 
 def list_url(slug, base=None):
@@ -1017,9 +1064,10 @@ def _stamp_book(raw):
 
     Each site keeps its own per-pack stamps, so a site switch compares against
     that site's recorded pair; the one cross-site read is the synced-pair
-    adoption in update_status (owner 12-14). Entries are pairs
-    {"version": ..., "items": ..., "count_rule": "site"}; legacy bare strings,
-    rule-less and raw-rule pairs stay readable (KEEP list) and rebase once.
+    adoption in update_status (owner 12-14). Entries are triples
+    {"version": ..., "items": ..., "cl_oid": ..., "count_rule": "site"};
+    legacy bare strings, rule-less, raw-rule and oid-less pairs stay readable
+    (KEEP list) and rebase once.
     """
     versions = raw.get("installed_versions") or {}
     if versions and all(isinstance(v, str) for v in versions.values()):
@@ -1034,11 +1082,11 @@ def installed_version(pack):
 
 
 def mark_installed(pack, pair=None):
-    """Record the active site's (version, items) pair for one pack.
+    """Record the active site's (version, items, cl_oid) triple for one pack.
 
     Only a complete pair is written. An unknown remote leaves the old stamp
     alone: a failed parse never records a guess. The caller passes the pair
-    captured at the START of the update run (brief 27).
+    captured at the START of the update run (brief 27), oid included.
     """
     if pair is None:
         pair = current_pair(pack)
@@ -1051,6 +1099,7 @@ def mark_installed(pack, pair=None):
     stamps[pack] = {
         "version": str(pair["version"]),
         "items": int(pair["items"]),
+        "cl_oid": str(pair.get("cl_oid") or ""),
         "count_rule": "site",
     }
     book[site] = stamps
@@ -1084,42 +1133,55 @@ def _legacy_stamp(stamp):
     )
 
 
-def _pair_equal(stamp, version, items):
-    """A stamp holding exactly this (version, items) pair."""
+def _pair_equal(stamp, version, items, cl_oid):
+    """A stamp holding exactly this (version, items, cl_oid) triple.
+
+    An oid-less stamp never proves identity (brief 02): the one-time rebase
+    in update_status adopts the remote oid first, the cross-site adoption
+    refuses such a stamp outright.
+    """
     return (
         isinstance(stamp, dict)
         and str(stamp.get("version") or "") == version
         and stamp.get("items") == items
+        and bool(stamp.get("cl_oid"))
+        and stamp.get("cl_oid") == cl_oid
     )
 
 
 def update_status(pack=None, force=False, cached_only=False):
     """Per-pack verdict under the ONE pair rule, identical on both sources.
 
-    available = the remote pair is complete AND differs from the recorded
-    stamp AND is not older than the recorded version; growth and shrinkage of
-    the item count both trigger at the same version. An older remote reads Up
-    to date: umo only updates, never downgrades (owner 12-08). No stamp means
-    unknown, so Update is offered. A parse or fetch failure is never available
-    and never Up to date: error carries the reason for the warn state.
+    available = the remote triple (version, items, cl_oid) is complete AND
+    differs from the recorded stamp AND is not older than the recorded
+    version; growth and shrinkage of the item count both trigger at the same
+    version, and so does an in-place changelog edit that only moves the
+    mentioning file's blob oid (brief 02). An older remote reads Up to date:
+    umo only updates, never downgrades (owner 12-08). No stamp means unknown,
+    so Update is offered. A parse or fetch failure is never available and
+    never Up to date: error carries the reason for the warn state.
 
-    One-time rebase (brief 51 pattern, brief 59 site rule): a legacy stamp at
-    the SAME version adopts the site items silently, so the count-rule switch
-    raises no phantom Update badge; a differing version keeps the normal
-    verdict, so real updates are never suppressed.
+    One-time rebase (brief 51 pattern, brief 59 site rule, brief 02 oid): a
+    legacy stamp at the SAME version adopts the site items silently, and an
+    oid-less site-rule stamp at the SAME (version, items) adopts the remote
+    oid once, so the schema switches raise no phantom Update badge; a
+    differing version keeps the normal verdict, so real updates are never
+    suppressed.
 
-    Cross-site sync (owner 12-14): a remote pair equal to the OTHER site's
-    site-rule stamp means the branches carry the same data, so the pair is
-    adopted as the active site's stamp and the pack reads Up to date.
+    Cross-site sync (owner 12-14): a remote triple equal to the OTHER site's
+    site-rule stamp (oid included) means the branches carry the same data, so
+    the triple is adopted as the active site's stamp and the pack reads Up to
+    date. An oid-less other-site stamp cannot prove identity: no adoption.
     """
     remote = (
         list_version(pack, force=force, cached_only=cached_only)
         if pack
-        else {"version": "", "items": None, "date": "", "error": ""}
+        else {"version": "", "items": None, "date": "", "cl_oid": "", "error": ""}
     )
     stamp = installed_version(pack) if pack else None
     got = remote.get("version") or ""
     items = remote.get("items")
+    cl_oid = remote.get("cl_oid") or ""
     error = remote.get("error") or ""
     known = bool(got) and items is not None and not error
     if pack and known and _legacy_stamp(stamp):
@@ -1127,19 +1189,34 @@ def update_status(pack=None, force=False, cached_only=False):
             str(stamp.get("version") or "") if isinstance(stamp, dict) else str(stamp)
         )
         if local_version == got:
-            stamp = mark_installed(pack, {"version": got, "items": items})
-    same = _pair_equal(stamp, got, items)
+            stamp = mark_installed(
+                pack, {"version": got, "items": items, "cl_oid": cl_oid}
+            )
+    if (
+        pack and known and isinstance(stamp, dict)
+        and stamp.get("count_rule") == "site" and not stamp.get("cl_oid")
+        and str(stamp.get("version") or "") == got and stamp.get("items") == items
+    ):
+        # One-time oid rebase (brief 02): the stamp predates changelog
+        # identity; at an equal (version, items) it adopts the remote oid
+        # silently instead of raising a phantom Update badge.
+        stamp = mark_installed(
+            pack, {"version": got, "items": items, "cl_oid": cl_oid}
+        )
+    same = _pair_equal(stamp, got, items, cl_oid)
     if pack and known and not same:
         book = _stamp_book(_read_cache())
         other = "release" if site_mode() == "beta" else "beta"
         other_stamp = (book.get(other) or {}).get(pack)
         if (
-            _pair_equal(other_stamp, got, items)
+            _pair_equal(other_stamp, got, items, cl_oid)
             and other_stamp.get("count_rule") == "site"
         ):
             # The branches synced: the installed content already matches this
             # site's offer, so record it here instead of offering Update.
-            stamp = mark_installed(pack, {"version": got, "items": items})
+            stamp = mark_installed(
+                pack, {"version": got, "items": items, "cl_oid": cl_oid}
+            )
             same = True
     if isinstance(stamp, dict):
         local = str(stamp.get("version") or "")
@@ -1333,6 +1410,7 @@ def refresh_catalog(base=None, force=False, progress=None):
             base, [("changelogs", [_cl_path(v) for v in versions[:WINDOW]], True)]
         )
         run_cl = _run()["cl"].setdefault(br, {})
+        run_oid = _run()["cl_oid"].setdefault(br, {})
         for v in versions[:WINDOW]:
             node = blobs.get(_cl_path(v))
             if node is None or node.get("body") is None:
@@ -1344,9 +1422,11 @@ def refresh_catalog(base=None, force=False, progress=None):
                 # per-slug descent re-raises this reason for its own warn.
                 _run()["cl_errors"].setdefault(br, {})[v] = str(exc)
                 continue
-            _cl_cache_put(br, v, slugs)
-            _index_merge(br, v, slugs)
+            oid = node.get("oid") or ""
+            _cl_cache_put(br, v, slugs, oid)
+            _index_merge(br, v, slugs, oid)
             run_cl[v] = slugs
+            run_oid[v] = oid
         _run()["cl_fetched"][br] = _run()["cl_fetched"].get(br, 0) + sum(
             1 for v in versions[:WINDOW] if _cl_path(v) in blobs
         )

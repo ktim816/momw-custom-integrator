@@ -31,6 +31,7 @@ class AppCustom:
         if not self._confirm_umo(pack, "Update"):
             self.say("Update cancelled.")
             return
+        self._extract_umo_async()
         self._run_terminal(
             "Update custom mods",
             self.umo_command("install", pack),

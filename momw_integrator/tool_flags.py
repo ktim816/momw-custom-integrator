@@ -39,6 +39,7 @@ import re
 import subprocess
 
 from . import sandbox
+from . import umo_mods
 from .config import TOOLS_FLAGS_FILE
 from .settings import DEFAULT_FLAGS, UMO_DEFAULT_FLAGS, UMO_DEFAULT_VALUES
 
@@ -152,8 +153,12 @@ def _run_help(tool, binary):
         )
     if not os.path.isfile(binary) or not os.access(binary, os.X_OK):
         raise BinaryError("%s binary is missing or not executable: %s" % (tool, binary))
+    # The AppImage extraction (owner 12-15) is shared with the cache query;
+    # a non-AppImage binary passes through untouched. The disk cache stays
+    # keyed by the ORIGINAL pack binary identity, not the extracted tree.
+    exe = umo_mods.extracted_binary(binary)
     argv = sandbox.host_command(
-        _help_argv(tool, binary), cwd=os.path.dirname(binary)
+        _help_argv(tool, exe), cwd=os.path.dirname(exe)
     )
     try:
         run = subprocess.run(argv, capture_output=True, text=True, timeout=30)

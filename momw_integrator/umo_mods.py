@@ -20,18 +20,26 @@ is not synced into umo's cache: the NAMED state empty_cache ("cache empty, run
 umo sync"), not a silent empty index.
 
 Parsing is data-plane: callers print compact summaries, never the raw body.
-Session-only cache keyed by pack; nothing is written to disk. Every run goes
-through sandbox.host_command (the Flatpak host shim).
+The index cache is session-only, keyed by pack; the extracted AppImage tree
+is the sole disk write. Every run goes through sandbox.host_command (the
+Flatpak host shim).
 """
 
+import hashlib
 import json
 import os
+import shutil
 import subprocess
+import threading
 from collections import Counter
 
 from . import sandbox
 
 _SESSION = {}
+# One query/extraction at a time: a concurrent caller waits for the in-flight
+# answer instead of launching a duplicate umo process (or a duplicate
+# extraction). Reentrant: query() holds it across extracted_binary().
+_LOCK = threading.RLock()
 
 # Owner-mandated projection inventory (brief 61 rework 12-13). The gate asserts
 # parse_mods keeps exactly these fields and no others (no dead upstream data).
@@ -146,38 +154,94 @@ def display_parts(parts, mi, index):
     return parts
 
 
+def extracted_binary(binary):
+    """AppRun of a one-time AppImage extraction, or the binary itself.
+
+    umo ships as a ~200 MB AppImage (a bundled Python app): every invocation
+    mounts its squashfs payload through FUSE, and that dominates the run cost
+    (measured 6-10 s per cold cache query vs ~1 s from the extracted tree,
+    byte-identical output). Extract once under the app state dir (host-visible,
+    so the Flatpak host-spawn sees it), keyed by mtime+size: a Tools Pack
+    update re-extracts. Callers: the cache query, the flag-catalog help fetch,
+    and a background thread alongside the Update terminal jobs (owner 12-15).
+    Best-effort: any failure answers with the original binary.
+    """
+    from . import config
+
+    with _LOCK:
+        try:
+            with open(binary, "rb") as fh:
+                head = fh.read(16)
+            if head[:4] != b"\x7fELF" or head[8:11] != b"AI\x02":
+                return binary
+            st = os.stat(binary)
+            base = (
+                config.APP_STATE_DIR / "umo-extracted"
+                / hashlib.sha1(binary.encode()).hexdigest()
+            )
+            stamp, root = base / "stamp.json", base / "root"
+            appr = root / "AppRun"
+            want = {"mtime_ns": st.st_mtime_ns, "size": st.st_size}
+            try:
+                if json.loads(stamp.read_text()) == want and os.access(appr, os.X_OK):
+                    return str(appr)
+            except (OSError, ValueError):
+                pass
+            shutil.rmtree(base, ignore_errors=True)
+            base.mkdir(parents=True)
+            # cwd twice: host_command's --directory only reaches the host
+            # process inside Flatpak; on the host Popen needs its own cwd or
+            # the tree lands in the app's working directory.
+            run = subprocess.run(
+                sandbox.host_command([binary, "--appimage-extract"], cwd=str(base)),
+                capture_output=True, text=True, timeout=180, cwd=str(base),
+            )
+            extracted = base / "squashfs-root"
+            if run.returncode != 0 or not (extracted / "AppRun").exists():
+                raise RuntimeError("appimage extract failed")
+            extracted.rename(root)
+            stamp.write_text(json.dumps(want))
+            return str(appr)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            return binary
+
+
 def query(binary, pack, force=False):
     """The installed-mods index of one pack (or 'custom'), session-cached.
 
     A warm session answers without running anything; a cold one (or force) runs
-    `umo cache query momw <pack>.mods` once. A null/empty body (list not synced)
-    is the NAMED state empty_cache ("cache empty, run umo sync"), not a silent
-    empty index. Failures raise RuntimeError with the short reason.
+    `umo cache query momw <pack>.mods` once, from the extracted AppImage tree
+    when available. Concurrent callers wait for the in-flight query instead of
+    launching a second process. A null/empty body (list not synced) is the NAMED
+    state empty_cache ("cache empty, run umo sync"), not a silent empty index.
+    Failures raise RuntimeError with the short reason.
     """
-    if not force and pack in _SESSION:
-        return _SESSION[pack]
-    if not binary:
-        raise RuntimeError("umo binary is not resolved from the tools pack")
-    argv = sandbox.host_command(
-        [binary, "cache", "query", "momw", pack + ".mods"],
-        cwd=os.path.dirname(binary),
-    )
-    try:
-        run = subprocess.run(argv, capture_output=True, text=True, timeout=60)
-    except FileNotFoundError:
-        raise RuntimeError("umo not found: %s" % binary)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RuntimeError("umo cache query failed: %s" % exc)
-    if run.returncode != 0:
-        raise RuntimeError("umo cache query exited with code %d" % run.returncode)
-    body = (run.stdout or "").strip()
-    if not body or body == "null":
-        result = _empty(empty_cache=True)
-    else:
-        result = build_index(parse_mods(body))
-        result["empty_cache"] = False
-    _SESSION[pack] = result
-    return result
+    with _LOCK:
+        if not force and pack in _SESSION:
+            return _SESSION[pack]
+        if not binary:
+            raise RuntimeError("umo binary is not resolved from the tools pack")
+        exe = extracted_binary(binary)
+        argv = sandbox.host_command(
+            [exe, "cache", "query", "momw", pack + ".mods"],
+            cwd=os.path.dirname(exe),
+        )
+        try:
+            run = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        except FileNotFoundError:
+            raise RuntimeError("umo not found: %s" % binary)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError("umo cache query failed: %s" % exc)
+        if run.returncode != 0:
+            raise RuntimeError("umo cache query exited with code %d" % run.returncode)
+        body = (run.stdout or "").strip()
+        if not body or body == "null":
+            result = _empty(empty_cache=True)
+        else:
+            result = build_index(parse_mods(body))
+            result["empty_cache"] = False
+        _SESSION[pack] = result
+        return result
 
 
 def cached(pack):

@@ -293,7 +293,7 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
         if ctrl and k in (Gdk.KEY_z, Gdk.KEY_Z):
             self.screens["mods"].undo()
             return True
-        if k == Gdk.KEY_F5 and not self._loading:
+        if k == Gdk.KEY_F5 and not self.is_busy():
             self.refresh_all(keep_screen=True)
             return True
         return False

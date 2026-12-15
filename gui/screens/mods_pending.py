@@ -162,6 +162,9 @@ class ModsPending:
         self._update_info()
 
     def undo(self, *_):
+        if self.app.is_busy():
+            self.app.say("Busy - wait for the current task to finish.")
+            return
         if not self.undo_stack:
             self.app.say("Nothing to undo.")
             return

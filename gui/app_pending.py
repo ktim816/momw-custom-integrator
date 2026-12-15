@@ -41,6 +41,9 @@ class AppPending:
 
     def set_pending(self, kind, values, enable):
         """Stage edits, then patch only the affected rows. No tree rebuild."""
+        if self.is_busy():
+            self.say("Busy - wait for the current task to finish.")
+            return
         m = self.model
         if not m:
             return
@@ -123,6 +126,9 @@ class AppPending:
 
         items: [(kind, action, value)]. Files on disk are never touched.
         """
+        if self.is_busy():
+            self.say("Busy - wait for the current task to finish.")
+            return
         # Dropping an automatic block is a refusal, not a manual rule: keep it
         # refused across rebuilds until the folder itself is toggled again.
         refused = {}

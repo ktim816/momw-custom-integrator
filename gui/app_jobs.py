@@ -121,15 +121,18 @@ class AppJobs:
         self.goto("paths")
         return False
 
-    def run_task(self, label, work, on_done):
-        """Heavy work off the UI thread, with the progress bar and gated nav."""
+    def run_task(self, label, work, on_done, fraction=0.2):
+        """Heavy work off the UI thread, with the progress bar and gated nav.
+
+        fraction None pulses: the job's length is unknown (headless remove).
+        """
         if self.is_busy():
             self.say("Busy - wait for the current task to finish.")
             return
         self._tasking = True
         self._gate_nav(False)
         self.busy(True)
-        self._set_progress(0.2, label)
+        self._set_progress(fraction, label)
 
         def runner():
             try:

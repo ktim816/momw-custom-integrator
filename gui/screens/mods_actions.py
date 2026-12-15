@@ -40,6 +40,10 @@ class ModsActions:
 
         if rows:
             suffix = " (%d)" % len(rows) if len(rows) > 1 else ""
+            # A running job owns the disk/state: mutation items carry the busy
+            # reason in their tooltip, view-only items stay available.
+            busy = self.app.is_busy()
+            busy_tip = "Busy - wait for the current task to finish."
             can_enable = any(not self._row_enabled(r) for r in rows)
             can_disable = any(
                 self._row_enabled(r) and not self._row_locked(r) for r in rows
@@ -47,14 +51,15 @@ class ModsActions:
             item(
                 "Disable" + suffix,
                 lambda: self.bulk(key, rows, False),
-                can_disable,
-                None if can_disable else "Already disabled, or locked by the game",
+                can_disable and not busy,
+                busy_tip if busy else
+                (None if can_disable else "Already disabled, or locked by the game"),
             )
             item(
                 "Enable" + suffix,
                 lambda: self.bulk(key, rows, True),
-                can_enable,
-                None if can_enable else "Already active",
+                can_enable and not busy,
+                busy_tip if busy else (None if can_enable else "Already active"),
             )
             if key == "base_paths":
                 inherited = [
@@ -67,6 +72,8 @@ class ModsActions:
                     item(
                         "Remove parent rule '%s'" % inherited[0].rule,
                         lambda: self.remove_rule(inherited[0].rule),
+                        not busy,
+                        busy_tip if busy else None,
                     )
             menu.append(Gtk.SeparatorMenuItem())
             is_plugins = key.endswith("plugins")
@@ -346,6 +353,9 @@ class ModsActions:
         self._to_clipboard(value)
 
     def sort(self, *_):
+        if self.app.is_busy():
+            self.app.say("Busy - wait for the current task to finish.")
+            return
         if not self._rules_ok:
             self.app.say(
                 "Load MLOX rules, MOMW seeds and the MLOX CLI on step 1 first."

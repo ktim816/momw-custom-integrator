@@ -276,6 +276,10 @@ def apply_scan(cl, result, model=None, active_name=None):
     fresh-batch suffix from screen state.
     """
     paths, plugins, homes, cache, changed, total = result
+    old = cl.cache or {}
+    removed = 0
+    if old.get("root") == cache.get("root"):
+        removed = len(set(old.get("mods") or {}) - set(cache.get("mods") or {}))
     cl.cache = cache
     cl.flush()
     merged = False
@@ -300,4 +304,6 @@ def apply_scan(cl, result, model=None, active_name=None):
         note = (
             "Custom scan: nothing changed in %d folder(s), cache reused." % total
         )
+    if removed:
+        note += " Removed: %d folder(s)." % removed
     return merged, note

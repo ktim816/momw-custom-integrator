@@ -184,9 +184,9 @@ def extracted_binary(binary):
     byte-identical output). Extract once under the app state dir (host-visible,
     so the Flatpak host-spawn sees it), keyed by path+mtime+size: a Tools Pack
     update re-extracts, and trees of vanished binaries are pruned. Callers:
-    the cache query, the flag-catalog help fetch, and a background thread
-    alongside the Update terminal jobs (owner 12-15). Best-effort: any failure
-    answers with the original binary.
+    app startup (a background thread alongside the catalog/engine load), the
+    cache query, and the flag-catalog help fetch (owner 12-15). Best-effort:
+    any failure answers with the original binary.
     """
     from . import config
 

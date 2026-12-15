@@ -282,11 +282,12 @@ class AppCatalog:
     def _warm_umo_index(self):
         """Silent background warm-up of the installed-mods session cache.
 
-        umo is an AppImage: every invocation mounts its payload anew, and a
-        cold cache query costs seconds (measured 7.5 s cold vs 1.1 s warm).
-        Filling the cache here makes the first step-3 visit answer from memory
-        instead of freezing the UI thread. Best-effort: a failure stays silent,
-        the step-3 reader retries and the real paths report their own errors.
+        umo_mods extracts the umo AppImage once and queries the extracted
+        tree (~1 s per cold query; the first ever query pays the ~4 s
+        extraction). Filling the cache here makes the first step-3 visit
+        answer from memory instead of extending the loading spinner.
+        Best-effort: a failure stays silent, the step-3 reader retries and
+        the real paths report their own errors.
         Flag catalogs stay lazy (brief 54); their disk cache already answers
         without launching the tool.
         """

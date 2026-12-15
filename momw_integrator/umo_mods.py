@@ -265,6 +265,16 @@ def query(binary, pack, force=False):
         return result
 
 
+def invalidate(pack):
+    """Drop one pack's session index; the next query re-reads umo's cache.
+
+    Called after a mutation of the modlist (umo remove) so no reader keeps
+    serving entries the list no longer contains.
+    """
+    with _LOCK:
+        _SESSION.pop(pack, None)
+
+
 def cached(pack):
     """Session index only; None until a query has stored it."""
     return _SESSION.get(pack)

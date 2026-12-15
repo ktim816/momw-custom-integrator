@@ -1,11 +1,13 @@
 """App custom mixin: custom remove/update flows and their result offers."""
 import os
+import shlex
 import subprocess
+from pathlib import Path
 
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk
+from gi.repository import GLib, Gtk
 
 from gui.screens.mods_dialogs import NoCustomModsDialog
 
@@ -13,6 +15,8 @@ from momw_integrator import baseline as baseline_store
 from momw_integrator import commands
 from momw_integrator import custom_scan
 from momw_integrator import sandbox
+from momw_integrator import umo_mods
+from momw_integrator.config import STATE_FILE
 
 
 class AppCustom:
@@ -40,13 +44,15 @@ class AppCustom:
         )
 
     def remove_custom_mods(self, targets):
-        """Remove whole custom/umo mods through umo; disk deletion is opt-in.
+        """Remove whole custom/umo mods through umo, headless (owner 12-15).
 
-        targets is [(mod name, absolute mod folder)]. The confirmation lists
-        every target; consent runs one umo remove per mod through the same
-        terminal path as Update custom mods. Only after the user Accepts the
-        result does the explicit checkbox allow permanent deletion of the mod
-        folder and its cached archive, under the guarded two-root plan.
+        targets is [(mod name, absolute mod folder)]. No terminal dialog: the
+        header spinner and a pulsing progress bar carry the run, and the exit
+        code alone verdicts it. Only what must not race the job is blocked
+        (owner 12-15): staging/forget/undo/sort and the menu mutation items
+        answer Busy, run buttons and nav ride run_task's gate; the tables keep
+        their native colours. The opt-in trash move rides the SAME blocking
+        job, so nothing unlocks between umo remove and the disk deletion.
         """
         if not self._require_mods_dir():
             return
@@ -61,61 +67,101 @@ class AppCustom:
         if answer != Gtk.ResponseType.OK:
             self.say("Remove cancelled.")
             return
+        if self.is_busy():
+            self.say("Busy - wait for the current task to finish.")
+            return
         command = " && ".join(
             self.umo_command("remove", "custom", mod=name)
             for name, _path in targets
         )
-
-        def refused():
-            if delete_disk:
-                self.say(
-                    "umo result rejected - nothing was moved to the trash."
-                )
-
-        self._run_terminal(
-            "Remove with umo",
-            command,
-            lambda: self._after_custom_remove(targets, delete_disk),
-            note="Runs umo remove for each listed mod, then walks custom/umo "
-            "again. openmw.cfg and momw-customizations.toml are left untouched; "
-            "Rebuild Config is owed afterwards.",
-            on_bad=refused,
-        )
-
-    def _after_custom_remove(self, targets, delete_disk=False):
-        """umo remove accepted: optional guarded trash move, then rescan."""
-        if not delete_disk:
-            self._finish_custom_remove(targets, report_survivors=True)
-            return
-        approved, refused = commands.deletion_plan(
-            targets, self.mods_dir, self.settings["momw_cache_dir"]
-        )
-
         def work():
-            results = []
+            result = {"code": 0, "error": "", "trash": [], "refused": []}
             try:
-                for _name, paths in approved:
-                    for path in paths:
-                        try:
-                            results.append(self._delete_one(path))
-                        except Exception as exc:
-                            # EACCES and friends reach the user, not the log.
-                            results.append((path, "failed", str(exc)))
+                result["code"], result["error"] = self._run_headless(command)
+                # umo remove rewrote the modlist (partially, on a nonzero exit
+                # of the chain): re-query the session index so no reader keeps
+                # serving the removed mods. A failed re-query drops the stale
+                # index instead of trusting it.
+                try:
+                    umo_mods.query(self.tools.get("umo"), "custom", force=True)
+                except RuntimeError:
+                    umo_mods.invalidate("custom")
+                if result["code"] or result["error"]:
+                    return result
+                if delete_disk:
+                    GLib.idle_add(
+                        self._set_progress, None, "Moving mod folders to trash"
+                    )
+                    approved, result["refused"] = commands.deletion_plan(
+                        targets, self.mods_dir, self.settings["momw_cache_dir"]
+                    )
+                    for _name, paths in approved:
+                        for path in paths:
+                            try:
+                                result["trash"].append(self._delete_one(path))
+                            except Exception as exc:
+                                # EACCES and friends reach the user, not the log.
+                                result["trash"].append((path, "failed", str(exc)))
             except Exception as exc:
                 # Whatever happens, return a result so busy is released.
-                results.append(("", "failed", str(exc)))
-            return results
+                result["code"], result["error"] = 1, str(exc)
+            return result
 
-        def done(results):
-            lines = [
-                "%s: %s" % (path, status + (" (%s)" % reason if reason else ""))
-                for path, status, reason in results
-            ]
-            lines += ["%s: refused (%s)" % (name, why) for name, why in refused]
-            self._finish_custom_remove(targets, report_survivors=False)
-            self.say("Moved to trash - " + "; ".join(lines))
+        def done(result):
+            if result["code"] or result["error"]:
+                reason = result["error"] or "exit code %d" % result["code"]
+                message = "Remove with umo failed: " + reason
+                if delete_disk:
+                    message += " Nothing was moved to the trash."
+                # Nothing on disk changed (the trash move never ran), so the
+                # views stay valid and the error line is the last word.
+                self.say(message, "error")
+                return
+            self._finish_custom_remove(targets, report_survivors=not delete_disk)
+            if delete_disk:
+                lines = [
+                    "%s: %s" % (path, status + (" (%s)" % reason if reason else ""))
+                    for path, status, reason in result["trash"]
+                ]
+                lines += [
+                    "%s: refused (%s)" % (name, why)
+                    for name, why in result["refused"]
+                ]
+                self.say("Moved to trash - " + "; ".join(lines))
 
-        self.run_task("Moving mod folders to trash", work, done)
+        self.run_task("Remove with umo", work, done, fraction=None)
+
+    def _run_headless(self, command):
+        """(exit code, spawn error) of one bash command, no VTE (owner 12-15).
+
+        Runs off the UI thread with TerminalJob's environment: cwd is the
+        tools pack, its dirs ride PATH inside the script (host_command never
+        forwards PATH), stderr lands in the same last-terminal.log. watch=True
+        ties the host process to the spawn client so the timeout kill cannot
+        leave umo running inside Flatpak. The timeout is the only escape from
+        a hung tool: a headless job has no Reject button.
+        """
+        cwd = self.settings["tools_pack"]
+        script = (
+            "export PATH=" + shlex.quote(self.tools.env_path()) + ':"$PATH"\n'
+            + command
+        )
+        argv = sandbox.host_command(["bash", "-c", script], cwd=cwd, watch=True)
+        try:
+            run = subprocess.run(
+                argv, capture_output=True, text=True, cwd=cwd, timeout=300
+            )
+        except subprocess.TimeoutExpired:
+            return 124, "timed out after 300 s"
+        except OSError as exc:
+            return 126, str(exc)
+        try:
+            log = Path(STATE_FILE).parent / "last-terminal.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text(run.stderr or "", encoding="utf-8")
+        except OSError:
+            pass
+        return run.returncode, ""
 
     def _delete_one(self, path):
         """Move one guarded path to the trash, reusing the pack-card builder."""

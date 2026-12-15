@@ -137,7 +137,7 @@ class AppRules:
             self._finish_progress("MLOX installed and verified: " + path)
         else:
             # The Download button stays active: clicking it again is the Retry.
-            self._finish_progress("MLOX download failed: " + error, "error")
+            self._finish_progress("MLOX download failed: " + error)
         self.screens["paths"].refresh_rule_state()
         self.refresh_rules_status()
         return False
@@ -179,7 +179,7 @@ class AppRules:
         warnings = getattr(result, "warnings", []) or []
         if warnings:
             note += " " + " ".join(warnings)
-        self._finish_progress(note, "warn" if warnings else "")
+        self._finish_progress(note)
         on_done(result)
         return False
 
@@ -212,11 +212,9 @@ class AppRules:
                 )
             )
         elif any(good for _n, good, _d in results):
-            self._finish_progress(
-                "Pull partially failed: " + "; ".join(phrases), "warn"
-            )
+            self._finish_progress("Pull partially failed: " + "; ".join(phrases))
         else:
-            self._finish_progress("Pull failed: " + "; ".join(phrases), "error")
+            self._finish_progress("Pull failed: " + "; ".join(phrases))
         self.screens["paths"].refresh_rule_state()
         self.refresh_rules_status()
         return False

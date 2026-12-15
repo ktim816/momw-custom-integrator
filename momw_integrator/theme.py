@@ -61,28 +61,9 @@ DIM_FG_ALPHA = 0.62
 FOLD_MARK_ALPHA = 0.7
 DISABLED_LABEL_ALPHA = 0.55
 
-_CSS_ACCENTS = """
-/* Status line severity (network reporting): state colors resolved at init
-   out of the theme tokens - hue kept, value lowered on light backgrounds so
-   the line reads there; dark themes keep the token untouched (owner 12-10).
-   One selector set, no theme-name branching, default font weight: a fg-tinted
-   shadow read dirty, 500/600 weights and a fg-mix (rust/brown) were rejected. */
-statusbar.momw-status-warn label {
-    color: %s;
-}
-statusbar.momw-status-error label {
-    color: %s;
-}
-"""
-
 C = {}
 _SEL_BY_HUE = {}
 _SEL_K_BY_HUE = {}
-# Live accent provider and its loaded CSS: the separator gates compare a
-# measurement against the same CSS with any separator rule stripped, so they
-# need the exact provider handle, not a second copy of the rules.
-_provider = None
-_css = ""
 def _selection_is_gradient(ctx):
     """Measure whether the live theme paints its neutral row selection as a
     vertical gradient or flat: render the treeview selection background and
@@ -140,19 +121,6 @@ def _shade(color, k):
     return out
 
 
-def _severity(color, light):
-    """State color readable on the bar background: on light themes lower the
-    HSV value and lift saturation (a plain RGB multiply or a fg-mix reads
-    rust/brown); dark themes keep the token, which already reads there."""
-    if not light:
-        return color
-    h, s, v = colorsys.rgb_to_hsv(color.red, color.green, color.blue)
-    r, g, b = colorsys.hsv_to_rgb(h, min(1.0, s + 0.15), min(v, 0.62))
-    out = Gdk.RGBA()
-    out.red, out.green, out.blue, out.alpha = r, g, b, 1.0
-    return out
-
-
 def _token(ctx, name):
     found, color = ctx.lookup_color(name)
     if found and color.alpha > 0.01:
@@ -185,16 +153,9 @@ def init(widget=None):
     error = resolved["error_color"]
     info = _parse(INFO_COLOR)
     pending = _parse(PENDING_COLOR)
-    light = (0.2126 * bg.red + 0.7152 * bg.green + 0.0722 * bg.blue) > 0.5
 
     def tint(color):
         return _hex(mix(base, color, ROW_TINT))
-
-    # Readable severity TEXT colors: hue kept, value lowered on light
-    # backgrounds (the say() status-line mechanism). Every colored severity
-    # text output uses these, never the raw warn/bad tokens (contract).
-    text_warn = _hex(_severity(warning, light))
-    text_bad = _hex(_severity(error, light))
 
     palette = {
         "panel": _hex(base),
@@ -205,8 +166,6 @@ def init(widget=None):
         "ok": _hex(success),
         "warn": _hex(warning),
         "bad": _hex(error),
-        "text_warn": text_warn,
-        "text_bad": text_bad,
         "info": _hex(info),
         "pending": _hex(pending),
         "row_ok": tint(success),
@@ -227,18 +186,6 @@ def init(widget=None):
     for key in ("ok", "warn", "bad", "info", "pending"):
         _SEL_BY_HUE[C[key]] = C["sel_" + key]
         _SEL_K_BY_HUE[C[key]] = SEL_SHADE[key]
-
-    global _provider, _css
-    screen = Gdk.Screen.get_default()
-    assert screen is not None
-    if _provider is not None:
-        Gtk.StyleContext.remove_provider_for_screen(screen, _provider)
-    _css = _CSS_ACCENTS % (text_warn, text_bad)
-    _provider = Gtk.CssProvider()
-    _provider.load_from_data(_css.encode("utf-8"))
-    Gtk.StyleContext.add_provider_for_screen(
-        screen, _provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-    )
 
 
 def selection_band(hue_hex):

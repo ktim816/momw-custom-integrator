@@ -11,10 +11,9 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Vte", "2.91")
-from gi.repository import GLib, Gtk, Pango, Vte
+from gi.repository import Gtk, Pango, Vte
 
 from gui.widgets import button, dim, hbox
-from momw_integrator.theme import C
 
 TERMINAL_WIDTH = 680
 TERMINAL_HEIGHT = 520
@@ -97,13 +96,7 @@ class TerminalProgressDialog(Gtk.Dialog):
         """The command exited: unlock Accept and show the exit code for review."""
         self.spinner.stop()
         text = "Finished (exit code %d). Review the log, then Accept or Reject." % code
-        if code != 0 and C.get("text_bad"):
-            esc = GLib.markup_escape_text(text)
-            self.status.set_markup(
-                '<span foreground="%s">%s</span>' % (C["text_bad"], esc)
-            )
-        else:
-            self.status.set_text(text)
+        self.status.set_text(text)
         self.accept_btn.set_sensitive(True)
 
     def connect_accept(self, callback):

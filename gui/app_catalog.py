@@ -198,20 +198,16 @@ class AppCatalog:
                 screen.populate(self.packs)
                 screen.set_index_status(self.custom_summary())
             summary = "MOMW data refreshed: %d pack(s)." % len(self.packs)
-            level = ""
             if auto and (versions or {}).get("pack"):
                 summary += " Tools pack %s." % versions["pack"]
             if version_errors:
                 summary += " Version unknown - %s" % version_errors[0]
                 if len(version_errors) > 1:
                     summary += " (+%d more)" % (len(version_errors) - 1)
-                level = "warn"
             if stale:
                 summary += " Network failed - cached data shown."
-                level = "warn"
             if degraded:
                 summary += " Degraded: GraphQL unavailable, REST fallback."
-                level = "warn"
         elif auto and self.packs:
             # Silent contract: keep the content, leave only a dim header note.
             if self._catalog_note_free():
@@ -220,13 +216,11 @@ class AppCatalog:
             return False
         elif error:
             summary = "Update failed - " + error
-            level = "error"
         else:
             summary = (
                 "The MOMW GitLab repository returned no list data. "
                 "Check the connection and press Retry."
             )
-            level = "error"
         if screen is not None:
             if self.packs:
                 screen.end_load()
@@ -235,7 +229,7 @@ class AppCatalog:
         if self._catalog_note_free():
             if self._catalog_stage == "done":
                 self._say_pack_state()
-            self.say(summary, level)
+            self.say(summary)
         return False
 
     def _catalog_job_teardown(self):
@@ -414,7 +408,7 @@ class AppCatalog:
     def refresh_catalog_now(self):
         """Header menu action: fetch again regardless of cache freshness."""
         if not getattr(self, "_net_available", True):
-            self.say(OFF_TIP, "warn")
+            self.say(OFF_TIP)
             return
         self._refresh_catalog_async(force=True)
 

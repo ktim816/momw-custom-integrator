@@ -21,7 +21,6 @@ from gui.widgets import (
     vbox,
 )
 from momw_integrator import config, discovery, mlox_cli, rule_paths
-from momw_integrator.theme import C
 from momw_integrator.tools import ToolSet
 
 PULL_MLOX_TIP = (
@@ -334,29 +333,26 @@ class PathsScreen(Gtk.Box):
         )
         problems = []
         if not files_ok:
-            problems.append(("Both config files must exist.", False))
+            problems.append("Both config files must exist.")
         if not has_cfg:
-            problems.append(("momw-configurator must be inside the tools pack.", False))
+            problems.append("momw-configurator must be inside the tools pack.")
         if tools.not_executable:
             problems.append(
-                ("Some tools lack the executable bit - run chmod +x on them.", False)
+                "Some tools lack the executable bit - run chmod +x on them."
             )
         md = self.r_mods.value()
         if not md or not Path(md).is_dir():
             problems.append(
-                ("Set the mods folder so Install knows where to put packs.", False)
+                "Set the mods folder so Install knows where to put packs."
             )
-        if st["missing"]:
-            problems.append(
-                ("Rules missing: " + ", ".join(st["missing"]) + ".", True)
-            )
-        parts = []
-        for text, warn in problems:
-            esc = GLib.markup_escape_text(text)
-            if warn and C.get("text_warn"):
-                esc = '<span foreground="%s">%s</span>' % (C["text_warn"], esc)
-            parts.append(esc)
-        self.hint.set_markup(" ".join(parts))
+        # Empty pack rules count as present (owner 12-15): the census behind
+        # the Found note owns the verdict, and absent shared files are named
+        # individually instead of a blanket "mlox_*.txt" claim.
+        names = st["shared_missing"] + st["missing"]
+        if names:
+            problems.append("Rules missing: " + ", ".join(names) + ".")
+        # Severity output is neutral theme text (owner 12-15).
+        self.hint.set_text(" ".join(problems))
         self.next_btn.set_sensitive(self._nav_enabled and files_ok and has_cfg)
 
     def _next(self, *_):

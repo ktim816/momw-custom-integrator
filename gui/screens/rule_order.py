@@ -12,14 +12,14 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GLib, Gtk
+from gi.repository import Gdk, Gtk
 
 from gui.screens.mods_view import _rgba_hex
 from gui.screens.rule_migration import ARROW_OPEN, ARROW_SHUT, MARKER_WIDTH
 from gui.strike import StrikeCellRenderer
 from gui.widgets import bold, button, dim, hbox, scrolled, spacer
 from momw_integrator import rule_paths
-from momw_integrator.theme import C, mix
+from momw_integrator.theme import mix
 
 C_NUM, C_NAME, C_HEADER, C_PACK, C_FG, C_BG, C_TIP = range(7)
 TABLE_HEIGHT = 110
@@ -424,13 +424,7 @@ class RuleOrderDialog(Gtk.Dialog):
             "MLOX rule order - unsaved changes" if any_dirty else "MLOX rule order"
         )
         if any_dirty:
-            colour = C.get("text_warn", "")
-            text = GLib.markup_escape_text(
-                "Unsaved changes - Save order to persist them."
-            )
-            if colour:
-                text = '<span foreground="%s">%s</span>' % (colour, text)
-            self.dirty_note.set_markup(text)
+            self.dirty_note.set_text("Unsaved changes - Save order to persist them.")
             self.dirty_note.show()
         else:
             self.dirty_note.hide()

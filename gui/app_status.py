@@ -44,7 +44,7 @@ class AppStatus:
     def _on_status_focus(self, *_args):
         self._queue_status_resize()
 
-    def _set_progress(self, fraction, text, level=""):
+    def _set_progress(self, fraction, text):
         if self._progress_hide is not None:
             GLib.source_remove(self._progress_hide)
             self._progress_hide = None
@@ -57,7 +57,7 @@ class AppStatus:
             self._stop_pulse()
             self.progress.set_fraction(max(0.0, min(1.0, fraction)))
         if text:
-            self.say(text, level)
+            self.say(text)
         self._queue_status_resize()
         return False
 
@@ -99,8 +99,8 @@ class AppStatus:
             and not self._openmw_busy
         )
 
-    def _finish_progress(self, text="", level=""):
-        self._set_progress(1.0, text, level)
+    def _finish_progress(self, text=""):
+        self._set_progress(1.0, text)
         self._progress_hide = GLib.timeout_add(500, self._hide_progress)
 
     def _gate_nav(self, enabled):
@@ -108,24 +108,16 @@ class AppStatus:
             screen.set_nav_enabled(enabled)
     # ---------- chrome ----------
 
-    def say(self, text, level=""):
+    def say(self, text):
         """The single status line, free for foreground jobs and step changes.
 
-        level: "" neutral, "warn" or "error" tints the line with the theme's
-        warning/error token. Every call resets the previous tint, so a new
-        message always carries its own severity.
+        Severity output is neutral theme text (owner 12-15): no coloured text
+        and no band on the status line; tables and previews keep their tints.
         """
         if getattr(self, "status", None) is None:
             return
         self.status.pop(self.ctx)
         self.status.push(self.ctx, text)
-        ctx = self.status.get_style_context()
-        ctx.remove_class("momw-status-warn")
-        ctx.remove_class("momw-status-error")
-        if level == "warn":
-            ctx.add_class("momw-status-warn")
-        elif level == "error":
-            ctx.add_class("momw-status-error")
         self._queue_status_resize()
 
     def busy(self, on, owner="job"):

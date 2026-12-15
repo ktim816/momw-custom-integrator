@@ -193,9 +193,7 @@ class _SwitchDialog(Gtk.Dialog):
         if self.app.flag_note_free():
             self.app._catalog_say("")
             if error:
-                self.app._finish_progress(
-                    "Flag catalog failed: " + error, "error"
-                )
+                self.app._finish_progress("Flag catalog failed: " + error)
             else:
                 self.app._finish_progress("Flag catalog ready.")
         if error:
@@ -206,7 +204,7 @@ class _SwitchDialog(Gtk.Dialog):
             if self._empty_help:
                 self.app.say(
                     "No upstream help for flag(s), shown disabled: "
-                    + ", ".join("--" + f for f in self._empty_help), "warn"
+                    + ", ".join("--" + f for f in self._empty_help)
                 )
             self._fill()
             self._end_pending()

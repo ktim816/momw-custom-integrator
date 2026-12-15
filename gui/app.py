@@ -404,7 +404,7 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
         Says the reason and returns False when the job must not start.
         """
         if not getattr(self, "_net_available", True):
-            self.say(OFF_TIP, "warn")
+            self.say(OFF_TIP)
             return False
         if self.is_busy():
             self.say("Busy - wait for the current task to finish.")

@@ -207,12 +207,28 @@ def status(mlox=None, order=None, pack=None, on_mlox=None):
 
     The mlox CLI is auto-detected (mlox_cli.detect) and probed; there is no
     path setting (owner decision 12-13). on_mlox switches the probe to its
-    async form: a cold -v run must not freeze the UI thread.
+    async form: a cold -v run must not freeze the UI thread. shared_missing
+    names absent base/user files while rules exist; it informs the Paths hint
+    and never gates Sort.
     """
+    directory = Path(mlox) if mlox else mlox_dir()
     present = [f for f in plugin_rule_files(mlox, pack) if f.is_file()]
     data_present = [f for f in data_path_rule_files(mlox, pack) if f.is_file()]
+    # Empty pack rules count as present (owner 12-15): the census covers every
+    # pack dir on disk, like the Paths Found note, not just the active pack.
+    packs = (
+        sorted(p.name for p in directory.iterdir() if p.is_dir())
+        if directory.is_dir()
+        else []
+    )
+    any_rules = bool(present) or totals(directory, packs)[0] > 0
+    shared_missing = (
+        [n for n in SHARED_RULE_NAMES if not (directory / n).is_file()]
+        if any_rules
+        else []
+    )
     missing = []
-    if not present:
+    if not any_rules:
         missing.append("mlox_*.txt plugin rules")
     for file in (plugin_order_file(order), data_rules_file(order)):
         if not file.is_file():
@@ -229,6 +245,9 @@ def status(mlox=None, order=None, pack=None, on_mlox=None):
     return {
         "ready": not missing,
         "missing": missing,
+        # Informational, NOT a Sort blocker: shared files the Pull button
+        # fetches while pack rules already exist (owner 12-15).
+        "shared_missing": shared_missing,
         "optional_missing": [] if data_present else [DATA_GLOB],
         "rule_count": len(present),
         "data_rule_count": len(data_present),

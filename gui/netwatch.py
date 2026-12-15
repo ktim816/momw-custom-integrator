@@ -87,13 +87,13 @@ class NetWatch:
             if avail:
                 self.app.say("Network connection restored.")
             else:
-                self.app.say("Network connection lost.", "warn")
+                self.app.say("Network connection lost.")
         vpn = self._vpn_ids()
         if vpn is not None and self._vpn is not None:
             for name in sorted(vpn - self._vpn):
                 self.app.say("VPN connected: %s." % name)
             for name in sorted(self._vpn - vpn):
-                self.app.say("VPN disconnected: %s." % name, "warn")
+                self.app.say("VPN disconnected: %s." % name)
         if vpn is not None:
             self._vpn = vpn
         return False

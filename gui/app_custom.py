@@ -115,7 +115,7 @@ class AppCustom:
                     message += " Nothing was moved to the trash."
                 # Nothing on disk changed (the trash move never ran), so the
                 # views stay valid and the error line is the last word.
-                self.say(message, "error")
+                self.say(message)
                 return
             self._finish_custom_remove(targets, report_survivors=not delete_disk)
             if delete_disk:

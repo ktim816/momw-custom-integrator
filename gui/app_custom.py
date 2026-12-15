@@ -181,11 +181,11 @@ class AppCustom:
         return path, "trashed", ""
 
     def _finish_custom_remove(self, targets, report_survivors):
-        """Rescan like Update custom mods and owe the rebuild debt."""
+        """Incremental rescan (removed folders leave the cache) + rebuild debt."""
         # Removed mods can orphan their rules; offer Adapt once the rescan
         # rebuilds the model, not before the disk walk confirms the removal.
         self._adapt_after_scan = True
-        self._after_custom_update()
+        self._after_custom_update(full_walk=False)
         pack = self.current_list()
         if pack:
             from momw_integrator import freshness
@@ -207,14 +207,19 @@ class AppCustom:
                     + ", ".join(survived)
                 )
 
-    def _after_custom_update(self):
-        """umo finished: drop the signature cache so every folder is walked again."""
+    def _after_custom_update(self, full_walk=True):
+        """umo finished: rescan custom/ and rebuild the model.
+
+        Update drops the signature cache: umo install can rewrite files in
+        place without touching folder mtimes. Remove keeps it: only whole
+        folders disappear, and the incremental walk prunes them alone.
+        """
         self.index_scope = "custom"
         self._packs_loaded = False
         self._goto_mods_after_scan = True
         self.invalidate_caches()
         cl = self.custom_lists
-        if cl is not None:
+        if cl is not None and full_walk:
             custom_scan.reset_cache(cl)
         self._run_custom_scan()
 

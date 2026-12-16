@@ -4,13 +4,13 @@ import subprocess
 
 from gi.repository import GLib, Gtk
 
-from momw_integrator import COPYRIGHT, REPO_URL, __version__, sandbox
+from momw_integrator import REPO_URL, __version__, sandbox
 
-# Condensed from README.md's opening description (read-only source of wording).
+# General wording; README.md carries the feature-level detail.
 DESCRIPTION = (
-    "Customizes Modding-OpenMW mod lists: per-pack openmw.cfg generation, "
-    "custom mod enable/disable, and rule adaptation when a pack's folder "
-    "layout changes."
+    "A companion app for Modding-OpenMW mod lists: it builds each pack's "
+    "openmw.cfg and keeps your custom mods and rules in sync with the "
+    "folders on disk."
 )
 
 LOGO_ICON = "application-x-executable"
@@ -54,6 +54,18 @@ def _enlarge_name(dlg, name):
         )
 
 
+def _cap_comments(dlg):
+    """Owner 12-16: the self-sized About stretches the description into long
+    lines; cap the comments label so the window reads narrower."""
+    def walk(w):
+        if isinstance(w, Gtk.Label) and w.get_text() == DESCRIPTION:
+            w.set_max_width_chars(48)
+        if isinstance(w, Gtk.Container):
+            w.forall(walk)
+
+    walk(dlg)
+
+
 def about_dialog(app):
     """The configured native dialog; Gtk.AboutDialog sizes itself."""
     dlg = Gtk.AboutDialog(transient_for=app.win, modal=True)
@@ -62,14 +74,15 @@ def about_dialog(app):
     dlg.set_comments(DESCRIPTION)
     dlg.set_website(REPO_URL)
     dlg.set_website_label("GitHub repository")
-    dlg.set_license_type(Gtk.License.MIT_X11)
-    dlg.set_copyright(COPYRIGHT)
+    # Owner 12-16: no copyright line and no license text in About; the
+    # LICENSE file in the repository remains the legal source.
     theme = Gtk.IconTheme.get_default()
     if theme is not None and theme.has_icon(LOGO_ICON):
         dlg.set_logo(theme.load_icon(LOGO_ICON, LOGO_PIXELS, Gtk.IconLookupFlags.FORCE_SIZE))
     else:
         dlg.set_logo_icon_name(LOGO_ICON)
     _enlarge_name(dlg, app.win.get_title())
+    _cap_comments(dlg)
     return dlg
 
 

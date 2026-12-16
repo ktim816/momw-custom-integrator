@@ -95,7 +95,7 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
         self.loading_spinner.set_size_request(32, 32)
         self.loading_spinner.set_halign(Gtk.Align.CENTER)
         loading.pack_start(self.loading_spinner, False, False, 0)
-        note = dim("Reading openmw.cfg and momw-customizations.toml...", wrap=True)
+        note = dim("Reading openmw.cfg and momw-customizations.toml…", wrap=True)
         note.set_max_width_chars(52)
         note.set_halign(Gtk.Align.CENTER)
         note.set_xalign(0.5)
@@ -119,10 +119,11 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
         self.notice_head.set_max_width_chars(46)
         notice.pack_start(self.notice_head, False, False, 0)
         body = dim(
-            "The mod files are on disk, but openmw.cfg has no data= entries for this "
-            "pack yet. Run momw-configurator once to generate the load order, merged "
-            "plugins and the navmesh cache. It runs in the embedded terminal and may "
-            "ask for the paths of openmw-iniimporter and openmw-navmeshtool.",
+            "The mod files are on disk, but openmw.cfg has no data= entries "
+            "for this pack yet. Run momw-configurator once to generate the "
+            "load order, merged plugins and the navmesh cache. It runs in the "
+            "embedded terminal and may ask for the openmw-iniimporter and "
+            "openmw-navmeshtool paths.",
             wrap=True,
         )
         body.set_max_width_chars(56)
@@ -311,7 +312,7 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
         if state == "error":
             return "MLOX probe failed: %s" % mx.get("detail", "unknown reason")
         if state == "pending":
-            return "Checking the MLOX version..."
+            return "Checking the MLOX version…"
         return ""
 
     def _apply_sort_gate(self):

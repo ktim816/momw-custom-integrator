@@ -73,7 +73,7 @@ class PacksNav:
         """Four-state engine gate (brief 24): pending lives in the header note.
 
         pending = a check is in flight or not requested yet: NO bar at all, the
-        note carries "Checking OpenMW version...". failed = a settled check
+        note carries "Checking OpenMW version…". failed = a settled check
         produced no number: closable yellow WARNING with the reason. block =
         confident installed < required: red ERROR with Check again. ok = no
         bar. The veto re-gates navigation HERE, above the debt swap.
@@ -100,7 +100,7 @@ class PacksNav:
                 )
                 path = (probe or {}).get("path") or ""
                 self.openmw_bar.set_tooltip_text(
-                    "Measured binary: %s" % path if path else None
+                    "Checked binary: %s" % path if path else None
                 )
                 self.openmw_bar.set_show_close_button(False)
             else:
@@ -125,7 +125,7 @@ class PacksNav:
                     parts.append("Raw output:\n%s" % raw)
                 path = (probe or {}).get("path")
                 if path:
-                    parts.append("Measured binary: %s" % path)
+                    parts.append("Checked binary: %s" % path)
                 self.openmw_bar.set_tooltip_text("\n".join(parts) or None)
                 self.openmw_bar.set_show_close_button(True)
             # no_show_all: show_all() would skip the bar, show it explicitly.

@@ -20,19 +20,19 @@ SYNC_SUFFIX = (
 
 
 VERSION_DEBT_TIP = (
-    "Run Update on the pack card first: the active source's "
-    "(version, items) pair differs from the recorded one. The disk must "
-    "match the source before Refresh Baseline or Rebuild Config."
+    "Run Update on the pack card first: the site's version or mod count "
+    "differs from the recorded one. The disk must match the site before "
+    "Refresh Baseline or Rebuild Config."
 )
 
 
 VERSION_UNKNOWN_TIP = (
-    "The active source's version pair is unknown - nothing valid is cached. "
-    "Run Check for updates, then Update on the pack card."
+    "The site's version for this source is unknown - nothing valid is "
+    "cached. Run Check for updates, then Update on the pack card."
 )
 
 
-CHECKING_VERSION_TIP = "Checking version..."
+CHECKING_VERSION_TIP = "Checking version…"
 
 
 CHECK_TIP = (
@@ -54,13 +54,13 @@ def openmw_block_tip(app):
 
 
 def openmw_pending_tip(app):
-    return "Checking the OpenMW version required by the %s source..." % source_name(app)
+    return "Checking the OpenMW version required by the %s source…" % source_name(app)
 
 
 def unknown_reason(app, pack):
     """GUI wording for an unknown verdict (the API stays a pure cache fn).
 
-    A version/catalog job in flight reads "Checking version..." - the brief-29
+    A version/catalog job in flight reads "Checking version…" - the brief-29
     badge vocabulary, so card and nav agree; with no job and no cache it is a
     true unknown with the reason and the Check-for-updates retry. The block
     itself is unchanged: unknown holds the gate either way.

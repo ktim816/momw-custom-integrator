@@ -19,6 +19,7 @@ from gui.screens.rule_migration import ARROW_OPEN, ARROW_SHUT, MARKER_WIDTH
 from gui.strike import StrikeCellRenderer
 from gui.widgets import bold, button, dim, hbox, scrolled, spacer
 from momw_integrator import rule_paths
+from momw_integrator.text import plural
 from momw_integrator.theme import mix
 
 C_NUM, C_NAME, C_HEADER, C_PACK, C_FG, C_BG, C_TIP = range(7)
@@ -195,7 +196,7 @@ class _OrderBlock(Gtk.Box):
                 )
         total = len(self.shared) + sum(len(m) for m in self.groups.values())
         self.note.set_text(
-            "%d file(s)" % total if total else "No matching rule files yet."
+            plural(total, "file") if total else "No matching rule files yet."
         )
         self._sync_buttons()
 
@@ -333,12 +334,10 @@ class RuleOrderDialog(Gtk.Dialog):
         area.pack_start(bold("Applied top to bottom"), False, False, 0)
         area.pack_start(
             dim(
-                "mlox_base.txt and mlox_user.txt are shared by all packs; each "
-                "installed pack's mlox_my_rules.txt and mlox_*.d.txt belong to "
-                "that pack and live in its subfolder. The Plugin rules tab is "
-                "applied by the MLOX CLI, the Data path rules tab by the app. "
-                "Reorder with Up/Down, Alt+Up/Down, or drag a row within its "
-                "group.",
+                "mlox_base.txt and mlox_user.txt are shared by all packs; other "
+                "rule files live in their pack's subfolder. Plugin rules are "
+                "applied by the MLOX CLI, data path rules by the app. Reorder "
+                "with Up/Down, Alt+Up/Down, or drag within a group.",
                 wrap=True,
             ),
             False,
@@ -370,22 +369,19 @@ class RuleOrderDialog(Gtk.Dialog):
             data_defaults[pack] = sorted(d_names)
 
         self.plugin_block = _OrderBlock(
-            "Plugin load-order rules, applied by the MLOX CLI. Later files "
-            "override earlier ones: pack files are fed to MLOX in reverse dialog "
-            "order (MLOX keeps the first matching rule). MLOX reads shared rules "
-            "as user then base, so their relative order here has no effect. "
-            "[NearEnd] biases a plugin toward the end of the order (standard MLOX "
-            "meaning); it is not an absolute end.",
+            "Plugin load-order rules, applied by the MLOX CLI. Later files win: "
+            "pack files reach MLOX in reverse dialog order, since it keeps the "
+            "first match. Shared base/user order has no effect here. [NearEnd] "
+            "nudges plugins toward the end; it is not a hard pin.",
             shared,
             plugin_groups,
             plugin_defaults,
             plugin_tips,
         )
         self.data_block = _OrderBlock(
-            "Data path rules, applied by the app; later files override earlier "
-            "decisions. [Order] accepts full paths and wildcards. [NearEnd] works "
-            "in every mlox_*.d.txt file and means the absolute end of the data "
-            "path order.",
+            "Data path rules, applied by the app; later files win. [Order] takes "
+            "full paths and wildcards. [NearEnd] nudges matching paths toward "
+            "the end; explicit rules still win and base paths keep their place.",
             [],
             data_groups,
             data_defaults,

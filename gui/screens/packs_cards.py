@@ -198,7 +198,7 @@ class PacksCards:
         """Mark a valid cached pair whose latest fetch failed (owner rule)."""
         state = getattr(self.app, "_version_state", {}).get(pack) or {}
         if state.get("status") == "error":
-            return " Stale cached pair: the last fetch failed (%s)." % (
+            return " Showing cached data: the last fetch failed (%s)." % (
                 state.get("error") or "unknown error"
             )
         return ""
@@ -241,15 +241,15 @@ class PacksCards:
             elif (getattr(self.app, "_version_state", {}).get(pack) or {}).get(
                 "status"
             ) == "fetching":
-                label.set_text("checking version...")
+                label.set_text("checking version…")
                 label.set_tooltip_text(
                     "Fetching the changelog from the MOMW GitLab repository."
                 )
             else:
                 label.set_text("version not checked")
                 label.set_tooltip_text(
-                    "The changelog has not been requested yet. Check for "
-                    "updates fetches versions for every installed pack."
+                    "Versions have not been checked yet. Check for updates "
+                    "fetches them for every installed pack."
                 )
             label.show()
             return
@@ -367,17 +367,17 @@ class PacksCards:
                     local
                 ):
                     done.set_tooltip_text(
-                        "The installed version %s is newer than the active "
-                        "site's %s. umo only updates, never downgrades, so "
-                        "the pack counts as up to date."
+                        "Installed version %s is newer than the site's %s. "
+                        "umo never downgrades, so the pack counts as up to date."
                         % (local, info["remote"])
                         + self._stale_note(ml.name)
                     )
                 else:
                     done.set_tooltip_text(
-                        "Installed list version %s matches the site's version and "
-                        "item count. Check for updates fetches it again and reopens "
-                        "Update if either changes." % (info.get("local") or "?")
+                        "Installed version %s matches the site's version and "
+                        "mod count. Check for updates fetches them again and "
+                        "reopens Update if either changes."
+                        % (info.get("local") or "?")
                         + self._stale_note(ml.name)
                     )
                 acts.pack_start(done, False, False, 0)

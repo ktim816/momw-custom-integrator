@@ -201,8 +201,8 @@ class ModsActions:
         replaced = sum(1 for n in self.nodes["base_paths"] if n.replaced)
         staged = self.app.pending_edits().count()
         text = (
-            "Base paths: %d - custom: %d - disabled plugins: %d - orphans: %d - "
-            "stale removeData: %d - replaced: %d - pending: %d"
+            "Base paths: %d, custom: %d, disabled plugins: %d, missing on disk: %d, "
+            "outdated removeData: %d, replaced: %d, staged: %d"
             % (
                 len(m["base_paths"]),
                 len(m["custom_paths"]),

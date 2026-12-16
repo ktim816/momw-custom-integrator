@@ -98,14 +98,14 @@ TIPS = {
     "Executables are taken only from here, never from PATH.",
     "mods": "Parent folder where umo installs mod packs. Each pack is a subfolder "
     "named after the list, e.g. expanded-vanilla.",
-    "cache": "Folder where umo keeps downloaded archives. Optional: empty leaves "
-    "umo's own configured cache in place. Auto-detect only fills in a cache "
-    "folder that already exists - the app never moves an existing cache.",
-    "mlox": "Rule folder. mlox_*.txt are plugin rules, mlox_*.d.txt are data path "
-    "rules. [NearEnd] in every mlox_*.d.txt means the absolute end of the data "
-    "path order. Plugin rules are applied by the MLOX CLI, where [NearEnd] "
-    "biases a plugin toward the end. mlox_base.txt and mlox_user.txt come "
-    "from upstream; mlox_my_rules.txt holds your manual rules.",
+    "cache": "Folder where umo keeps downloaded archives. Optional: leave empty "
+    "to use umo's own cache. Auto-detect only fills in a cache folder that "
+    "already exists - the app never moves one.",
+    "mlox": "Rule folder. mlox_*.txt hold plugin rules, applied by the MLOX CLI; "
+    "mlox_*.d.txt hold data path rules, applied by the app. [NearEnd] in either "
+    "kind nudges entries toward the end of the order, not a hard pin. "
+    "mlox_base.txt and mlox_user.txt come from upstream; mlox_my_rules.txt "
+    "holds your own rules.",
     "order": "MOMW sorting seeds: plugin-order.yml and data-path-order.yml. They "
     "provide the reference order used to place custom plugins and paths.",
 }

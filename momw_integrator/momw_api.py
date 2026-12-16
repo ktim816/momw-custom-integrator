@@ -956,7 +956,7 @@ def _meta_from_body(body):
         raise ApiError("/lists/: no list rows parsed")
     if len(out) != declared:
         raise ApiError(
-            "/lists/: %d row(s) declared but %d parsed" % (declared, len(out))
+            "/lists/: %d rows declared but %d parsed" % (declared, len(out))
         )
     return out
 

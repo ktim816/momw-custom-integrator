@@ -193,8 +193,8 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
         custom_item = row(
             "Update custom mods",
             self.scan_custom_mods,
-            "Run umo install for the custom list, then walk custom/umo again "
-            "and group newly appeared mods as New",
+            "Run umo install for the custom list, then scan custom/umo again "
+            "and mark newly appeared mods as New",
         )
         config_item = row(
             "Open Config Folder",
@@ -372,7 +372,7 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
             self.session.clear()
             self.model = None
         self.refresh_all(keep_screen=True)
-        self.say("Forgot list name: " + name)
+        self.say("Custom list name removed: " + name)
 
     def refresh_all(self, keep_screen=False, then=None):
         """Invalidate everything and reload only the step being shown."""

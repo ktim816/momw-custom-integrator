@@ -28,6 +28,7 @@ from gui.widgets import (
     vbox,
 )
 from momw_integrator import umo_mods
+from momw_integrator.text import plural
 from momw_integrator.theme import C
 
 
@@ -116,11 +117,10 @@ class RebuildPromptDialog(Gtk.Dialog):
         area = fixed_dialog(self)
         body = dim(
             "Apply rewrote momw-customizations.toml, but openmw.cfg still "
-            "describes the previous order. Rebuild Config runs "
-            "momw-configurator without --no-customizations to regenerate "
-            "openmw.cfg and the merged plugin for %s. The run can take "
-            "several minutes. Later postpones the rebuild; run Rebuild Config "
-            "on step 3 when ready." % pack,
+            "describes the previous order. Rebuild Config regenerates "
+            "openmw.cfg and the merged plugin for %s with your customizations "
+            "applied. This can take several minutes. Later postpones the "
+            "rebuild; run Rebuild Config on step 3 when ready." % pack,
             wrap=True,
         )
         pack_dialog_body(area, body)
@@ -184,9 +184,11 @@ class UmoRemoveDialog(Gtk.Dialog):
         body = dim("", wrap=True)
         body.set_max_width_chars(46)
         # The expanding scroll area stretches the label; its default yalign 0.5
-        # would centre the text 43 px below the declared content border. Pin it
-        # to the top like the Rebuild prompt; slack stays above the buttons.
+        # would centre the text below the declared content border whenever the
+        # text is shorter than the viewport. Pin it to the top like the Rebuild
+        # prompt; slack stays above the buttons.
         body.set_valign(Gtk.Align.START)
+        body.set_yalign(0.0)
         self._body = body
         area.pack_start(scrolled(body), True, True, 0)
         # Owner layout: a flag-style row (bold head, dim description, toggle
@@ -220,15 +222,12 @@ class UmoRemoveDialog(Gtk.Dialog):
     def _build_text(self):
         """One-shot text: nothing here reacts to the toggle afterwards."""
         desc = (
-            "When on, the mod folder and its downloaded archive are moved "
-            "to the trash after umo removes the mod from the custom "
-            "modlist; they stay recoverable until the trash is emptied."
+            "When on, the mod folder and its downloaded archive go to the "
+            "trash after umo removes the mod. Recoverable until the trash "
+            "is emptied."
         )
         if not self._cache_dir:
-            desc += (
-                "\nMOMW Cache is not set - the cached archive will not be "
-                "deleted."
-            )
+            desc += "\nNo MOMW Cache set: the cached archive stays."
         self.delete_desc.set_text(desc)
         # Display by the mod's name (brief 61); the umo remove call and the disk
         # deletion still use the folder. Best-effort: an unreadable cache falls
@@ -242,11 +241,11 @@ class UmoRemoveDialog(Gtk.Dialog):
             name_of = {}
         names = "\n".join(name_of.get(name, name) for name, _path in self._targets)
         self._body.set_text(
-            "umo will remove the mod(s) below from the custom modlist.\n"
+            "umo will remove the mods below from the custom modlist.\n"
             "%s\n"
-            "openmw.cfg and momw-customizations.toml are not changed; until "
-            "Rebuild Config runs, the config still references the removed "
-            "folders." % names
+            "openmw.cfg and momw-customizations.toml are not changed; the "
+            "config keeps the removed folders until Rebuild Config runs."
+            % names
         )
 
 
@@ -305,22 +304,22 @@ class NoCustomModsDialog(Gtk.Dialog):
         if kind == "missing":
             if offer:
                 return (
-                    "The custom mod folders were not found:\n" + lines + "\n"
-                    "Update custom mods runs umo install for the custom list, "
-                    "which creates these folders. Close leaves the tabs empty; "
-                    "you can update later from the header menu or step 2."
+                    "These custom mod folders are missing:\n" + lines + "\n"
+                    "Update custom mods runs umo install for the custom list "
+                    "and creates them. You can also update later from the "
+                    "header menu or step 2."
                 )
             return (
-                "Update custom mods finished, but the custom mod folders were "
-                "not found:\n" + lines + "\numo install creates these folders; "
-                "check the terminal output for why they are missing."
+                "Update custom mods finished, but these folders are still "
+                "missing:\n" + lines + "\nCheck the terminal output for why "
+                "umo install did not create them."
             )
         if kind == "error":
             if offer:
                 return (
                     "The custom mod scan did not complete:\n" + lines + "\n"
                     "Update custom mods runs umo install for the custom list "
-                    "and scans again. Close leaves the tabs as they are."
+                    "and scans again."
                 )
             return (
                 "Update custom mods finished, but the custom mod scan did not "
@@ -328,16 +327,15 @@ class NoCustomModsDialog(Gtk.Dialog):
             )
         if offer:
             return (
-                "The custom mod folders were scanned and no mods were found, so "
-                "Custom Plugins and Custom Mods are empty. Update custom mods "
-                "runs umo install for the custom list and scans again. Close "
-                "leaves the tabs empty; you can update later from the header "
-                "menu or step 2."
+                "No custom mods were found, so Custom Plugins and Custom Mods "
+                "are empty. Update custom mods runs umo install for the custom "
+                "list and scans again. You can also update later from the "
+                "header menu or step 2."
             )
         return (
-            "Update custom mods finished and the folders were scanned again: "
-            "no mods were found, so Custom Plugins and Custom Mods are empty. "
-            "You can update again later from the header menu or step 2."
+            "Update custom mods finished and the folders were scanned again, "
+            "but no mods were found. Custom Plugins and Custom Mods stay "
+            "empty; you can update again later from the header menu or step 2."
         )
 
 
@@ -386,7 +384,7 @@ class MergeDialog(Gtk.Dialog):
         s = result.stats
         area.pack_start(
             dim(
-                "Path blocks: %d - plugin blocks: %d - unresolved: %d. Only the insert "
+                "Path blocks: %d, plugin blocks: %d, unresolved: %d. Only the insert "
                 "section is replaced; removeData, removeContent, replace and append are "
                 "preserved. A .bak copy is written first."
                 % (s["data_blocks"], s["plugin_blocks"], s["unresolved"]),
@@ -553,14 +551,15 @@ class MergeDialog(Gtk.Dialog):
         notes = []
         if off_total:
             notes.append(
-                "%d entry(ies) are OFF: switched off in the tracked custom lists or by "
-                "removeData/removeContent in the customization file, so momw-configurator "
-                "drops them when it writes the config." % off_total
+                plural(off_total, "entry", "entries") + " marked OFF: switched "
+                "off in the tracked custom lists or by removeData/removeContent "
+                "in the customization file, so momw-configurator leaves them "
+                "out of the config."
             )
         if replaced_total:
             notes.append(
-                "%d REPLACED row(s) show the original path struck through above the path "
-                "that takes its place." % replaced_total
+                "REPLACED rows: %d. The original path is struck through above "
+                "the path that takes its place." % replaced_total
             )
         if notes:
             summary_note.set_text(" ".join(notes))

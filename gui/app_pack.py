@@ -10,6 +10,7 @@ from momw_integrator import baseline as baseline_store
 from momw_integrator import commands
 from momw_integrator import preflight
 from momw_integrator import rule_paths
+from momw_integrator.text import plural
 
 
 class AppPack:
@@ -238,7 +239,7 @@ class AppPack:
             len(snap["content"]),
         )
         if stale:
-            note += " %d path(s) still missing on disk." % len(stale)
+            note += " %s still missing on disk." % plural(len(stale), "path")
         self.say(note)
         # Only the baseline run promotes the card order (owner decision, brief 03).
         self.settings.mark_built(pack)

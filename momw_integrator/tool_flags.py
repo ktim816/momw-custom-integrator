@@ -179,7 +179,7 @@ def validate_whitelist(flags):
     missing = sorted((set(UMO_DEFAULT_FLAGS) | set(UMO_DEFAULT_VALUES)) - set(install))
     if missing:
         raise RuntimeError(
-            "upstream umo schema lacks flag(s): "
+            "upstream umo schema lacks these flags: "
             + ", ".join("--" + name for name in missing)
         )
 
@@ -204,7 +204,7 @@ def validate_configurator(flags):
     missing = sorted(_configurator_usage() - set(config))
     if missing:
         raise RuntimeError(
-            "configurator --help lacks flag(s): "
+            "configurator --help lacks these flags: "
             + ", ".join("--" + name for name in missing)
         )
 

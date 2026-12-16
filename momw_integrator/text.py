@@ -29,6 +29,12 @@ def unquote(value):
     return str(value).strip().strip('"').strip("'")
 
 
+def plural(n, singular, plural_form=None):
+    """Count + noun for status lines: '1 entry', '3 entries'."""
+    word = singular if n == 1 else (plural_form or singular + "s")
+    return "%d %s" % (n, word)
+
+
 def expand_home(path_str):
     return os.path.normpath(str(path_str).replace("$HOME", str(Path.home())))
 

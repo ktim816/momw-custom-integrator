@@ -21,6 +21,7 @@ from gui.widgets import (
     vbox,
 )
 from momw_integrator import config, discovery, mlox_cli, rule_paths
+from momw_integrator.text import plural
 from momw_integrator.tools import ToolSet
 
 PULL_MLOX_TIP = (
@@ -100,7 +101,7 @@ class PathsScreen(Gtk.Box):
         )
         nav.pack_start(nav_pair(self.next_btn), False, False, 0)
         body.pack_start(nav, False, False, 0)
-        self.pack_start(frame("Locations", body), True, True, 0)
+        self.pack_start(frame("Paths", body), True, True, 0)
 
         self.load()
         if not (self.r_cfg.value() and self.r_toml.value() and self.r_tools.value()):
@@ -292,7 +293,10 @@ class PathsScreen(Gtk.Box):
             )
             plugin_total, data_total = rule_paths.totals(mlox, packs)
             self.r_mlox.set_note(
-                "%d plugin rule(s), %d data rule(s)" % (plugin_total, data_total)
+                "%s, %s" % (
+                    plural(plugin_total, "plugin rule"),
+                    plural(data_total, "data rule"),
+                )
             )
         if order:
             missing = [
@@ -308,13 +312,13 @@ class PathsScreen(Gtk.Box):
         if mx["state"] == "ok":
             state_note = "MLOX %s found" % mx["version"]
         elif mx["state"] == "not_executable":
-            state_note = "MLOX found but NOT executable - run chmod +x on it"
+            state_note = "MLOX found but not executable - run chmod +x on it"
         elif mx["state"] == "old":
             state_note = "MLOX %s is too old (need 1.1.5+)" % mx["version"]
         elif mx["state"] == "error":
             state_note = "MLOX probe failed: " + mx["detail"]
         elif mx["state"] == "pending":
-            state_note = "checking MLOX version..."
+            state_note = "checking MLOX version…"
         tip = DOWNLOAD_MLOX_TIP
         if state_note:
             tip += "\n" + state_note

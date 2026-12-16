@@ -82,10 +82,10 @@ TABS = (
 HINTS = {
     "base_plugins": "Clearing a checkbox stages the plugin for removeContent.",
     "base_paths": "Clearing a checkbox stages the folder for removeData and cascades to children.",
-    "custom_plugins": "Discovered in custom/ and custom/umo/. Staged edits are remembered "
-    "in ~/.config/momw-custom-integrator/state.json.",
-    "custom_paths": "Discovered in custom/ and custom/umo/. Staged edits are remembered "
-    "in ~/.config/momw-custom-integrator/state.json.",
+    "custom_plugins": "Found in custom/ and custom/umo/. Checkbox edits are staged "
+    "on the Pending tab and survive an app restart.",
+    "custom_paths": "Found in custom/ and custom/umo/. Checkbox edits are staged "
+    "on the Pending tab and survive an app restart.",
 }
 
 

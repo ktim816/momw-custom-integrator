@@ -18,7 +18,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import fresh
-from .text import abs_from_root, rel_to_root
+from .text import abs_from_root, plural, rel_to_root
 
 RULES_VERSION = 3
 
@@ -250,13 +250,12 @@ def custom_summary(cl):
         time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp)) if stamp else "never"
     )
     return (
-        "%d custom paths, %d plugins (%d disabled) - %d mod folder(s) cached, "
-        "last scan: %s."
+        "%d custom paths, %d plugins (%d disabled), %s cached, last scan: %s."
         % (
             len(cl.all(True)),
             len(cl.all(False)),
             len(cl.off[True]) + len(cl.off[False]),
-            len(cl.cache.get("mods") or {}),
+            plural(len(cl.cache.get("mods") or {}), "mod folder"),
             when,
         )
     )
@@ -297,13 +296,14 @@ def apply_scan(cl, result, model=None, active_name=None):
         merged = True
     if changed:
         note = (
-            "Custom scan: %d of %d folder(s) changed, %d paths, %d plugins."
-            % (changed, total, len(paths), len(plugins))
+            "Custom scan: %d of %s changed, %d paths, %d plugins."
+            % (changed, plural(total, "folder"), len(paths), len(plugins))
         )
     else:
         note = (
-            "Custom scan: nothing changed in %d folder(s), cache reused." % total
+            "Custom scan: nothing changed in %s, cache reused."
+            % plural(total, "folder")
         )
     if removed:
-        note += " Removed: %d folder(s)." % removed
+        note += " Removed: %s." % plural(removed, "folder")
     return merged, note

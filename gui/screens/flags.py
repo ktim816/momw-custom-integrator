@@ -25,6 +25,7 @@ from momw_integrator import (
     display_tree,
     momw_api,
     tool_flags,
+    umo_mods,
 )
 from momw_integrator.settings import (
     DEFAULT_FLAGS,
@@ -191,7 +192,7 @@ class _SwitchDialog(Gtk.Dialog):
         if gen != self.app._flags_gen:
             return False
         if self.app.flag_note_free():
-            self.app._catalog_say("")
+            self.app._clear_progress_header()
             if error:
                 self.app._finish_progress("Flag catalog failed: " + error)
             else:
@@ -446,7 +447,8 @@ class UmoFlagsDialog(_SwitchDialog):
 
         custom: the custom scan cache folders. Otherwise the baseline cards
         (the display-tree roots, vanilla excluded). No disk scan and no umo
-        query: opening the flags dialog itself loads no folders.
+        query here: opening the flags dialog itself loads no folders; the
+        display-name mapping waits for the pack's index in _await_folder_index.
         """
         mods_dir = self.app.settings["mods_dir"]
         if self.pack == "custom":
@@ -484,13 +486,56 @@ class UmoFlagsDialog(_SwitchDialog):
         )
 
     def _load_folders(self, done):
-        """Feed an opening picker: a pack answers from the baseline cards at
-        once; custom first refreshes the scan cache like step 3, then answers
-        from the updated cache (owner 12-14 rework)."""
+        """Feed an opening picker: the folders plus their umo display names.
+
+        The answer waits for THIS pack's umo cache query (owner 12-16): a
+        cold index runs in a worker while the picker's own spinner stays up;
+        the flags dialog's spinner belongs to the --help fetch alone. A
+        failed query answers unmapped (folder names), never blocks. custom
+        first refreshes the scan cache like step 3, then waits the same way.
+        """
         if self.pack != "custom":
-            done(self._folder_choices())
+            self._await_folder_index(done)
             return
         self._scan_then_show(done)
+
+    def _await_folder_index(self, done):
+        """Answer once this dialog's pack index is in the session cache.
+
+        The mapping belongs to the pack the flags belong to, never the app's
+        active pack (owner 12-16). A warm index answers at once; a cold one
+        queries in a worker (the picker shows its spinner); a failed or
+        binary-less query answers with an empty mapping.
+        """
+        index = umo_mods.cached(self.pack)
+        if index is not None:
+            done(self._folder_choices(), self._folder_labels(index))
+            return
+        binary = self.app.tools.get("umo")
+        if not binary:
+            done(self._folder_choices(), {})
+            return
+        gen = self.app._flags_gen
+
+        def work():
+            try:
+                self.app.umo_query(binary, self.pack)
+            except RuntimeError:
+                pass
+            GLib.idle_add(finish)
+
+        def finish():
+            if gen == self.app._flags_gen:
+                index = umo_mods.cached(self.pack)
+                done(self._folder_choices(), self._folder_labels(index))
+            return False
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _folder_labels(self, index):
+        """{folder: display name} from the pack's umo index; {} when absent."""
+        by_dir = (index or {}).get("by_dir") or {}
+        return {folder: entry["name"] for folder, entry in by_dir.items()}
 
     def _scan_then_show(self, done):
         """Incremental custom walk in a worker, then the folders from the
@@ -523,7 +568,7 @@ class UmoFlagsDialog(_SwitchDialog):
             if result is not None:
                 custom_scan.apply_scan(app.custom_lists, result)
             if gen == app._flags_gen:
-                done(self._folder_choices())
+                self._await_folder_index(done)
             return False
 
         GLib.timeout_add(100, start)

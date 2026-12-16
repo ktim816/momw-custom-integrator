@@ -58,8 +58,25 @@ class AppStatus:
             self.progress.set_fraction(max(0.0, min(1.0, fraction)))
         if text:
             self.say(text)
+            self._progress_header(text)
         self._queue_status_resize()
         return False
+
+    def _progress_header(self, text):
+        """Dynamic request text rides BOTH surfaces (owner 12-16 contract):
+        the header note beside the spinner mirrors the statusbar line. The
+        text is remembered so the finish clears only our own note."""
+        self._catalog_say(text)
+        self._progress_note_text = text
+
+    def _clear_progress_header(self):
+        """Clear the header note only while it still carries our last text:
+        a job/catalog that took the surfaces over keeps its own note."""
+        label = getattr(self, "bg_label", None)
+        mine = getattr(self, "_progress_note_text", "")
+        if label is not None and mine and label.get_text() == mine:
+            self._catalog_say("")
+        self._progress_note_text = ""
 
     def _pulse_progress(self):
         self.progress.pulse()
@@ -72,14 +89,13 @@ class AppStatus:
 
     def _job_note(self, text, fraction=None):
         """One writer for every in-flight load: the centred loader note during
-        the first catalog load, otherwise the header note, plus the status line
-        and the progress bar with the same text (owner 12-09). fraction None
-        pulses for loads whose length is unknown."""
+        the first catalog load, plus the header note and the status line with
+        the progress bar carrying the same text (owner 12-09; both surfaces
+        for every dynamic request text, owner 12-16). fraction None pulses
+        for loads whose length is unknown."""
         screen = self.screens.get("packs")
         if screen is not None and screen.is_loading():
             screen.update_load(text)
-        else:
-            self._catalog_say(text)
         self._set_progress(fraction, text)
         return False
 
@@ -100,12 +116,75 @@ class AppStatus:
         )
 
     def _finish_progress(self, text=""):
-        self._set_progress(1.0, text)
+        # The result line is statusbar-only; the header note of the finished
+        # request is cleared (only our own, never a note another job owns).
+        self._clear_progress_header()
+        self._set_progress(1.0, "")
+        if text:
+            self.say(text)
         self._progress_hide = GLib.timeout_add(500, self._hide_progress)
 
     def _gate_nav(self, enabled):
         for screen in self.screens.values():
             screen.set_nav_enabled(enabled)
+
+    # ---------- umo cache query indicator (owner 12-16) ----------
+
+    def umo_query(self, binary, pack, force=False):
+        """umo_mods.query with the running indicator in the header/statusbar.
+
+        The observer marks ONLY the actual run (extraction included): a
+        session-cache answer launches nothing and stays silent (owner 12-16).
+        Synchronous UI-thread reads (dialog builders, Open in Browser) stay
+        direct: they cannot render a note while blocking. The note renders
+        only while no foreground job, catalog or engine probe owns the
+        surfaces (the same guard as the flag-catalog fetch). The header
+        spinner rides the busy() owner counting, which never gates is_busy().
+        """
+        from momw_integrator import umo_mods
+
+        return umo_mods.query(
+            binary, pack, force=force, observer=self._umo_query_observer
+        )
+
+    def _umo_query_observer(self, pack, running):
+        GLib.idle_add(self._umo_query_mark, pack, running)
+
+    def _umo_query_mark(self, pack, running):
+        packs = getattr(self, "_umo_query_packs", None)
+        if packs is None:
+            packs = set()
+            self._umo_query_packs = packs
+        if running:
+            packs.add(pack)
+            self.busy(True, owner="umo-query")
+        else:
+            packs.discard(pack)
+            self.busy(False, owner="umo-query")
+        self._render_umo_note()
+        return False
+
+    def _render_umo_note(self):
+        """One note for every in-flight query; the last one closes it.
+
+        A suppressed begin (foreground job owns the surfaces) stays silent;
+        a suppressed end only drops the ownership, never overwrites the
+        job's own line.
+        """
+        packs = getattr(self, "_umo_query_packs", set())
+        shown = getattr(self, "_umo_note_shown", False)
+        if packs:
+            if self.flag_note_free():
+                self._job_note(
+                    "Reading installed mods: " + ", ".join(sorted(packs)), None
+                )
+                self._umo_note_shown = True
+            return
+        if shown:
+            self._umo_note_shown = False
+            self._clear_progress_header()
+            if self.flag_note_free():
+                self._finish_progress("Installed mods loaded.")
     # ---------- chrome ----------
 
     def say(self, text):

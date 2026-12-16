@@ -35,9 +35,12 @@ class _FolderPicker:
     separator divides the checked and unchecked groups. Selection can only
     contain known folders, so there is no error highlight and no Run block.
     The folder list loads on open through load_choices(done): a pack answers
-    synchronously from the baseline cards, custom first refreshes the scan
-    cache like step 3 and calls done later, so a centered spinner marks the
-    loading page. The rows keep the burger-menu metrics and the list slot
+    from the baseline cards once its umo index resolves, custom first
+    refreshes the scan cache like step 3 and calls done later, so a centered
+    spinner marks the loading page. done(names, labels) carries the umo
+    display names (owner 12-16): rows show the cache name, the value CSV
+    keeps the real folders, and a folder outside the cache says so in its
+    tooltip. The rows keep the burger-menu metrics and the list slot
     keeps the window background (no white base).
     """
 
@@ -46,6 +49,7 @@ class _FolderPicker:
         self.load_choices = load_choices
         self.loading_note = loading_note
         self.choices = []
+        self._labels = {}
         self._selected = []
         self._order = []
         entry.set_editable(False)
@@ -145,7 +149,7 @@ class _FolderPicker:
         entry.connect("button-press-event", self._on_entry_click)
 
     def _make_row(self, name):
-        cb = Gtk.CheckButton(label=name)
+        cb = Gtk.CheckButton(label=self._labels.get(name, name))
         cb.set_active(name in self._selected)
         cb.connect("toggled", self._on_toggled, name)
         label = cb.get_child()
@@ -190,7 +194,16 @@ class _FolderPicker:
     def _on_label_alloc(self, label, _alloc, cb, name):
         layout = label.get_layout()
         ellipsized = layout is not None and layout.is_ellipsized()
-        cb.set_tooltip_text(name if ellipsized else None)
+        display = self._labels.get(name, name)
+        if name not in self._labels:
+            # Same fact as the step-3 tables; an ellipsized folder also owes
+            # its full name, the value CSV is built from folders.
+            tip = "not in umo cache"
+            if ellipsized:
+                tip = "%s - not in umo cache" % name
+            cb.set_tooltip_text(tip)
+        else:
+            cb.set_tooltip_text(display if ellipsized else None)
 
     def _on_row_activated(self, _lb, row):
         for name, r in self._rows.items():
@@ -218,7 +231,7 @@ class _FolderPicker:
         vis_checked = vis_unchecked = False
         visible = 0
         for name, row in self._rows.items():
-            ok = not low or low in name.casefold()
+            ok = not low or low in self._labels.get(name, name).casefold()
             row.set_visible(ok)
             if ok:
                 visible += 1
@@ -264,12 +277,13 @@ class _FolderPicker:
         GLib.idle_add(self._focus_search)
         self.load_choices(self._choices_ready)
 
-    def _choices_ready(self, names):
+    def _choices_ready(self, names, labels=None):
         if not self.widget.get_visible():
             return
         self._spin.stop()
         self._list_stack.set_visible_child_name("list")
         names = list(names)
+        self._labels = dict(labels or {})
         keep = {t.strip() for t in self.entry.get_text().split(",") if t.strip()}
         self.choices = names
         self._selected = [n for n in names if n in keep]

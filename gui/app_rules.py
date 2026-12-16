@@ -130,9 +130,9 @@ class AppRules:
         self._pulling = False
         self._gate_nav(True)
         self.busy(False)
-        # The download note lives in the background header label too; clear it
-        # so "Downloading MLOX (93/93 MB)" cannot linger after the finish.
-        self._catalog_say("")
+        # _finish_progress clears the header note of the finished download
+        # (guarded: only our own), so "Downloading MLOX (93/93 MB)" cannot
+        # linger after the finish.
         if path:
             self._finish_progress("MLOX installed and verified: " + path)
         else:
@@ -183,7 +183,6 @@ class AppRules:
         self._pulling = False
         self._gate_nav(True)
         self.busy(False)
-        self._catalog_say("")
         failed = {}
         for n, good, d in results:
             if not good:

@@ -85,6 +85,7 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
         self._openmw_deadline_gen = None
         self._openmw_deadline_ms = 30000
         self._custom_auto_scanned = False
+        self._umo_warming = set()
         self._sorting = False
         self._tasking = False
         self._progress_hide = None
@@ -154,6 +155,7 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
         theme.init(self.win)
         # No disk work here: only settings and state were read.
         self.goto("paths" if not self.settings.ready() else "packs")
+        self.warm_umo_at_startup()
         GLib.idle_add(self._auto_update_check)
         GLib.idle_add(self._mark_startup_done)
 
@@ -425,6 +427,8 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
         if self._mods_loaded:
             self._build_model()
         self._after_select(status)
+        # A new active pack owes its own installed-mods index (owner 12-16).
+        self._warm_umo_index()
 
     def isdir(self, path):
         return rule_coverage.isdir(path, self._caches)

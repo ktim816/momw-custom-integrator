@@ -52,8 +52,8 @@ class ModsRows:
             if r["locked"]:
                 state = "Locked"
             elif r["blocked"] and name.lower() in moved:
-                # Relocated by a hard [NearEnd]: removeContent names it, but the
-                # generator re-inserts it at the tail, so it stays enabled.
+                # Relocated: removeContent names it, but the generated insert
+                # re-adds it at the tail, so it stays enabled (owner 12-16).
                 state = "Moved"
                 r["enabled"] = True
                 r["moved_rule"] = moved[name.lower()]

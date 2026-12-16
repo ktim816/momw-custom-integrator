@@ -311,11 +311,19 @@ class ModsView(ModsViewRender, ModsViewState, ModsRows, ModsState):
             state, rule = row.state, getattr(row, "moved_rule", None)
         if state != "Moved":
             return False
-        tip.set_text(
-            "Moved to the end of the load order by [NearEnd] in %s. "
-            "The entry is active at the tail, so its checkbox stays on."
-            % (rule or "a per-pack rule file")
-        )
+        if isinstance(row, dict):
+            tip.set_text(
+                "Removed from its base position by removeContent and re-inserted "
+                "at the tail by the generated insert block (%s). The entry is "
+                "active, so its checkbox stays on."
+                % (rule or "momw-customizations.toml")
+            )
+        else:
+            tip.set_text(
+                "Moved to the end of the load order by [NearEnd] in %s. "
+                "The entry is active at the tail, so its checkbox stays on."
+                % (rule or "a per-pack rule file")
+            )
         tree.set_tooltip_row(tip, found[0])
         return True
 

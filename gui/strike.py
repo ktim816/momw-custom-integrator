@@ -103,9 +103,10 @@ class StrikeCellRenderer(Gtk.CellRendererText):
 
     Markup is not interpreted: callers set `lines`, `strike_first`, `bold`,
     `bold_to` (exclusive line index the bold stops at), `italic`, `italic_from`
-    (first line index the italic applies to), `marker` (a pixbuf drawn in the
-    reserved slot) and `marker_slot` (the slot width in px, reserved on every
-    row so text stays on one vertical).
+    (first line index the italic applies to), `center` / `right` (horizontal
+    placement of the lines), `marker` (a pixbuf drawn in the reserved slot) and
+    `marker_slot` (the slot width in px, reserved on every row so text stays on
+    one vertical).
     """
 
     def __init__(self):
@@ -117,6 +118,7 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         self.italic = False
         self.italic_from = 0
         self.center = False
+        self.right = False
         self.marker = None
         self.marker_slot = 0
         self.line_gap = 4
@@ -246,7 +248,12 @@ class StrikeCellRenderer(Gtk.CellRendererText):
             layout = self._layout(widget, text, avail, index)
             _ink, logical = layout.get_pixel_extents()
             height = layout.get_pixel_size()[1]
-            line_x = x + max(0, (avail - logical.width) / 2) if self.center else x
+            if self.right:
+                line_x = x + max(0, avail - logical.width)
+            elif self.center:
+                line_x = x + max(0, (avail - logical.width) / 2)
+            else:
+                line_x = x
             cr.save()
             cr.move_to(line_x, y)
             cr.set_source_rgba(fg.red, fg.green, fg.blue, fg.alpha)

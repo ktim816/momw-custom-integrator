@@ -159,8 +159,7 @@ class AppRules:
             try:
                 result = pipeline.run(progress=report)
             except (OSError, ValueError) as exc:
-                GLib.idle_add(self._sort_failed, str(exc))
-                return
+                result = pipeline.SortResult(errors=[str(exc)])
             GLib.idle_add(self._sort_ready, result, on_done)
 
         threading.Thread(target=work, daemon=True).start()
@@ -169,25 +168,21 @@ class AppRules:
         self._sorting = False
         self._gate_nav(True)
         self.busy(False)
-        note = "Dry-run ready: %d blocks." % result.stats["blocks"]
-        stuck = result.stats.get("nearend_base") or []
-        if stuck:
-            note += (
-                " %d [NearEnd] entry(ies) are base paths and cannot be moved "
-                "by insert blocks." % len(stuck)
-            )
+        if result.errors:
+            note = "Sort failed: " + " ".join(result.errors)
+        else:
+            note = "Dry-run ready: %d blocks." % result.stats["blocks"]
+            stuck = result.stats.get("nearend_base") or []
+            if stuck:
+                note += (
+                    " %d [NearEnd] entry(ies) are base paths and cannot be moved "
+                    "by insert blocks." % len(stuck)
+                )
         warnings = getattr(result, "warnings", []) or []
         if warnings:
             note += " " + " ".join(warnings)
         self._finish_progress(note)
         on_done(result)
-        return False
-
-    def _sort_failed(self, message):
-        self._sorting = False
-        self._gate_nav(True)
-        self.busy(False)
-        self._finish_progress("Sort failed: " + message)
         return False
 
     def _pull_done(self, group, ok, results):

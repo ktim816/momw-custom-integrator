@@ -215,7 +215,6 @@ class AppMods:
             try:
                 moved_data, moved_plugins = pipeline.moved_base_entries(
                     m["name"], m["base_paths"], m["base_content"],
-                    m["base_plugins"],
                     [p for p in m["custom_paths"]
                      if p not in m["custom_off_paths"]],
                     [n for n in m["custom_plugins"]

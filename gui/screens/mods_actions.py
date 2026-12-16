@@ -369,7 +369,7 @@ class ModsActions:
         dlg = MergeDialog(self.app, result)
         answer = dlg.run()
         dlg.destroy()
-        if answer == Gtk.ResponseType.OK:
+        if answer == Gtk.ResponseType.OK and not getattr(result, "errors", None):
             if not self.app._require_sync("Apply"):
                 return
             # Owner decision (brief 10): prompt even when the sort is idempotent -

@@ -1,6 +1,8 @@
 """MergeDialog preview and the rebuild/remove dialogs, split out of mods.py."""
 
 import os
+import re
+import textwrap
 
 import gi
 
@@ -36,6 +38,46 @@ def _entry_lines(_column, cell, model, it, _data):
     cell.strike_first = model.get_value(it, 1) == "REPLACED"
     # Keep the inherited text property in step for anything that reads it.
     cell.set_property("text", raw)
+
+
+def problems_page(result):
+    """Sort errors and warnings as neutral text rows (early-failure fallback).
+
+    Severity is carried by the Error:/Warning: prefix and by the dialog's
+    Apply gating, never by text colour (owner 12-15 neutral severity text).
+    """
+    box = vbox(spacing=6)
+    box.set_border_width(10)
+    for msg in result.errors:
+        box.pack_start(
+            Gtk.Label(label="Error: " + msg, wrap=True, xalign=0.0),
+            False, False, 0,
+        )
+    for msg in result.warnings:
+        box.pack_start(dim("Warning: " + msg, wrap=True), False, False, 0)
+    return scrolled(box)
+
+
+def _problem_targets(msg):
+    """Plugin names quoted in a mlox warning, lower-cased, for row navigation."""
+    return [q.lower() for q in re.findall(r'"([^"]+)"', msg)]
+
+
+def _plain_line(idx):
+    """Feed one model column as a single line to a StrikeCellRenderer."""
+
+    def feed(_column, cell, model, it, _data):
+        cell.lines = [model.get_value(it, idx) or ""]
+        cell.strike_first = False
+        cell.set_property("text", cell.lines[0])
+
+    return feed
+
+
+def _problem_lines(_column, cell, model, it, _data):
+    cell.lines = textwrap.wrap(model.get_value(it, 2) or "", 88) or [""]
+    cell.strike_first = False
+    cell.set_property("text", cell.lines[0])
 
 
 class RebuildPromptDialog(Gtk.Dialog):
@@ -319,6 +361,28 @@ class MergeDialog(Gtk.Dialog):
         area = self.get_content_area()
         area.set_spacing(10)
         area.set_border_width(14)
+        if result.errors:
+            apply_btn.set_sensitive(False)
+            apply_btn.set_tooltip_text(
+                "Sort failed - nothing to apply; fix the problems and Sort again"
+            )
+        if result.errors and not result.stats:
+            # Early failure: no lists were read, nothing to show but the reason.
+            area.pack_start(
+                dim(
+                    "Sort failed - no order was produced, so there is nothing to "
+                    "apply. The problems are listed on the Problems tab.",
+                    wrap=True,
+                ),
+                False, False, 0,
+            )
+            nb = Gtk.Notebook()
+            nb.append_page(problems_page(result), Gtk.Label(label="Problems"))
+            area.pack_start(nb, True, True, 0)
+            self.notebook = nb
+            decorate_dialog(self)
+            self.show_all()
+            return
         s = result.stats
         area.pack_start(
             dim(
@@ -344,6 +408,15 @@ class MergeDialog(Gtk.Dialog):
                 False,
                 False,
                 0,
+            )
+        if result.errors:
+            area.pack_start(
+                dim(
+                    "Sort failed - Apply changes is disabled. The Plugins tab "
+                    "shows the unsorted seed order with the error highlighted.",
+                    wrap=True,
+                ),
+                False, False, 0,
             )
         summary_note = dim("", wrap=True)
         summary_note.set_no_show_all(True)
@@ -386,27 +459,29 @@ class MergeDialog(Gtk.Dialog):
         custom_idx = _idx("custom")
         pack_idx = _idx(app.current_list())
 
+        trees = {}
         for title, sim, base, off, is_path in (
             ("Paths", result.sim_data, result.base_data_raw, off_d, True),
             ("Plugins", result.sim_plugins, result.base_plugins, off_p, False),
         ):
             store = Gtk.ListStore(str, str, str, str, str)
             tree = Gtk.TreeView(model=store)
-            tree.get_selection().set_mode(Gtk.SelectionMode.NONE)
-            # yalign 0 keeps the number and the tag level with the first line of a
-            # two-line REPLACED entry instead of centring them across both.
-            ir = Gtk.CellRendererText()
-            ir.set_property("xalign", 1.0)
-            ir.set_property("yalign", 0.0)
-            ic = Gtk.TreeViewColumn("#", ir, text=0, foreground=3, background=4)  # pyright: ignore[reportCallIssue]
+            trees[title] = tree
+            tree.get_selection().set_mode(Gtk.SelectionMode.SINGLE)
+            # Every column paints its own state band (StrikeCellRenderer), so
+            # hover and the coloured selection cover the WHOLE row, as on step 3.
+            ir = StrikeCellRenderer()
+            ir.right = True
+            ic = Gtk.TreeViewColumn("#", ir, foreground=3, background=4)  # pyright: ignore[reportCallIssue]
+            ic.set_cell_data_func(ir, _plain_line(0))
             ic.set_min_width(56)
             # Owner decision (brief 43): the # HEADER sits right, level with the
             # right-aligned numbers; cell alignment is untouched.
             ic.set_alignment(1.0)
             tree.append_column(ic)
-            tr = Gtk.CellRendererText()
-            tr.set_property("yalign", 0.0)
-            tc = Gtk.TreeViewColumn("Tag", tr, text=1, foreground=3, background=4)  # pyright: ignore[reportCallIssue]
+            tr = StrikeCellRenderer()
+            tc = Gtk.TreeViewColumn("Tag", tr, foreground=3, background=4)  # pyright: ignore[reportCallIssue]
+            tc.set_cell_data_func(tr, _plain_line(1))
             tc.set_min_width(96)
             tree.append_column(tc)
             nr = StrikeCellRenderer()
@@ -481,10 +556,10 @@ class MergeDialog(Gtk.Dialog):
                     off_total += 1
                 elif item in base_set and item in inserted and (
                     item in result.data_hard if is_path
-                    else item.lower() in result.plugin_hard
+                    else removed.plugin_hit(item)
                 ):
-                    # Relocated by a hard [NearEnd]: stripped from the base
-                    # position and re-inserted at the tail, even in a dry-run.
+                    # Relocated: stripped from the base position (data hard
+                    # [NearEnd] / removeContent) and re-inserted at the tail.
                     tag, fg, bg = "MOVED", C["info"], C["row_info"]
                     entry = shown
                 elif item in base_set:
@@ -512,9 +587,80 @@ class MergeDialog(Gtk.Dialog):
             summary_note.set_text(" ".join(notes))
             summary_note.show()
 
-        nb.append_page(TomlPreview(app, result), Gtk.Label(label="TOML"))
+        if not result.errors:
+            nb.append_page(TomlPreview(app, result), Gtk.Label(label="TOML"))
+        problems = [("Error", m) for m in result.errors] + [
+            ("Warning", m) for m in result.warnings
+        ]
+        if problems:
+            nb.append_page(
+                self._problems_nav(nb, trees, problems), Gtk.Label(label="Problems")
+            )
+            nb.set_current_page(nb.get_n_pages() - 1)
         area.pack_start(nb, True, True, 0)
-        from gui.icons import decorate_dialog
-
+        self.notebook = nb
         decorate_dialog(self)
         self.show_all()
+
+    def _problems_nav(self, nb, trees, problems):
+        """Problems tab as a navigator: activating a row jumps to the row it names.
+
+        Errors target the Plugins tab (the sort failure); a warning targets the
+        first plugin it quotes (Plugins), falling back to Paths for a data-path
+        warning and to Plugins when nothing is named. Same table shape and
+        theme warn/error colours as the Paths/Plugins tabs (owner 12-16).
+        """
+        store = Gtk.ListStore(str, str, str, int, str, str, str)
+        tree = Gtk.TreeView(model=store)
+        tree.get_selection().set_mode(Gtk.SelectionMode.SINGLE)
+        ir = StrikeCellRenderer()
+        ir.right = True
+        ic = Gtk.TreeViewColumn("#", ir, foreground=4, background=5)  # pyright: ignore[reportCallIssue]
+        ic.set_cell_data_func(ir, _plain_line(0))
+        ic.set_min_width(56)
+        ic.set_alignment(1.0)
+        tree.append_column(ic)
+        sr = StrikeCellRenderer()
+        sc = Gtk.TreeViewColumn("Severity", sr, foreground=4, background=5)  # pyright: ignore[reportCallIssue]
+        sc.set_cell_data_func(sr, _plain_line(1))
+        sc.set_min_width(96)
+        tree.append_column(sc)
+        mr = StrikeCellRenderer()
+        mc = Gtk.TreeViewColumn("Problem", mr, foreground=4, background=5)  # pyright: ignore[reportCallIssue]
+        mc.set_cell_data_func(mr, _problem_lines)
+        mc.set_expand(True)
+        tree.append_column(mc)
+        sim_lower = {v.lower() for v in self.result.sim_plugins}
+        for n, (sev, msg) in enumerate(problems, 1):
+            targets = _problem_targets(msg)
+            page, key = 1, None
+            if sev == "Warning" and not targets:
+                page = 0  # data-path cycle names no plugin
+            for t in targets:
+                if t in sim_lower:
+                    page, key = 1, t
+                    break
+            fg = C["bad"] if sev == "Error" else C["warn"]
+            bg = C["row_bad"] if sev == "Error" else C["row_warn"]
+            store.append([str(n), sev.upper(), msg, page, fg, bg, key or ""])
+
+        def activate(tv, path, _col):
+            it = store.get_iter(path)
+            page = store.get_value(it, 3)
+            key = store.get_value(it, 6)
+            nb.set_current_page(page)
+            target = trees["Plugins" if page == 1 else "Paths"]
+            if key:
+                model = target.get_model()
+                row = model.get_iter_first()
+                while row is not None:
+                    if (model.get_value(row, 2) or "").lower() == key:
+                        p = model.get_path(row)
+                        target.scroll_to_cell(p, None, True, 0.5, 0.0)
+                        target.set_cursor(p, None, False)
+                        target.get_selection().select_path(p)
+                        break
+                    row = model.iter_next(row)
+
+        tree.connect("row-activated", activate)
+        return scrolled(tree)

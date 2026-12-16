@@ -98,7 +98,7 @@ def apply_base_remap(toml_path, decisions, list_name, base_paths, root):
     removed = read_removed(toml_path, list_name)
     data_near_end, _patterns = data_hard_rules(list_name, list(base_paths))
     data_absent, _plugin_absent = absent_predicates(
-        set(data_near_end), set(), removed, root
+        set(data_near_end), removed, root
     )
     olds = {old for old, _new in decisions}
 

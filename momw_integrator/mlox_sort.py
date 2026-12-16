@@ -6,16 +6,18 @@ COPIES. Shared base/user are copied as-is ([NearEnd] keeps its standard bias
 meaning); the pack's individual rule files are concatenated into
 mlox_my_rules.txt in REVERSE dialog order, because mlox keeps the FIRST
 matching rule (my_rules > user > base) while the dialog's model is "later
-files override earlier". Their [NearEnd] blocks are STRIPPED: the generator
-owns the absolute-tail pull for individual rules (owner 12-13), mlox must
-not also bias those entries. A lowest-priority [Order] block encoding the
+files override earlier". Their [NearEnd] blocks are KEPT: plugin [NearEnd]
+is the standard MLOX bias everywhere (owner 12-16), the generator no longer
+pulls entries to an absolute tail. A lowest-priority [Order] block encoding the
 seed order is appended to the base copy so mlox preserves the
 plugin-order.yml positions wherever the real rules are silent.
 
-mlox only understands .esp/.esm. Every other extension (.omwaddon,
-.omwscripts -> .esp; .omwgame -> .esm) is mapped in the input list AND the
-rule copies, then mapped back on output. A name collision is an explicit
-error, never a silent drop.
+mlox only understands .esp/.esm. Every other extension (.omwaddon -> .esp;
+.omwgame -> .esm; .omwscripts excluded) is mapped in the input list AND the
+rule copies, then mapped back on output. A mapped file whose stem duplicates
+a native .esp/.esm stays out of the mlox input and is placed immediately
+after its native counterpart in the final order (owner 12-16). Any other
+name collision is an explicit error, never a silent drop.
 """
 
 import os
@@ -26,7 +28,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import rule_paths, sandbox
+from . import rule_paths, run_log, sandbox
 
 # Extensions mlox understands stay untouched; .omwgame is a master, every
 # other unknown extension is treated as a plugin.
@@ -53,28 +55,42 @@ def map_plugin_name(name):
 
 
 def build_name_map(plugins):
-    """Return (forward, reverse) name maps; raise on a collision.
+    """Return (forward, reverse, after) name maps; raise on a true collision.
 
-    forward: original -> mapped. reverse: lowered mapped -> original. Non-plugin
-    files (map_plugin_name None) are skipped. Two distinct originals mapping to
-    one mlox name (case-insensitive) would lose a plugin silently, so that is a
-    hard error.
+    forward: original -> mapped. reverse: lowered mapped -> original. after:
+    deferred original -> native anchor. Non-plugin files (map_plugin_name None)
+    are skipped. A mapped file whose mlox name equals a native .esp/.esm's name
+    is deferred (owner 12-16): the mlox input cannot hold the name twice, so
+    plugin_sort places it right after its anchor instead. Two natives or two
+    mapped files sharing one mlox name (case-insensitive) would lose a plugin
+    silently, so that is a hard error.
     """
     forward = {}
     reverse = {}
+    after = {}
     for p in plugins:
         m = map_plugin_name(p)
         if m is None:
             continue
         key = m.lower()
         if key in reverse and reverse[key] != p:
-            raise ValueError(
-                "mlox name collision: %r and %r both map to %r"
-                % (reverse[key], p, m)
-            )
+            other = reverse[key]
+            p_native = os.path.splitext(p)[1].lower() in (".esp", ".esm")
+            o_native = os.path.splitext(other)[1].lower() in (".esp", ".esm")
+            if o_native and not p_native:
+                after[p] = other
+                continue
+            if p_native and not o_native:
+                del forward[other]
+                after[other] = p
+            else:
+                raise ValueError(
+                    "mlox name collision: %r and %r both map to %r"
+                    % (other, p, m)
+                )
         forward[p] = m
         reverse[key] = p
-    return forward, reverse
+    return forward, reverse, after
 
 
 def ext_substitutions(forward):
@@ -97,24 +113,6 @@ def map_rule_text(text, subs):
     for src, dst in subs.items():
         text = re.sub(re.escape(src) + r"\b", dst, text, flags=re.IGNORECASE)
     return text
-
-
-def strip_nearend(text):
-    """Drop [NearEnd] directive blocks from an individual rule copy.
-
-    Section tracking mirrors parse_mlox_rules: a '[' line opens a directive,
-    comments never reset it. Only individual copies are stripped; shared
-    base/user keep [NearEnd] as the standard mlox bias.
-    """
-    out = []
-    directive = None
-    for line in text.splitlines(keepends=True):
-        stripped = line.strip()
-        if stripped.startswith("["):
-            directive = stripped[1:].split("]")[0].strip().lower()
-        if directive != "nearend":
-            out.append(line)
-    return "".join(out)
 
 
 def slot_for(base_yml, y):
@@ -167,6 +165,7 @@ class MloxRepo:
     seed: list = field(default_factory=list)
     forward: dict = field(default_factory=dict)
     reverse: dict = field(default_factory=dict)
+    after: dict = field(default_factory=dict)
 
     def cleanup(self):
         import shutil
@@ -187,9 +186,10 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
     all_plugins = list(base_plugins) + [
         p for p in custom_plugins if p.lower() not in {b.lower() for b in base_plugins}
     ]
-    forward, reverse = build_name_map(all_plugins)
+    forward, reverse, after = build_name_map(all_plugins)
     subs = ext_substitutions(forward)
-    seed = build_seed_input(base_plugins, custom_plugins, yml_index)
+    seed = [p for p in build_seed_input(base_plugins, custom_plugins, yml_index)
+            if p in forward]
     mapped_seed = [forward[p] for p in seed]
 
     # Inside Flatpak the sandbox /tmp is private to the host mlox process, so
@@ -213,21 +213,21 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
     )
 
     # Individual pack files, reversed dialog order -> mlox first-wins preserves
-    # the dialog's "later overrides". [NearEnd] is stripped: the generator
-    # pulls those entries to the absolute tail itself (owner 12-13).
+    # the dialog's "later overrides". [NearEnd] stays as the standard bias.
     individual = [
         n for n in rule_paths.ordered_names(directory, rule_pack)
         if n not in rule_paths.SHARED_RULE_NAMES
     ]
     chunks = [
-        map_rule_text(strip_nearend(read_src(directory / rule_pack / n)), subs)
+        map_rule_text(read_src(directory / rule_pack / n), subs)
         for n in reversed(individual)
     ]
     (repo / rule_paths.MY_RULES_NAME).write_text("\n".join(chunks), encoding="utf-8")
 
     input_path = Path(tmp) / "list.txt"
     input_path.write_text("\n".join(mapped_seed) + "\n", encoding="utf-8")
-    return MloxRepo(tmp, str(input_path), str(repo), seed, forward, reverse)
+    return MloxRepo(tmp, str(input_path), str(repo), seed, forward, reverse,
+                    after=after)
 
 
 # mlox marks each proposed line with its original number wrapped in marker
@@ -274,6 +274,27 @@ def run_mlox(repo):
     proc = subprocess.run(
         argv, cwd=repo.tmp, capture_output=True, text=True, timeout=180, env=env
     )
+    # mlox reports rule-graph problems (cycles, missing deps) on stderr as
+    # WARNING lines; surface them as non-blocking warnings (owner 12-16).
+    for line in (proc.stderr or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("WARNING"):
+            # WARNING (logger): <rulefile>:<line>: <message>
+            body = line.split("): ", 1)[1] if "): " in line else line
+            if "Cycle detected" in body:
+                detail = "Cycle detected, edge not added: " + body.split(
+                    "not adding: ", 1)[-1]
+            else:
+                parts = body.split(": ", 2)
+                detail = parts[2] if len(parts) == 3 else body
+            # mlox logs its internal lower-cased names; restore the casing
+            # of the actual input plugins for readability.
+            for low, orig in repo.reverse.items():
+                if low != orig:
+                    detail = detail.replace('"%s"' % low, '"%s"' % orig)
+            run_log.warn("MLOX: " + detail)
     return proc.stdout
 
 
@@ -298,31 +319,24 @@ def mlox_order(repo):
 
 
 def plugin_sort(rule_pack, base_plugins, custom_plugins, yml_index, mlox=None):
-    """Sort plugins through the mlox CLI; return (sorted_plugins, hard_order).
+    """Sort plugins through the mlox CLI; return the order in original names.
 
-    Builds the temp repository (individual [NearEnd] stripped), runs mlox,
-    maps the result back, then pulls the hard [NearEnd] entries to the
-    absolute tail in rule-file order (owner 12-13). hard_order names every
-    matched entry, base and custom, in rule order; the caller derives the
-    base relocation set from it. The repository is always cleaned up.
+    Builds the temp repository (individual [NearEnd] kept as the standard
+    MLOX bias, owner 12-16), runs mlox and maps the result back. Deferred
+    duplicates ride right after their native anchor. The repository is
+    always cleaned up.
     """
-    from .mlox_rules import plugin_hard_order
-
-    base = [p for p in base_plugins if map_plugin_name(p) is not None]
-    custom = [p for p in custom_plugins if map_plugin_name(p) is not None]
-    base_lower = {b.lower() for b in base}
-    all_plugins = base + [p for p in custom if p.lower() not in base_lower]
-    hard_order = plugin_hard_order(
-        rule_paths.plugin_rule_files(mlox=mlox, pack=rule_pack), all_plugins
-    )
     repo = build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
                             mlox=mlox)
     try:
-        order = mlox_order(repo)
+        sorted_plugins = mlox_order(repo)
     finally:
         repo.cleanup()
-    hard_lower = {n.lower() for n in hard_order}
-    present = {n.lower() for n in order}
-    sorted_plugins = [p for p in order if p.lower() not in hard_lower]
-    sorted_plugins += [p for p in hard_order if p.lower() in present]
-    return sorted_plugins, hard_order
+    for deferred, anchor in repo.after.items():
+        pos = next((i for i, p in enumerate(sorted_plugins)
+                    if p.lower() == anchor.lower()), None)
+        if pos is None:
+            sorted_plugins.append(deferred)
+        else:
+            sorted_plugins.insert(pos + 1, deferred)
+    return sorted_plugins

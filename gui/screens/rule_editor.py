@@ -1,5 +1,7 @@
 """Rule file editor: double-click a rule in the order dialog (brief: editor).
 
+The editor is a page inside the Rule Order window, not a separate dialog:
+Close and the window cross return to the rule list (owner 12-17).
 GtkSourceView 3 supplies the editor chrome and the mlox.lang highlighting;
 suggestions render as a translucent inline ghost line after the cursor
 (Copilot-style, owner 12-17), Tab accepts and Ctrl+Tab cycles alternatives.
@@ -9,14 +11,13 @@ Shared mlox_base.txt / mlox_user.txt open read only (owner 12-17). Suggestions
 are built ONLY from formed caches - the pack baseline, the custom scan cache,
 or both; a missing source contributes nothing and never triggers a scan.
 Diagnostics underline the offending span and ride the line's hover tooltip
-(owner 12-17: no problems pane, no empty band). Saving writes atomically and,
-for plugin files, runs the MLOX CLI check on a worker thread; its messages
-join the same underlines and tooltips.
+(owner 12-17: no problems pane, no empty band). Validation is the lightweight
+local lint only - no MLOX CLI run (owner 12-17). Saving writes atomically and
+returns to the rule list.
 """
 
 import shutil
 import tempfile
-import threading
 from pathlib import Path
 
 import gi
@@ -28,10 +29,10 @@ gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import GLib, Gdk, Gtk, GtkSource, Pango, PangoCairo
 
-from gui.icons import decorate_dialog, gtk_settings
-from gui.widgets import dim, scheme_family, scrolled
+from gui.icons import gtk_settings
+from gui.widgets import button, dim, hbox, scheme_family, scrolled, spacer
 from momw_integrator import baseline as baseline_mod
-from momw_integrator import rule_check, rule_lint, rule_paths
+from momw_integrator import rule_lint, rule_paths
 from momw_integrator import syntax_schemes as syn
 from momw_integrator.state import CustomState
 from momw_integrator.theme import C
@@ -111,44 +112,32 @@ def _token_at(iter):
     return start, stripped, False
 
 
-class RuleEditDialog(Gtk.Dialog):
-    def __init__(self, app, path, pack, is_data, on_saved=None, parent=None):
+class RuleEditPane(Gtk.Box):
+    """Editor page hosted by the Rule Order window (owner 12-17)."""
+
+    def __init__(self, app, path, pack, is_data, on_saved=None, on_close=None,
+                 on_title=None):
         self.read_only = path.name in rule_paths.SHARED_RULE_NAMES
         title = "%s %s" % (
             "View" if self.read_only else "Edit", path.name
         )
         if pack:
             title += " (%s)" % pack
-        super().__init__(title=title, transient_for=parent or app.win, modal=True,
-                         destroy_with_parent=True)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.set_border_width(14)
         self.app = app
+        self.on_close = on_close
+        self.on_title = on_title
         self.path = Path(path)
         self.pack = pack
         self.is_data = is_data
         self.on_saved = on_saved
         self._base_title = title
-        self._gen = 0
         self._destroyed = False
-        self._checking = False
         self._lint_src = None
         self._lint = []
-        self._mlox = []
         self._theme_handler = None
 
-        self.set_default_size(760, 560)
-        self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
-        self.add_button("Close", Gtk.ResponseType.CLOSE)
-        if not self.read_only:
-            save = self.add_button("Save", Gtk.ResponseType.OK)
-            save.get_style_context().add_class("suggested-action")
-            save.set_tooltip_text(
-                "Write the file; plugin rules are then checked by the MLOX CLI"
-            )
-            self.save_btn = save
-
-        area = self.get_content_area()
-        area.set_spacing(8)
-        area.set_border_width(14)
         if self.read_only:
             hint = ("Shared file - read only. Your rules belong in the pack's "
                     "mlox_my_rules.txt and mlox_*.d.txt.")
@@ -162,13 +151,13 @@ class RuleEditDialog(Gtk.Dialog):
             hint = ("Plugin load-order rules, applied by the MLOX CLI. A "
                     "translucent ghost line continues the whole typed line "
                     "with a plugin name from the formed caches; Tab accepts "
-                    "it, Ctrl+Tab cycles alternatives. Saving runs the MLOX "
-                    "check automatically.")
-        area.pack_start(dim(hint, wrap=True), False, False, 0)
+                    "it, Ctrl+Tab cycles alternatives. Saving writes the file "
+                    "and returns to the list.")
+        self.pack_start(dim(hint, wrap=True), False, False, 0)
 
         self._collect_candidates()
         if not self.read_only:
-            area.pack_start(dim(self._source_note, wrap=True), False, False, 0)
+            self.pack_start(dim(self._source_note, wrap=True), False, False, 0)
 
         self.view = GtkSource.View()
         self.view.set_monospace(True)
@@ -181,7 +170,7 @@ class RuleEditDialog(Gtk.Dialog):
         self.view.set_top_margin(6)
         self.view.set_has_tooltip(True)
         self.view.connect("query-tooltip", self._on_tooltip)
-        area.pack_start(scrolled(self.view), True, True, 0)
+        self.pack_start(scrolled(self.view), True, True, 0)
 
         buf = self.view.get_buffer()
         self._tmp = tempfile.mkdtemp(prefix="momw-rules-")
@@ -202,17 +191,26 @@ class RuleEditDialog(Gtk.Dialog):
 
         self.status_note = dim("")
         self.status_note.set_no_show_all(True)
-        area.pack_start(self.status_note, False, False, 0)
+        self.pack_start(self.status_note, False, False, 0)
 
         buf.connect("changed", self._on_changed)
         buf.connect("mark-set", self._on_mark_set)
-        self.connect("response", self._on_response)
         self.connect("destroy", self._on_destroy)
         settings = gtk_settings()
         if settings is not None:
             self._theme_handler = settings.connect(
                 "notify::gtk-theme-name", self._on_theme)
-        decorate_dialog(self)
+        row = hbox(8)
+        row.pack_start(spacer(), True, True, 0)
+        row.pack_start(button("Close", lambda *_: self._try_close(),
+                              "Return to the rule list"), False, False, 0)
+        if not self.read_only:
+            self.save_btn = button(
+                "Save", lambda *_: self._save(),
+                "Write the file and return to the rule list",
+                style="suggested-action")
+            row.pack_start(self.save_btn, False, False, 0)
+        self.pack_start(row, False, False, 0)
         self.show_all()
         self._sync_dirty()
         if not self.read_only:
@@ -228,8 +226,6 @@ class RuleEditDialog(Gtk.Dialog):
         cache = CustomState()
         custom_paths = sorted(cache.known[True])
         custom_plugins = sorted(cache.known[False])
-        self._base_plugins = list(base_content)
-        self._custom_plugins = custom_plugins
         base_lower = {n.lower() for n in base_content}
         plugins = list(base_content) + [
             p for p in custom_plugins if p.lower() not in base_lower
@@ -360,7 +356,6 @@ class RuleEditDialog(Gtk.Dialog):
         cr.restore()
 
     def _on_changed(self, *_args):
-        self._mlox = []
         self._sync_dirty()
         self._update_status()
         self._refresh_ghost()
@@ -372,7 +367,8 @@ class RuleEditDialog(Gtk.Dialog):
         if self.read_only:
             return
         dirty = self._text() != self._initial
-        self.set_title(self._base_title + (" - unsaved changes" if dirty else ""))
+        if self.on_title is not None:
+            self.on_title(self._base_title + (" - unsaved changes" if dirty else ""))
         self.save_btn.set_sensitive(dirty)
 
     def _run_lint(self):
@@ -406,7 +402,7 @@ class RuleEditDialog(Gtk.Dialog):
             )
 
     def _update_status(self):
-        rows = self._lint + self._mlox
+        rows = self._lint
         if rows:
             errors = sum(1 for d in rows if d["severity"] == "error")
             self.status_note.set_text(
@@ -427,7 +423,7 @@ class RuleEditDialog(Gtk.Dialog):
             if not ok:
                 return False
         line = it.get_line()
-        rows = [d for d in self._lint + self._mlox if d["line"] == line]
+        rows = [d for d in self._lint if d["line"] == line]
         if not rows:
             return False
         tooltip.set_text("\n".join(
@@ -437,16 +433,10 @@ class RuleEditDialog(Gtk.Dialog):
         return True
 
     # ---- save / MLOX check ----
-    def _on_response(self, _dlg, response):
-        if response == Gtk.ResponseType.OK:
-            self._save()
-        elif response in (Gtk.ResponseType.CLOSE, Gtk.ResponseType.DELETE_EVENT):
-            self._try_close()
-
     def _try_close(self):
         if not self.read_only and self._text() != self._initial:
             ask = Gtk.MessageDialog(
-                transient_for=self, modal=True,
+                transient_for=self.get_toplevel(), modal=True,
                 message_type=Gtk.MessageType.QUESTION,
                 buttons=Gtk.ButtonsType.NONE,
                 text="Discard unsaved changes to %s?" % self.path.name,
@@ -458,7 +448,10 @@ class RuleEditDialog(Gtk.Dialog):
             ask.destroy()
             if answer != Gtk.ResponseType.OK:
                 return
-        self.destroy()
+        if self.on_close is not None:
+            self.on_close()
+        else:
+            self.destroy()
 
     def _save(self):
         text = self._text()
@@ -474,51 +467,15 @@ class RuleEditDialog(Gtk.Dialog):
         if self.on_saved is not None:
             self.on_saved()
         self.app.refresh_rules_status()
-        if self.is_data:
-            self.app.say("Saved %s" % self.path.name)
-            return
-        self._start_check(text)
-
-    def _start_check(self, text):
-        self._gen += 1
-        gen = self._gen
-        self._checking = True
-        self.app.busy(True, owner="rule-check")
-        noted = self.app.flag_note_free()
-        if noted:
-            self.app._job_note("Checking rules with MLOX...", None)
-        base_plugins, custom_plugins = self._base_plugins, self._custom_plugins
-
-        def work():
-            diags, summary = rule_check.run_check(
-                self.pack, text, base_plugins, custom_plugins
-            )
-            GLib.idle_add(self._check_done, gen, diags, summary, noted)
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def _check_done(self, gen, diags, summary, noted):
-        if self._destroyed or gen != self._gen:
-            return False
-        self._checking = False
-        self.app.busy(False, owner="rule-check")
-        self._mlox = diags
-        self._paint_lint()
-        self._update_status()
-        self.app.say(summary)
-        if noted:
-            self.app._finish_progress(summary)
-        return False
+        self.app.say("Saved %s" % self.path.name)
+        self._try_close()
 
     # ---- teardown ----
     def _on_destroy(self, *_args):
         self._destroyed = True
-        self._gen += 1
         if self._lint_src is not None:
             GLib.source_remove(self._lint_src)
             self._lint_src = None
-        if self._checking:
-            self.app.busy(False, owner="rule-check")
         settings = gtk_settings()
         if settings is not None and self._theme_handler is not None:
             settings.disconnect(self._theme_handler)

@@ -241,7 +241,15 @@ class PathsScreen(Gtk.Box):
         from gui.screens.rule_order import RuleOrderDialog
 
         dlg = RuleOrderDialog(self.app)
-        answer = dlg.run()
+        # run() owns delete-event: the window cross ends the loop with
+        # DELETE_EVENT even while the editor page is open. Close the page and
+        # re-enter the loop instead of dropping the whole order dialog.
+        while True:
+            answer = dlg.run()
+            if answer == Gtk.ResponseType.DELETE_EVENT and dlg._editor is not None:
+                dlg._editor._try_close()
+                continue
+            break
         shared_order, plugin_groups, data_groups = dlg.orders()
         dlg.destroy()
         if answer == Gtk.ResponseType.OK:

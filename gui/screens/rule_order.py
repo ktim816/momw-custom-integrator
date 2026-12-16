@@ -342,14 +342,16 @@ class RuleOrderDialog(Gtk.Dialog):
         area = self.get_content_area()
         area.set_spacing(8)
         area.set_border_width(14)
-        area.pack_start(bold("Applied top to bottom"), False, False, 0)
-        area.pack_start(
+        list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        list_box.pack_start(bold("Applied top to bottom"), False, False, 0)
+        list_box.pack_start(
             dim(
                 "mlox_base.txt and mlox_user.txt are shared by all packs; other "
                 "rule files live in their pack's subfolder. Plugin rules are "
                 "applied by the MLOX CLI, data path rules by the app. Reorder "
                 "with Up/Down, Alt+Up/Down, or drag within a group. Double-click "
-                "a file to edit it; shared base/user open read only.",
+                "a file to edit it in this window; shared base/user open read "
+                "only. Close or the window cross returns to this list.",
                 wrap=True,
             ),
             False,
@@ -412,7 +414,7 @@ class RuleOrderDialog(Gtk.Dialog):
         for page in (self.plugin_block, self.data_block):
             nb.child_set_property(page, "tab-expand", True)
             nb.child_set_property(page, "tab-fill", True)
-        area.pack_start(nb, True, True, 0)
+        list_box.pack_start(nb, True, True, 0)
 
         self._dirty = {"plugin": False, "data": False}
         self.plugin_block.on_dirty = lambda d: self._set_dirty("plugin", d)
@@ -421,19 +423,51 @@ class RuleOrderDialog(Gtk.Dialog):
         self.data_block.on_edit = lambda pack, name: self._edit_rule(pack, name, True)
         self.dirty_note = dim("")
         self.dirty_note.set_no_show_all(True)
-        area.pack_start(self.dirty_note, False, False, 0)
+        list_box.pack_start(self.dirty_note, False, False, 0)
+
+        self._editor = None
+        self._stack = Gtk.Stack()
+        self._stack.add_named(list_box, "list")
+        area.pack_start(self._stack, True, True, 0)
+        self.connect("key-press-event", self._on_key)
 
         from gui.icons import decorate_dialog
         decorate_dialog(self)
         self.show_all()
 
     def _edit_rule(self, pack, name, is_data):
-        from gui.screens.rule_editor import RuleEditDialog
+        from gui.screens.rule_editor import RuleEditPane
 
         directory = rule_paths.mlox_dir()
         path = (directory / pack / name) if pack else (directory / name)
-        RuleEditDialog(self.app, path, pack, is_data, on_saved=self._rule_saved,
-                       parent=self)
+        self._close_editor()
+        pane = RuleEditPane(self.app, path, pack, is_data,
+                            on_saved=self._rule_saved, on_close=self._close_editor,
+                            on_title=self.set_title)
+        self._editor = pane
+        self._stack.add_named(pane, "editor")
+        self._stack.set_visible_child_name("editor")
+        self.get_action_area().hide()
+        self.resize(760, 560)
+        pane.show_all()
+        pane.view.grab_focus()
+
+    def _close_editor(self):
+        if self._editor is None:
+            return
+        pane, self._editor = self._editor, None
+        self._stack.remove(pane)
+        pane.destroy()
+        self._stack.set_visible_child_name("list")
+        self.get_action_area().show()
+        self.resize(500, 480)
+        self._set_dirty("plugin", self._dirty["plugin"])
+
+    def _on_key(self, _dlg, event):
+        if self._editor is not None and event.keyval == Gdk.KEY_Escape:
+            self._editor._try_close()
+            return True
+        return False
 
     def _rule_saved(self):
         self._refresh_tips()

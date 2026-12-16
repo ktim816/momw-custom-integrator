@@ -174,11 +174,13 @@ class MloxRepo:
 
 
 def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
-                     mlox=None):
+                     mlox=None, individual_text=None):
     """Create the temp cwd with the input list and the copied mlox repository.
 
     Returns an MloxRepo; the caller owns cleanup(). Reads create nothing in the
-    user's rule directories.
+    user's rule directories. individual_text (save-time single-file check)
+    replaces the pack's whole individual slot with exactly that text, so the
+    CLI's line numbers map 1:1 onto the checked file.
     """
     directory = Path(mlox) if mlox else rule_paths.mlox_dir()
     base_plugins = [p for p in base_plugins if map_plugin_name(p) is not None]
@@ -214,14 +216,17 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
 
     # Individual pack files, reversed dialog order -> mlox first-wins preserves
     # the dialog's "later overrides". [NearEnd] stays as the standard bias.
-    individual = [
-        n for n in rule_paths.ordered_names(directory, rule_pack)
-        if n not in rule_paths.SHARED_RULE_NAMES
-    ]
-    chunks = [
-        map_rule_text(read_src(directory / rule_pack / n), subs)
-        for n in reversed(individual)
-    ]
+    if individual_text is not None:
+        chunks = [map_rule_text(individual_text, subs)]
+    else:
+        individual = [
+            n for n in rule_paths.ordered_names(directory, rule_pack)
+            if n not in rule_paths.SHARED_RULE_NAMES
+        ]
+        chunks = [
+            map_rule_text(read_src(directory / rule_pack / n), subs)
+            for n in reversed(individual)
+        ]
     (repo / rule_paths.MY_RULES_NAME).write_text("\n".join(chunks), encoding="utf-8")
 
     input_path = Path(tmp) / "list.txt"

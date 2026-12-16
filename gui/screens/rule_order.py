@@ -96,8 +96,10 @@ class _OrderBlock(Gtk.Box):
         self.tree.get_selection().connect("changed", lambda *_: self._sync_buttons())
         self.tree.connect("button-press-event", self._fold_click)
         self.tree.connect("key-press-event", self._key_move)
+        self.tree.connect("row-activated", self._row_activated)
         self._initial = self._snapshot()
         self.on_dirty = None
+        self.on_edit = None
         self._setup_dnd()
         self.render()
 
@@ -255,6 +257,15 @@ class _OrderBlock(Gtk.Box):
         self.render()
         return True
 
+    def _row_activated(self, _tree, path, _column):
+        it = self.store.get_iter(path)
+        if self.store.get_value(it, C_HEADER):
+            return
+        if self.on_edit is not None:
+            self.on_edit(
+                self.store.get_value(it, C_PACK), self.store.get_value(it, C_NAME)
+            )
+
     def _members(self, pack):
         return self.shared if not pack else self.groups[pack]
 
@@ -337,7 +348,8 @@ class RuleOrderDialog(Gtk.Dialog):
                 "mlox_base.txt and mlox_user.txt are shared by all packs; other "
                 "rule files live in their pack's subfolder. Plugin rules are "
                 "applied by the MLOX CLI, data path rules by the app. Reorder "
-                "with Up/Down, Alt+Up/Down, or drag within a group.",
+                "with Up/Down, Alt+Up/Down, or drag within a group. Double-click "
+                "a file to edit it; shared base/user open read only.",
                 wrap=True,
             ),
             False,
@@ -405,6 +417,8 @@ class RuleOrderDialog(Gtk.Dialog):
         self._dirty = {"plugin": False, "data": False}
         self.plugin_block.on_dirty = lambda d: self._set_dirty("plugin", d)
         self.data_block.on_dirty = lambda d: self._set_dirty("data", d)
+        self.plugin_block.on_edit = lambda pack, name: self._edit_rule(pack, name, False)
+        self.data_block.on_edit = lambda pack, name: self._edit_rule(pack, name, True)
         self.dirty_note = dim("")
         self.dirty_note.set_no_show_all(True)
         area.pack_start(self.dirty_note, False, False, 0)
@@ -412,6 +426,30 @@ class RuleOrderDialog(Gtk.Dialog):
         from gui.icons import decorate_dialog
         decorate_dialog(self)
         self.show_all()
+
+    def _edit_rule(self, pack, name, is_data):
+        from gui.screens.rule_editor import RuleEditDialog
+
+        directory = rule_paths.mlox_dir()
+        path = (directory / pack / name) if pack else (directory / name)
+        RuleEditDialog(self.app, path, pack, is_data, on_saved=self._rule_saved,
+                       parent=self)
+
+    def _rule_saved(self):
+        self._refresh_tips()
+
+    def _refresh_tips(self):
+        directory = rule_paths.mlox_dir()
+        for block, is_data in ((self.plugin_block, False), (self.data_block, True)):
+            tips = {}
+            for name in block.shared:
+                tips[("", name)] = self._tip(directory, None, name, is_data)
+            for pack, members in block.groups.items():
+                tips[(pack, "")] = str(directory / pack)
+                for n in members:
+                    tips[(pack, n)] = self._tip(directory, pack, n, is_data)
+            block.tips = tips
+            block.render()
 
     def _set_dirty(self, tab, dirty):
         self._dirty[tab] = dirty

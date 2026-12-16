@@ -67,13 +67,13 @@ class AppOpenmw:
             return True
         if verdict == "debt":
             self.say(
-                "%s blocked: run Update on the %s card first - the "
-                "site's version pair differs from the recorded one." % (action, pack)
+                "%s blocked: the %s list on the site no longer matches the "
+                "recorded version. Run Update on its card first." % (action, pack)
             )
         else:
             self.say(
-                "%s blocked: the %s version pair is unknown - run Check for "
-                "updates, then Update on the card." % (action, pack)
+                "%s blocked: the %s version on the site is unknown. Run Check "
+                "for updates, then Update on its card." % (action, pack)
             )
         return False
 

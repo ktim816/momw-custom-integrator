@@ -31,7 +31,7 @@ from gui.widgets import vbox
 
 from momw_integrator.blacklist import prepare
 from momw_integrator.display_tree import label_chain
-from momw_integrator.text import norm_key
+from momw_integrator.text import norm_key, plural
 
 from gui.screens.mods_menu import _menu_item, _popup_menu, path_at_event
 
@@ -364,7 +364,7 @@ class ModsPending:
                 [target, label, before, after, value, kind, action]
             )
         n = len(rows)
-        info = "%d staged change(s)" % n
+        info = plural(n, "staged change")
         if self.pending_info.get_text() != info:
             self.pending_info.set_text(info)
         self.accept_btn.set_sensitive(bool(n))

@@ -163,7 +163,7 @@ class _SwitchDialog(Gtk.Dialog):
         self.app._flags_gen += 1
         gen = self.app._flags_gen
         self._pending = True
-        text = "Reading the %s flag catalog..." % _TOOL_LABELS[self._tool]
+        text = "Reading the %s flag catalog…" % _TOOL_LABELS[self._tool]
         self._note.set_text(text)
         if self.app.flag_note_free():
             self.app._job_note(text, None)
@@ -204,7 +204,7 @@ class _SwitchDialog(Gtk.Dialog):
             self._empty_help = tool_flags.empty_help_flags(flags, self._tool)
             if self._empty_help:
                 self.app.say(
-                    "No upstream help for flag(s), shown disabled: "
+                    "No upstream help for these flags (shown disabled): "
                     + ", ".join("--" + f for f in self._empty_help)
                 )
             self._fill()
@@ -339,8 +339,8 @@ class UmoFlagsDialog(_SwitchDialog):
             app,
             pack,
             action + " flags (umo install)",
-            "Long options only - upstream short flags collide. "
-            "Empty value fields are omitted. Press Run to execute.",
+            "Only long options are listed: upstream short flags conflict. "
+            "Empty value fields are skipped. Press Run to execute.",
             run_label="Run",
         )
         self.switches = {}
@@ -436,11 +436,11 @@ class UmoFlagsDialog(_SwitchDialog):
 
     def _folders_blocked_reason(self):
         if self.pack == "custom":
-            return ("The custom mods cache is not formed yet - the first "
-                    "Update custom mods run must be without --subset/--skip; "
-                    "the scan after that run fills the cache")
+            return ("The custom mods cache is not built yet. Run Update "
+                    "custom mods once without --subset/--skip; the scan "
+                    "after that run fills the cache.")
         return ("No baseline for this pack - run Refresh Baseline on step 2 "
-                "first")
+                "first.")
 
     def _folder_choices(self):
         """Mod folder names for --subset/--skip, loaded when a picker opens.
@@ -620,16 +620,16 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
         if baseline:
             title = "Refresh flags (momw-configurator)"
             hint = (
-                "Baseline run: --no-customizations is fixed on below. Tool paths "
-                "from the tools pack are injected automatically. Press Run to "
-                "execute."
+                "Baseline run: --no-customizations is fixed on below. Tool "
+                "paths are filled in from the tools pack automatically. "
+                "Press Run to execute."
             )
         else:
             title = "Rebuild flags (momw-configurator)"
             hint = (
-                "Sorting on step 3 before this run is recommended, not required. "
-                "Tool paths from the tools pack are injected automatically. "
-                "Press Run to execute."
+                "Sorting on step 3 before this run is recommended, not "
+                "required. Tool paths are filled in from the tools pack "
+                "automatically. Press Run to execute."
             )
         super().__init__(app, pack, title, hint, run_label="Run")
         self.switches = {}
@@ -648,8 +648,8 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
             col.pack_start(bold("--no-customizations"), False, False, 0)
             col.pack_start(
                 dim(
-                    "Fixed on: the baseline run ignores customizations so the "
-                    "clean pack order can be captured.",
+                    "Fixed on: the baseline run ignores customizations to "
+                    "capture the clean pack order.",
                     wrap=True,
                 ),
                 False,
@@ -663,8 +663,8 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
             fixed.set_halign(Gtk.Align.END)
             fixed.set_valign(Gtk.Align.CENTER)
             fixed.set_tooltip_text(
-                "Always on for Refresh Baseline; clearing it would turn the "
-                "baseline into a full run"
+                "Always on for Refresh Baseline; turning it off would make "
+                "this a full run with customizations"
             )
             pin.attach(fixed, 1, 0, 1, 1)
             self.body.pack_start(pin, False, False, 0)

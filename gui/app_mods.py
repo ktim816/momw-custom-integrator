@@ -8,6 +8,7 @@ from gi.repository import GLib
 
 from momw_integrator import custom_scan
 from momw_integrator import discovery
+from momw_integrator.text import plural
 from momw_integrator import model
 from momw_integrator import pack_store
 from momw_integrator import pipeline
@@ -296,7 +297,9 @@ class AppMods:
             fresh_n = len(getattr(screen, "fresh_paths", ()) or ())
             fresh_p = len(getattr(screen, "fresh_plugins", ()) or ())
             if fresh_n or fresh_p:
-                note += " New: %d path(s), %d plugin(s)." % (fresh_n, fresh_p)
+                note += " New: %s, %s." % (
+                    plural(fresh_n, "path"), plural(fresh_p, "plugin")
+                )
             self._finish_progress(note)
             if getattr(self, "_adapt_after_scan", False):
                 self._adapt_after_scan = False

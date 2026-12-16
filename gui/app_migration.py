@@ -5,6 +5,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk
 
 from momw_integrator import rule_migration
+from momw_integrator.text import plural
 
 
 class AppMigration:
@@ -128,7 +129,7 @@ class AppMigration:
                 self.model["base_paths"],
                 self.root_dir,
             )
-        self.say("Adapted %d entry(ies)." % len(decisions))
+        self.say("Adapted " + plural(len(decisions), "entry", "entries") + ".")
         # Stay quiet about whatever is left until the pack itself changes again.
         self._migration_silence = True
         self.invalidate_mods()

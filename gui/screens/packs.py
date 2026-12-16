@@ -130,15 +130,15 @@ class PacksScreen(PacksCards, PacksLoad, PacksNav, Gtk.Box):
             "Update custom mods",
             lambda *_: app.scan_custom_mods(),
             tip="Review umo flags for the custom list, then Run. Afterwards "
-            "custom/umo is walked again and newly appeared mods are grouped as New.",
+            "custom/umo is scanned again and newly appeared mods are marked as New.",
         )
         nav.pack_start(self.scan_btn, False, False, 0)
         self.source_btn = button(
             self._source_label(),
             self._source_clicked,
-            tip="Switch the source the catalog, umo and momw-configurator "
-            "use: Release (master) or Beta (beta). Each click flips the "
-            "source, applies immediately and reloads the cards.",
+            tip="Switch the source used by the catalog, umo and "
+            "momw-configurator: Release (master) or Beta (beta). Applies "
+            "immediately and reloads the cards.",
         )
         nav.pack_start(self.source_btn, False, False, 0)
         # Created here, but the app header owns it; see pack_check_fallback.

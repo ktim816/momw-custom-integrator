@@ -8,30 +8,15 @@ from gi.repository import Gdk, GLib, Gtk, Pango
 from gui.icons import button_image
 from gui.strike import StrikeCellRenderer
 from gui.widgets import ADAPT_BODY_WIDTH, ADAPT_TABLE_WIDTH, dim, menu_item, vbox
+from momw_integrator.text import plural
 from momw_integrator.theme import DIM_FG_ALPHA
 
-DATA_PROBLEMS = {
-    "needs_prefix": "will get their category folder",
-    "ambiguous": "match several folders; choose the target in the row menu",
-    "moved": "point at a folder that moved inside the mod and will be re-pointed",
-    "missing": "match no folder at all and will be removed",
-}
-CONTENT_PROBLEMS = {
-    "case": "will be given the exact on-disk spelling",
-    "missing": "name a plugin that no longer exists and will be removed",
-}
-PATH_PROBLEMS = {
-    "moved": "point at a renamed folder and will be re-pointed",
-    "missing": "point at a folder that is gone and will be forgotten",
-    "empty": "point at an empty folder and will be forgotten",
-}
-INSERT_PROBLEMS = {
-    "missing": "name a folder or plugin that is gone and will be removed",
-    "duplicate": "duplicate a base content entry and will be removed",
-}
-BASE_PROBLEMS = {
-    "moved": "point at a base folder that moved inside the mod and will be re-pointed",
-}
+# Status order per field; the live wording lives in REASON_DETAILS below.
+DATA_PROBLEMS = ("needs_prefix", "ambiguous", "moved", "missing")
+CONTENT_PROBLEMS = ("case", "missing")
+PATH_PROBLEMS = ("moved", "missing", "empty")
+INSERT_PROBLEMS = ("missing", "duplicate")
+BASE_PROBLEMS = ("moved",)
 
 ACTIONS = {
     ("removeData", "needs_prefix"): ("add category", False),
@@ -269,14 +254,14 @@ class RuleAdaptDialog(Gtk.Dialog):
                 record["proposal"] = ""
         self.records = records
         skip = self.add_button("Skip", Gtk.ResponseType.CANCEL)
-        skip.set_tooltip_text("Leave momw-customizations.toml and state.json untouched")
+        skip.set_tooltip_text("Leave the customization file untouched")
         _set_button_icon(skip, SKIP_ICONS)
         ok = self.add_button("Adapt rules", Gtk.ResponseType.OK)
         ok.get_style_context().add_class("suggested-action")
         ok.set_tooltip_text(
-            "Rewrite the rules and custom data paths, "
-            "keeping a .bak copy of the TOML first. "
-            "Rows with several matches apply only after a target is chosen."
+            "Rewrite the rules and custom data paths from what is on disk. "
+            "A .bak copy of the TOML is written first. Rows with several "
+            "matches apply only after you choose a target."
         )
         _set_button_icon(ok, APPLY_ICONS)
         ok.set_sensitive(bool(records))
@@ -300,13 +285,17 @@ class RuleAdaptDialog(Gtk.Dialog):
         head.set_max_width_chars(LABEL_CHARS)
         head.set_markup(
             '<span size="large" weight="bold">%s</span>'
-            % GLib.markup_escape_text("%d entry(ies) need attention" % len(records))
+            % GLib.markup_escape_text(
+                plural(len(records), "entry", "entries")
+                + (" needs" if len(records) == 1 else " need")
+                + " attention"
+            )
         )
         box.pack_start(head, False, False, 0)
 
         note = dim(
-            "Rules and custom data paths are rewritten from what is on disk. "
-            "A .bak copy of the TOML is written first. Hover for full paths, "
+            "Rules and custom data paths are rewritten from what is on disk; "
+            "a .bak copy of the TOML is written first. Hover for full paths, "
             "right-click to copy or choose a target, click an arrow to collapse "
             "a group.",
             wrap=True,
@@ -379,14 +368,15 @@ class RuleAdaptDialog(Gtk.Dialog):
             rows = self.groups.get(field)
             if not rows:
                 continue
-            noun = "entry" if len(rows) == 1 else "entries"
+            count = plural(len(rows), "entry", "entries")
+            verb = "needs" if len(rows) == 1 else "need"
             gone = sum(1 for r in rows if _is_removal(r))
             self.store.append(
                 [
                     field,
-                    "%d %s" % (len(rows), noun),
-                    "%s: %d %s need attention, %d removal(s)"
-                    % (field, len(rows), noun, gone),
+                    count,
+                    "%s: %s %s attention, %s"
+                    % (field, count, verb, plural(gone, "removal")),
                 ]
             )
             self.rows.append({"group": True, "key": field, "record": None})

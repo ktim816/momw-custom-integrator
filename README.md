@@ -1,38 +1,46 @@
-# momw-custom-integrator
+# MOMW Custom Integrator
 
-A GTK3 desktop app for managing [Modding-OpenMW](https://modding-openmw.com) (MOMW)
-mod-list customizations: per-pack `openmw.cfg` generation, custom mod enable/disable,
-and adaptation of `momw-customizations.toml` rules when a pack's folder layout changes.
+A desktop app for customizing [Modding-OpenMW](https://modding-openmw.com) (MOMW)
+mod lists. It builds `openmw.cfg` for each pack you have installed, lets you
+switch custom mods on and off without editing files by hand, and adapts your
+customization rules when mod folders move or get renamed.
 
 > **Warning**
-> Custom configurations are an experimental MOMW feature and are **not supported by
-> the Modding-OpenMW team**. This is an independent front-end, not an official MOMW
-> project. You are responsible for validating the resulting setup.
+> Custom configurations are an experimental MOMW feature and are not supported
+> by the Modding-OpenMW team. This is an independent front-end, not an official
+> MOMW project. Check the resulting setup yourself before playing.
 
-## How it works
+## What it does
 
-Three steps: set paths, pick a mod list and generate its `openmw.cfg`, then arrange
-plugins and data paths and write the result.
+The app walks you through three steps: set your paths, pick a mod list and
+generate its `openmw.cfg`, then arrange plugins and data paths and write the
+result.
 
-- **Per-pack isolation.** Each mod list keeps its own baseline, auto-blocked plugins,
-  follow refusals and disable preferences. Switching packs never mixes their state.
-- **Sync gate.** The selected pack and the pack described by the current `openmw.cfg`
-  must agree before anything is written; otherwise the app asks for a rebuild.
-- **Span-scoped TOML editing.** Only the active pack's `[[Customizations]]` block is
-  rewritten. Other packs' blocks and unmodelled fields are preserved.
-- **Rule adaptation.** `removeData` / `removeContent` rules are matched against what is
-  on disk and rewritten when folders move. Rules of an uninstalled pack are left alone.
+Each pack keeps its own state: baseline, auto-blocked plugins, follow refusals
+and disable preferences. Switching packs never mixes their state. Before
+anything is written, the app checks that the selected pack matches the one
+described by the current `openmw.cfg`; if they disagree, it asks for a rebuild
+instead of guessing.
+
+Only the active pack's block in `momw-customizations.toml` is rewritten. Other
+packs' blocks and unmodelled fields are preserved. When folders move, the Adapt
+dialog shows which `removeData` / `removeContent` rules no longer match what is
+on disk and rewrites them after your confirmation. Rules of an uninstalled pack
+are left alone.
 
 ## Requirements
 
-Python 3.12, PyGObject + GTK 3 (`python3-gi`, `python3-gi-cairo`, `python3-cairo`,
-`gir1.2-gtk-3.0`, `gir1.2-pango-1.0`, `libglib2.0-bin`), OpenMW, `momw-configurator`,
-MLOX rule files and order YAMLs. `umo` is optional, for downloading custom mods.
+- Python 3.12 with PyGObject and GTK 3: `python3-gi`, `python3-gi-cairo`,
+  `python3-cairo`, `gir1.2-gtk-3.0`, `gir1.2-pango-1.0`, `libglib2.0-bin`
+- OpenMW and `momw-configurator` (from the MOMW tools pack)
+- MLOX rule files and order YAMLs
+- `umo` is optional, only for downloading custom mods
 
-Plugin sorting needs the external **MLOX CLI 1.1.5+** (`mlox_linux`, ~97 MB). It is
-not bundled with the app or its packages. Press **Download MLOX** on step 1: the
-app fetches the official release, verifies its sha256 and installs it into
-`~/.local/bin/mlox_linux`. Manual install works too:
+Plugin sorting needs the external MLOX CLI 1.1.5+ (`mlox_linux`, about 97 MB).
+It is not bundled with the app or its packages. The easy way is the
+**Download MLOX** button on step 1: the app fetches the official release,
+verifies its sha256 and installs it into `~/.local/bin/mlox_linux`. Manual
+install works too:
 
 ```bash
 curl -L -o ~/.local/bin/mlox_linux \
@@ -40,15 +48,23 @@ curl -L -o ~/.local/bin/mlox_linux \
 chmod +x ~/.local/bin/mlox_linux
 ```
 
-The app auto-detects the binary in `~/.local/bin` or on `PATH`; without a valid
-MLOX the Sort button stays blocked with the reason. Data-path sorting does not
-need the CLI.
+The app looks for the binary in `~/.local/bin` and on `PATH`. Without a working
+MLOX the Sort button stays blocked and tells you why. Sorting data paths does
+not need the CLI.
 
-Developed and tested on Linux Mint (Cinnamon, X11). Other platforms are untested.
+Developed and tested on Linux Mint (Cinnamon, X11). Other setups are untested.
 
-## Build and install
+## Install
+
+Prebuilt packages are attached to the
+[GitHub releases](https://github.com/ktim816/momw-custom-integrator/releases):
+a `.deb` for Debian/Ubuntu/Mint and a Flatpak bundle.
 
 ### Debian / Ubuntu / Mint
+
+Install the downloaded `.deb` with `sudo dpkg -i <file>.deb`, then
+`sudo apt-get install -f` if dependencies are missing. Or build it yourself
+from a checkout:
 
 ```bash
 V=$(python3 -c "import momw_integrator; print(momw_integrator.__version__)")
@@ -57,12 +73,13 @@ sudo dpkg -i "build/momw-custom-integrator_${V}_all.deb"
 sudo apt-get install -f
 ```
 
-Installs a private tree under `/usr/lib/momw-custom-integrator/`, a `momw-gui`
-launcher and a desktop entry. Nothing goes into site-packages.
+The package installs a private tree under `/usr/lib/momw-custom-integrator/`,
+a `momw-gui` launcher and a desktop entry. Nothing goes into site-packages.
 
 ### Flatpak
 
-Needs `flatpak-builder` and the GNOME 51 runtime and SDK.
+Install a downloaded bundle with `flatpak install --user <file>.flatpak`.
+Building it yourself needs `flatpak-builder` and the GNOME 51 runtime and SDK:
 
 ```bash
 flatpak-builder --user --force-clean --install build/flatpak \
@@ -79,16 +96,17 @@ python3 -m momw_integrator
 On first run set the paths: mods root, `openmw.cfg`, `momw-customizations.toml`,
 the MOMW tools directory, and the MLOX/order directories.
 
-## Pitfalls
+## Good to know
 
-- **The cairo bridge is not pulled by `python3-gi`.** Without `python3-gi-cairo` and
-  `python3-cairo` the custom cell renderers cannot draw.
-- **Flatpak and mods outside home.** The sandbox grants `--filesystem=home`. If your
-  mods root lives elsewhere, grant that path explicitly, e.g. with Flatseal.
-- **First launch can be slow on a mechanical disk** while runtime libraries enter the
-  page cache. Later launches are fast.
-- **Rule fragments are pack-relative** (`ModPatches/SomeMod/01 Core`), not absolute paths.
-- **Back up your own data.** Settings, rules and customizations live outside the
+- The cairo bridge is not pulled in by `python3-gi`. Without `python3-gi-cairo`
+  and `python3-cairo` the custom cell renderers cannot draw.
+- The Flatpak sandbox grants access to your home folder. If your mods root
+  lives elsewhere, grant that path explicitly, for example with Flatseal.
+- The first launch can be slow on a mechanical disk while runtime libraries
+  enter the page cache. Later launches are fast.
+- Rule fragments are pack-relative (`ModPatches/SomeMod/01 Core`), not absolute
+  paths.
+- Back up your own data. Settings, rules and customizations live outside the
   repository, so git does not cover them.
 
 ## Where data lives

@@ -10,6 +10,7 @@ from gui.netwatch import OFF_TIP
 
 from momw_integrator import discovery
 from momw_integrator import rule_paths
+from momw_integrator.text import plural
 from momw_integrator.tools import ToolSet
 from momw_integrator.tools import pack_versions
 
@@ -17,10 +18,10 @@ from momw_integrator.tools import pack_versions
 # surface from the stage, so they cannot disagree mid-job (owner 12-09).
 # "done"/"failed" are terminal and carry no note.
 CATALOG_STAGE_TEXT = {
-    "check": "Checking the MOMW GitLab repository...",
+    "check": "Checking the MOMW GitLab repository…",
     "fetch": "Fetching list data%s",
     "versions": "Fetching versions%s",
-    "engine": "Checking OpenMW version...",
+    "engine": "Checking OpenMW version…",
 }
 
 
@@ -197,7 +198,7 @@ class AppCatalog:
             if screen is not None:
                 screen.populate(self.packs)
                 screen.set_index_status(self.custom_summary())
-            summary = "MOMW data refreshed: %d pack(s)." % len(self.packs)
+            summary = "MOMW data refreshed: " + plural(len(self.packs), "pack") + "."
             if auto and (versions or {}).get("pack"):
                 summary += " Tools pack %s." % versions["pack"]
             if version_errors:
@@ -207,13 +208,13 @@ class AppCatalog:
             if stale:
                 summary += " Network failed - cached data shown."
             if degraded:
-                summary += " Degraded: GraphQL unavailable, REST fallback."
+                summary += " Data fetched via the backup API - the main one is unavailable."
         elif auto and self.packs:
             # Silent contract: keep the content, no spinner; the failure text
             # rides both surfaces like every request note (owner 12-16).
             if self._catalog_note_free():
-                self._catalog_say("Update check failed - offline?")
-                self.say("Update check failed - offline?")
+                self._catalog_say("Update check failed - no connection?")
+                self.say("Update check failed - no connection?")
             return False
         elif error:
             summary = "Update failed - " + error
@@ -279,7 +280,7 @@ class AppCatalog:
             if self._missing_version_slugs():
                 self._refresh_catalog_async(auto=True)
         else:
-            screen.begin_load("Fetching mod lists from the MOMW GitLab repository...")
+            screen.begin_load("Fetching mod lists from the MOMW GitLab repository…")
             self.say("")
             self._refresh_catalog_async(force=True)
 
@@ -339,7 +340,7 @@ class AppCatalog:
 
     def _say_pack_state(self):
         self.say(
-            "Installed packs: %d - configurator: %s - umo: %s"
+            "Installed packs: %d, configurator: %s, umo: %s"
             % (
                 sum(1 for m in self.packs if m.installed),
                 "ready" if self.tools.get("configurator") else "MISSING",
@@ -418,7 +419,7 @@ class AppCatalog:
             return
         self.packs = []
         if screen is not None:
-            screen.begin_load("Fetching mod lists from the MOMW GitLab repository...")
+            screen.begin_load("Fetching mod lists from the MOMW GitLab repository…")
         self.say("")
         self._refresh_catalog_async()
 

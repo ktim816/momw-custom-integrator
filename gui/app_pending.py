@@ -1,6 +1,7 @@
 """App pending mixin: staged edits, follow blocks and commit/reject."""
 from momw_integrator import pending_rules
 from momw_integrator import replacements
+from momw_integrator.text import plural
 from momw_integrator.pending import PendingEdits
 from momw_integrator.toml_edit import set_removes
 
@@ -92,7 +93,7 @@ class AppPending:
         screen.refresh_pending()
         note = "Staged changes: %d" % pending.count()
         if followed:
-            note += " (%d plugin(s) followed the path)" % followed
+            note += " (%s followed the path)" % plural(followed, "plugin")
         self.say(note)
 
     def refuse_follow(self, values, kind=None):
@@ -184,7 +185,7 @@ class AppPending:
         def done(n):
             self.invalidate_caches()
             self.reload_mods(quiet=True)
-            self.say("Applied %d change(s)." % n)
+            self.say("Applied " + plural(n, "change") + ".")
 
         self.run_task("Applying staged changes", work, done)
 
@@ -201,7 +202,7 @@ class AppPending:
 
         def done(n):
             self.reload_mods(quiet=True)
-            self.say("Rejected %d staged change(s)." % n)
+            self.say("Rejected " + plural(n, "staged change") + ".")
 
         self.run_task("Rejecting staged changes", work, done)
 

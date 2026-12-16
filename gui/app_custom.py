@@ -44,8 +44,8 @@ class AppCustom:
             "Update custom mods",
             self.umo_command("install", pack),
             self._after_custom_update,
-            note="Runs umo install for the custom list. Afterwards custom/umo is "
-            "walked again and newly appeared mods are grouped as New.",
+            note="Runs umo install for the custom list, then scans custom/umo "
+            "again and marks newly appeared mods as New.",
         )
 
     def _warm_custom_index(self):

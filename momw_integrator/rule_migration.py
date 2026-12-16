@@ -19,7 +19,7 @@ from pathlib import Path
 from .baseline import covering_keys, norm_rel, rel_keys
 from .custom_scan import PLUGIN_EXT
 from .customizations import collect_removes, insert_tables, read_toml
-from .text import expand_home, norm_key, normalize_path_part
+from .text import expand_home, norm_key, normalize_path_part, plural
 from .toml_edit import commit_toml, edit_inserts, set_removes
 
 
@@ -291,6 +291,9 @@ def survey_packs(doc, mods_dir):
         problems = analyze(data_rules, paths, root)
         problems += analyze_content(content_rules, plugin_index(paths))
         entry["problems"] = [r for r in problems if r.get("status") != "ok"]
-        entry["note"] = "%d rule(s) need attention" % len(entry["problems"])
+        n = len(entry["problems"])
+        entry["note"] = "%s %s attention" % (
+            plural(n, "rule"), "needs" if n == 1 else "need"
+        )
         out.append(entry)
     return out

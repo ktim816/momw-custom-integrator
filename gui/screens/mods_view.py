@@ -190,9 +190,8 @@ class ModsView(ModsViewRender, ModsViewState, ModsRows, ModsState):
         page["filter_box"] = filter_box
 
         tree.connect("button-press-event", self._click, key)
-        # Base tabs tooltip MOVED rows (the rule file that moved them); every
-        # tab tooltips a mod row outside the umo cache ("not in umo cache",
-        # brief 61). Custom rows otherwise carry no hover tooltip.
+        # Every tab tooltips a mod row outside the umo cache ("not in umo
+        # cache", brief 61). Custom rows otherwise carry no hover tooltip.
         tree.set_has_tooltip(True)
         tree.connect("query-tooltip", self._base_tip, key)
         root.pack_start(scrolled(tree), True, True, 0)
@@ -290,9 +289,8 @@ class ModsView(ModsViewRender, ModsViewState, ModsRows, ModsState):
         return out
 
     def _base_tip(self, tree, x, y, _kb, tip, key):
-        """A mod row outside the umo cache names that fact; MOVED rows name the
-        rule file that relocated them to the tail. Child folders carry no
-        tooltip (owner 12-13)."""
+        """A mod row outside the umo cache names that fact. Child folders carry
+        no tooltip (owner 12-13)."""
         bx, by = tree.convert_widget_to_bin_window_coords(x, y)
         found = tree.get_path_at_pos(bx, by)
         if not found:
@@ -305,27 +303,7 @@ class ModsView(ModsViewRender, ModsViewState, ModsRows, ModsState):
                 tip.set_text("not in umo cache")
                 tree.set_tooltip_row(tip, found[0])
                 return True
-        if isinstance(row, dict):
-            state, rule = row["state"], row.get("moved_rule")
-        else:
-            state, rule = row.state, getattr(row, "moved_rule", None)
-        if state != "Moved":
-            return False
-        if isinstance(row, dict):
-            tip.set_text(
-                "Removed from its base position by removeContent and re-inserted "
-                "at the tail by the generated insert block (%s). The entry is "
-                "active, so its checkbox stays on."
-                % (rule or "momw-customizations.toml")
-            )
-        else:
-            tip.set_text(
-                "Moved to the end of the load order by [NearEnd] in %s. "
-                "The entry is active at the tail, so its checkbox stays on."
-                % (rule or "a per-pack rule file")
-            )
-        tree.set_tooltip_row(tip, found[0])
-        return True
+        return False
 
     def _cycle_name_sort(self, key):
         sort = self.pages[key]["sort"]

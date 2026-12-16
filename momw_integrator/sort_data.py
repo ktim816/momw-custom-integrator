@@ -1,4 +1,6 @@
-"""Sorting of data= paths. Base paths never move relative to each other."""
+"""Sorting of data= paths. The seed keeps base paths in their relative order;
+[NearEnd] is a tail bias, not an absolute end (owner 12-16): rule edges override
+it, exactly like the MLOX plugin bias."""
 
 import heapq
 
@@ -16,10 +18,9 @@ def sort_data_paths(
     }
 
     near_end_set = set(near_end)
-    normal = [p for p in paths if p not in near_end_set]
-    fixed = [p for p in normal if p in base_paths_set or path_to_yaml[p] is None]
+    fixed = [p for p in paths if p in base_paths_set or path_to_yaml[p] is None]
     managed = [
-        p for p in normal if p not in base_paths_set and path_to_yaml[p] is not None
+        p for p in paths if p not in base_paths_set and path_to_yaml[p] is not None
     ]
     managed.sort(key=lambda p: (path_to_yaml[p] or (9999, 9999), original_indices[p]))
 
@@ -52,7 +53,14 @@ def sort_data_paths(
                 in_degree[v] += 1
 
     yaml_indices = {p: i for i, p in enumerate(yaml_sorted)}
-    priority = {p: float(yaml_indices[p]) for p in yaml_sorted}
+    # Boosted seed priority pops [NearEnd] paths last among READY nodes; an
+    # explicit rule edge still orders both ways, so the bias never overrules
+    # the rules (owner 12-16, same semantics as the MLOX plugin bias).
+    boost = float(len(yaml_sorted) + 1)
+    priority = {
+        p: float(yaml_indices[p]) + (boost if p in near_end_set else 0.0)
+        for p in yaml_sorted
+    }
     heap = [(priority[p], p) for p in yaml_sorted if in_degree[p] == 0]
     heapq.heapify(heap)
 
@@ -83,8 +91,7 @@ def sort_data_paths(
             if p not in done:
                 final_sorted.append(p)
 
-    final_near_end = [p for p in near_end if p in original_indices]
-    return final_sorted + final_near_end
+    return final_sorted
 
 
 def build_data_before_anchors(rules_blocks, custom_set, base_set):

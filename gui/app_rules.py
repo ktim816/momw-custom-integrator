@@ -172,12 +172,6 @@ class AppRules:
             note = "Sort failed: " + " ".join(result.errors)
         else:
             note = "Dry-run ready: %d blocks." % result.stats["blocks"]
-            stuck = result.stats.get("nearend_base") or []
-            if stuck:
-                note += (
-                    " %d [NearEnd] entry(ies) are base paths and cannot be moved "
-                    "by insert blocks." % len(stuck)
-                )
         warnings = getattr(result, "warnings", []) or []
         if warnings:
             note += " " + " ".join(warnings)

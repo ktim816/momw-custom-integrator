@@ -396,19 +396,6 @@ class MergeDialog(Gtk.Dialog):
             False,
             0,
         )
-        stuck = s.get("nearend_base") or []
-        if stuck:
-            area.pack_start(
-                dim(
-                    "%d [NearEnd] entry(ies) are base paths: they are removed from "
-                    "their base position and re-inserted at the tail, tagged MOVED."
-                    % len(stuck),
-                    wrap=True,
-                ),
-                False,
-                False,
-                0,
-            )
         if result.errors:
             area.pack_start(
                 dim(
@@ -554,14 +541,6 @@ class MergeDialog(Gtk.Dialog):
                     tag, fg, bg = "OFF", C["bad"], C["row_bad"]
                     entry = shown
                     off_total += 1
-                elif item in base_set and item in inserted and (
-                    item in result.data_hard if is_path
-                    else removed.plugin_hit(item)
-                ):
-                    # Relocated: stripped from the base position (data hard
-                    # [NearEnd] / removeContent) and re-inserted at the tail.
-                    tag, fg, bg = "MOVED", C["info"], C["row_info"]
-                    entry = shown
                 elif item in base_set:
                     tag, fg, bg = "BASE", None, None
                     entry = shown

@@ -87,7 +87,7 @@ def apply_base_remap(toml_path, decisions, list_name, base_paths, root):
     """
     from .anchors import get_anchor
     from .disabled import read_removed
-    from .pipeline import absent_predicates, data_hard_rules
+    from .pipeline import absent_predicates
     from .toml_writer import _blocks, format_insert_block
 
     if not decisions:
@@ -96,10 +96,7 @@ def apply_base_remap(toml_path, decisions, list_name, base_paths, root):
     data, content, _groups, _flags = collect_removes(doc, list_name)
     base_set = set(base_paths)
     removed = read_removed(toml_path, list_name)
-    data_near_end, _patterns = data_hard_rules(list_name, list(base_paths))
-    data_absent, _plugin_absent = absent_predicates(
-        set(data_near_end), removed, root
-    )
+    data_absent, _plugin_absent = absent_predicates(removed, root)
     olds = {old for old, _new in decisions}
 
     def absent(entry):

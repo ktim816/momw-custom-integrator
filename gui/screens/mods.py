@@ -1,9 +1,9 @@
 """Step 3 - base/custom plugins and data paths, staged edits, dry-run sort.
 
-Base tables tooltip only MOVED rows (the rule file that relocated them);
+Base tables tooltip only rows outside the umo cache;
 Custom rows carry no hover tooltip. The context menu offers Copy path and
 Copy full path. States are
-capitalized: Active, Disabled, Moved, Partly blocked, Replaced, Locked,
+capitalized: Active, Disabled, Partly blocked, Replaced, Locked,
 Pending, Missing on disk, Not found on disk, Orphan. A row carrying a
 staged edit reads Pending and gets its own tint, so it is obvious which rows are
 waiting on the Pending tab.

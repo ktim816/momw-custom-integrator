@@ -12,7 +12,6 @@ from momw_integrator import model
 from momw_integrator import pack_store
 from momw_integrator import pipeline
 from momw_integrator import replacements
-from momw_integrator import umo_mods
 from momw_integrator.blacklist import scan_plugin_homes
 from momw_integrator.custom_scan import scan_incremental
 from momw_integrator.customizations import collect_removes
@@ -80,7 +79,7 @@ class AppMods:
                     if not name:
                         continue
                     try:
-                        umo_mods.query(binary, name)
+                        self.umo_query(binary, name)
                     except RuntimeError:
                         pass
                 data = {

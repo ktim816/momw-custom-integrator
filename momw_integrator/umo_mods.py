@@ -20,8 +20,11 @@ is not synced into umo's cache: the NAMED state empty_cache ("cache empty, run
 umo sync"), not a silent empty index.
 
 Parsing is data-plane: callers print compact summaries, never the raw body.
-The index cache is session-only, keyed by pack; the extracted AppImage tree
-is the sole disk write. Every run goes through sandbox.host_command (the
+The index is cached PER PACK (and custom separately) in two layers: a session
+dict over a persisted packs/<pack>/umo-index.json (owner 12-16). The disk
+cache lives until an Update, Update custom mods or Remove with umo invalidates
+it; a restart answers from disk without launching umo. The extracted AppImage
+tree is the other disk write. Every run goes through sandbox.host_command (the
 Flatpak host shim).
 """
 
@@ -31,6 +34,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from collections import Counter
 
 from . import sandbox
@@ -60,6 +64,11 @@ def parse_mods(text):
         data = json.loads(text)
     except ValueError as exc:
         raise RuntimeError("cache query output is not JSON: %s" % exc)
+    return _project(data)
+
+
+def _project(data):
+    """Validate and project a decoded entry list (query body or disk cache)."""
     if not isinstance(data, list):
         raise RuntimeError("cache query output is not a JSON array")
     entries = []
@@ -227,52 +236,115 @@ def extracted_binary(binary):
             return binary
 
 
-def query(binary, pack, force=False):
-    """The installed-mods index of one pack (or 'custom'), session-cached.
+def _disk_path(pack):
+    from . import pack_store
 
-    A warm session answers without running anything; a cold one (or force) runs
-    `umo cache query momw <pack>.mods` once, from the extracted AppImage tree
-    when available. Concurrent callers wait for the in-flight query instead of
-    launching a second process. A null/empty body (list not synced) is the NAMED
-    state empty_cache ("cache empty, run umo sync"), not a silent empty index.
+    return pack_store.pack_path(pack, "umo-index")
+
+
+def _load_disk(pack):
+    """The persisted index, or None when absent/unreadable/drifted.
+
+    The disk cache lives until an Update, Update custom mods or Remove with
+    umo invalidates it (owner 12-16); a corrupt file is simply re-queried,
+    never guessed from.
+    """
+    try:
+        doc = json.loads(_disk_path(pack).read_text())
+        result = build_index(_project(doc["entries"]))
+        result["empty_cache"] = False
+        return result
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        return None
+
+
+def _save_disk(pack, result):
+    """Persist the projected entries best-effort; the session still answers
+    when the write fails. An empty cache is a NAMED state (list not synced),
+    not a cache worth keeping: the next query retries it."""
+    if result["empty_cache"]:
+        return
+    doc = {"pack": pack, "captured": int(time.time()),
+           "entries": result["entries"]}
+    try:
+        path = _disk_path(pack)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(doc))
+    except OSError:
+        pass
+
+
+def query(binary, pack, force=False, observer=None):
+    """The installed-mods index of one pack (or 'custom'), cached per pack.
+
+    Two layers (owner 12-16): the session dict over the persisted
+    packs/<pack>/umo-index.json. A warm session or a fresh disk cache answers
+    without running anything — a restart owes no umo launch. A cold one (or
+    force) runs `umo cache query momw <pack>.mods` once, from the extracted
+    AppImage tree when available, and persists the projected result. The disk
+    cache lives until invalidate() (Update / Update custom mods / Remove).
+    Concurrent callers wait for the in-flight query instead of launching a
+    second process. A null/empty body (list not synced) is the NAMED state
+    empty_cache ("cache empty, run umo sync"), not a silent empty index.
     Failures raise RuntimeError with the short reason.
+
+    observer(pack, running), when given, marks ONLY the actual run (extraction
+    included), never a cache answer: the GUI indicator shows real work, not
+    warm reads (owner 12-16).
     """
     with _LOCK:
         if not force and pack in _SESSION:
             return _SESSION[pack]
+        if not force:
+            disk = _load_disk(pack)
+            if disk is not None:
+                _SESSION[pack] = disk
+                return disk
         if not binary:
             raise RuntimeError("umo binary is not resolved from the tools pack")
-        exe = extracted_binary(binary)
-        argv = sandbox.host_command(
-            [exe, "cache", "query", "momw", pack + ".mods"],
-            cwd=os.path.dirname(exe),
-        )
+        if observer:
+            observer(pack, True)
         try:
-            run = subprocess.run(argv, capture_output=True, text=True, timeout=60)
-        except FileNotFoundError:
-            raise RuntimeError("umo not found: %s" % binary)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise RuntimeError("umo cache query failed: %s" % exc)
-        if run.returncode != 0:
-            raise RuntimeError("umo cache query exited with code %d" % run.returncode)
-        body = (run.stdout or "").strip()
-        if not body or body == "null":
-            result = _empty(empty_cache=True)
-        else:
-            result = build_index(parse_mods(body))
-            result["empty_cache"] = False
-        _SESSION[pack] = result
-        return result
+            exe = extracted_binary(binary)
+            argv = sandbox.host_command(
+                [exe, "cache", "query", "momw", pack + ".mods"],
+                cwd=os.path.dirname(exe),
+            )
+            try:
+                run = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+            except FileNotFoundError:
+                raise RuntimeError("umo not found: %s" % binary)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise RuntimeError("umo cache query failed: %s" % exc)
+            if run.returncode != 0:
+                raise RuntimeError("umo cache query exited with code %d" % run.returncode)
+            body = (run.stdout or "").strip()
+            if not body or body == "null":
+                result = _empty(empty_cache=True)
+            else:
+                result = build_index(parse_mods(body))
+                result["empty_cache"] = False
+            _SESSION[pack] = result
+            _save_disk(pack, result)
+            return result
+        finally:
+            if observer:
+                observer(pack, False)
 
 
 def invalidate(pack):
-    """Drop one pack's session index; the next query re-reads umo's cache.
+    """Drop one pack's session AND disk index; the next query re-reads umo.
 
-    Called after a mutation of the modlist (umo remove) so no reader keeps
-    serving entries the list no longer contains.
+    Called after a mutation of the modlist — Update, Update custom mods,
+    Remove with umo (owner 12-16) — so no reader keeps serving entries the
+    list no longer contains. The cache lives exactly until then.
     """
     with _LOCK:
         _SESSION.pop(pack, None)
+        try:
+            _disk_path(pack).unlink()
+        except OSError:
+            pass
 
 
 def cached(pack):

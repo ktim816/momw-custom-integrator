@@ -50,6 +50,7 @@ class AppPack:
         re-reads the tree.
         """
         from momw_integrator import freshness
+        from momw_integrator import umo_mods
 
         rule_paths.ensure_pack_rules(pack)
         freshness.tracker().poll(pack, self._pack_root(pack))
@@ -57,6 +58,8 @@ class AppPack:
         # rebuild debt for EVERY site, not just the active one (brief 35).
         freshness.tracker().invalidate(pack)
         baseline_store.invalidate(pack)
+        # The installed-mods cache lives exactly until this Update (owner 12-16).
+        umo_mods.invalidate(pack)
         self._after_pack_job(pack, pair)
         from momw_integrator import momw_api
 
@@ -158,6 +161,7 @@ class AppPack:
             for name, tops in sorted(collisions.items()):
                 lines.append("  %s  (%s)" % (name, ", ".join(tops)))
         lines += ["", "Re-run Sort and Apply to regenerate the insert blocks, "
+                  "or let Adapt customization rules remove the stale lines, "
                   "then rebuild."]
         dlg = Gtk.MessageDialog(
             transient_for=self.win, modal=True,
@@ -338,9 +342,11 @@ class AppPack:
         def done():
             # The pack folder is gone: drop its baseline and debt on every site.
             from momw_integrator import freshness
+            from momw_integrator import umo_mods
 
             freshness.tracker().invalidate(pack)
             baseline_store.invalidate(pack)
+            umo_mods.invalidate(pack)
             self.refresh_all(then="packs")
 
         self._run_terminal(

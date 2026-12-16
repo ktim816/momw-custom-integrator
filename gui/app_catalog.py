@@ -175,7 +175,7 @@ class AppCatalog:
         if not superseded:
             self._openmw_settled = True
         self._catalog_job_teardown()
-        self._catalog_say("")
+        self._clear_progress_header()
         self.busy(False, "catalog")
         # New pairs (or a failed fetch over a valid cache) change the up-to-date
         # verdict; re-gate step 3 even when the user never left it.
@@ -209,10 +209,11 @@ class AppCatalog:
             if degraded:
                 summary += " Degraded: GraphQL unavailable, REST fallback."
         elif auto and self.packs:
-            # Silent contract: keep the content, leave only a dim header note.
+            # Silent contract: keep the content, no spinner; the failure text
+            # rides both surfaces like every request note (owner 12-16).
             if self._catalog_note_free():
                 self._catalog_say("Update check failed - offline?")
-                self._say_pack_state()
+                self.say("Update check failed - offline?")
             return False
         elif error:
             summary = "Update failed - " + error
@@ -282,36 +283,52 @@ class AppCatalog:
             self.say("")
             self._refresh_catalog_async(force=True)
 
-    def _warm_umo_index(self):
-        """Silent background warm-up of the installed-mods session cache.
+    def warm_umo_at_startup(self):
+        """Start the active-pack warm-up at app start (owner 12-16).
 
-        umo_mods extracts the umo AppImage once and queries the extracted
-        tree (~1 s per cold query; the first ever query pays the ~4 s
-        extraction). Filling the cache here makes the first step-3 visit
-        answer from memory instead of extending the loading spinner.
-        Best-effort: a failure stays silent, the step-3 reader retries and
-        the real paths report their own errors.
-        Flag catalogs stay lazy (brief 54); their disk cache already answers
+        The app usually reopens on step 2, but the warm-up must not wait for
+        a step visit. The persisted per-pack index usually answers from disk
+        with no umo launch; only a cache invalidated by an Update pays the
+        query (cold bundled-Python disk read, seconds on an HDD), and an
+        early start hides it behind the time spent on the first steps. An
+        unconfigured app has no tools pack yet; its warm-up rides the first
+        ensure_packs instead.
+        """
+        if not self.settings.ready():
+            return
+        self.tools = ToolSet(self.settings["tools_pack"])
+        self._warm_umo_index()
+
+    def _warm_umo_index(self):
+        """Silent background warm-up of the ACTIVE pack's session cache.
+
+        Owner 12-16: the active pack only, triggered at app startup, on the
+        first step-2 visit and on every pack selection. Custom is queried by
+        the step-3 reader and at the Update custom mods flags-dialog open,
+        never here. The persisted index normally answers from disk; only a
+        cache invalidated by an Update owes a real query, so an early start
+        is what keeps step 3 answering from memory. Best-effort: a failure
+        stays silent, the step-3 reader and the flag pickers retry. Flag
+        catalogs stay lazy (brief 54); their disk cache already answers
         without launching the tool.
         """
         from momw_integrator import umo_mods
 
         binary = self.tools.get("umo")
-        if not binary:
+        pack = self.current_list()
+        if not binary or not pack or umo_mods.cached(pack) is not None:
             return
-        packs = [
-            p for p in (self.current_list(), "custom")
-            if p and umo_mods.cached(p) is None
-        ]
-        if not packs:
+        if pack in self._umo_warming:
             return
+        self._umo_warming.add(pack)
 
         def work():
-            for name in packs:
-                try:
-                    umo_mods.query(binary, name)
-                except RuntimeError:
-                    pass
+            try:
+                self.umo_query(binary, pack)
+            except RuntimeError:
+                pass
+            finally:
+                self._umo_warming.discard(pack)
 
         threading.Thread(target=work, daemon=True).start()
 

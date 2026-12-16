@@ -116,7 +116,7 @@ class AppOpenmw:
             return False
         self._openmw_busy = False
         self.busy(False, "openmw")
-        self._catalog_say("")
+        self._clear_progress_header()
         if not getattr(self, "_catalog_busy", False):
             self._finish_progress("OpenMW version check timed out")
         self._openmw_probe = {
@@ -181,7 +181,7 @@ class AppOpenmw:
             if mine and not getattr(self, "_catalog_busy", False):
                 self._finish_progress()
             return False
-        self._catalog_say("")
+        self._clear_progress_header()
         self._openmw_probe = {
             "version": version, "raw": raw, "error": error, "path": path,
         }

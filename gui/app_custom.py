@@ -2,6 +2,7 @@
 import os
 import shlex
 import subprocess
+import threading
 from pathlib import Path
 
 import gi
@@ -32,6 +33,10 @@ class AppCustom:
         if not self._require("umo", "umo"):
             return
         pack = "custom"
+        # The custom index query rides the flags-dialog open (owner 12-16):
+        # a force refresh in a worker, so the subset/skip picker maps fresh
+        # names without extending its spinner.
+        threading.Thread(target=self._warm_custom_index, daemon=True).start()
         if not self._confirm_umo(pack, "Update"):
             self.say("Update cancelled.")
             return
@@ -42,6 +47,19 @@ class AppCustom:
             note="Runs umo install for the custom list. Afterwards custom/umo is "
             "walked again and newly appeared mods are grouped as New.",
         )
+
+    def _warm_custom_index(self):
+        """Ensure the custom session index off the UI thread.
+
+        Triggered when the Update custom mods flags dialog opens (owner
+        12-16). The persisted cache is fresh until an Update invalidates it,
+        so this is a normal query: a warm answer launches nothing, a cold one
+        (after an Update) re-reads umo before the picker needs the names.
+        """
+        try:
+            self.umo_query(self.tools.get("umo"), "custom")
+        except RuntimeError:
+            pass
 
     def remove_custom_mods(self, targets):
         """Remove whole custom/umo mods through umo, headless (owner 12-15).
@@ -83,7 +101,7 @@ class AppCustom:
                 # serving the removed mods. A failed re-query drops the stale
                 # index instead of trusting it.
                 try:
-                    umo_mods.query(self.tools.get("umo"), "custom", force=True)
+                    self.umo_query(self.tools.get("umo"), "custom", force=True)
                 except RuntimeError:
                     umo_mods.invalidate("custom")
                 if result["code"] or result["error"]:
@@ -221,6 +239,10 @@ class AppCustom:
         cl = self.custom_lists
         if cl is not None and full_walk:
             custom_scan.reset_cache(cl)
+            # Update custom mods rewrote the modlist: the persisted index
+            # lives exactly until now (owner 12-16). The Remove path
+            # (full_walk=False) already re-queried fresh in its job.
+            umo_mods.invalidate("custom")
         self._run_custom_scan()
 
     def _offer_custom_update(self, outcome=None):

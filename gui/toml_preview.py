@@ -233,7 +233,6 @@ class TomlPreview(TomlPreviewTags, TomlPreviewFold, Gtk.Box):
         self.result.toml = build_toml(
             self.result.grouped_data, self.result.grouped_plugins,
             self.result.unresolved,
-            remove_data=self.result.remove_data,
             list_name=self.result.list_name,
             indent=syn.INDENTS[self.indent_key],
         )
@@ -257,18 +256,6 @@ class TomlPreview(TomlPreviewTags, TomlPreviewFold, Gtk.Box):
                       if lines[i].strip() == AUTO_MARKER), None)
         if start is not None:
             marked.update(range(start, hi))
-        removals = set(self.result.remove_data)
-        in_array = False
-        for i in range(lo, hi):
-            s = lines[i].strip()
-            if re.match(r"^(removeData|removeContent)\s*=\s*\[", s):
-                in_array = not s.endswith("]")
-                continue
-            if in_array:
-                if s.startswith("]"):
-                    in_array = False
-                elif s.startswith('"') and s.strip(',').strip('"') in removals:
-                    marked.add(i)
         return marked
 
     def _render(self):

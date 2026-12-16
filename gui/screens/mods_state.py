@@ -187,17 +187,6 @@ class ModsState:
             node.enabled, node.mixed, node.orphan = True, False, False
             state = "Active"
 
-        # A hard [NearEnd] relocation writes removeData AND re-inserts the entry
-        # at the tail: blocked in place, active in the final order -> Moved, not
-        # Disabled. The generator's moved set is the only source (brief 24).
-        node.moved_rule = None
-        moved = m.get("moved_data") or {}
-        if (not custom and not locked and state == "Disabled" and node.paths
-                and all(p in moved for p in node.paths)):
-            node.enabled, node.mixed = True, False
-            state = "Moved"
-            node.moved_rule = ", ".join(sorted({moved[p] for p in node.paths}))
-
         node.blocked = not node.enabled
         node.pending = self._node_pending(node, staged, custom)
         node.state = "Pending" if node.pending else state

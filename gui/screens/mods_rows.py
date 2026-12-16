@@ -47,16 +47,8 @@ class ModsRows:
                     is None
                 ]
                 r["orphan"] = not live and not r["blocked"]
-            moved = m.get("moved_plugins") or {}
-            r["moved_rule"] = None
             if r["locked"]:
                 state = "Locked"
-            elif r["blocked"] and name.lower() in moved:
-                # Relocated: removeContent names it, but the generated insert
-                # re-adds it at the tail, so it stays enabled (owner 12-16).
-                state = "Moved"
-                r["enabled"] = True
-                r["moved_rule"] = moved[name.lower()]
             elif r["blocked"]:
                 state = "Disabled"
             elif r["pairs"]:
@@ -302,7 +294,7 @@ class ModsRows:
             return C["warn"], C["row_warn"]
         if state == "Disabled":
             return C["bad"], C["row_bad"]
-        if state in ("Replaced", "Moved"):
+        if state == "Replaced":
             return C["info"], C["row_info"]
         if state == "Missing on disk":
             return C["warn"], C["row_warn"]
@@ -318,7 +310,7 @@ class ModsRows:
             return None, None
         if state == "Disabled":
             return C["bad"], C["row_bad"]
-        if state in ("Replaced", "Moved"):
+        if state == "Replaced":
             return C["info"], C["row_info"]
         if state in ("Orphan", "Not found on disk"):
             return C["warn"], C["row_warn"]

@@ -31,9 +31,9 @@ def _rule_lines(file_path):
 def parse_mlox_rules(rule_files):
     """Return (order_blocks, standard_near_end, my_near_end).
 
-    [NearEnd] from any individual (per-pack) mlox file means 'absolute end';
-    only the shared mlox_base.txt / mlox_user.txt follow the mlox guidelines.
-    Entries keep the order of the files they came from.
+    Classification only: [NearEnd] from individual (per-pack) mlox files vs
+    the shared mlox_base.txt / mlox_user.txt. Both are the standard MLOX tail
+    bias (owner 12-16); entries keep the order of the files they came from.
     """
     order_blocks = []
     standard_near_end = []

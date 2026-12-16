@@ -45,30 +45,6 @@ def _strip_chunk(chunk):
     return chunk.rstrip() + "\n"
 
 
-def _merge_chunk(chunk, key, values):
-    if not values:
-        return chunk
-    head = re.search(r"^\s*" + key + r"\s*=\s*\[", chunk, re.M)
-    if head:
-        close = chunk.find("]", head.end())
-        if close == -1:
-            return chunk
-        body = chunk[head.end():close]
-        existing = {v.strip().strip('"\'') for v in body.split(",") if v.strip()}
-        add = [v for v in values if v not in existing]
-        if not add:
-            return chunk
-        extra = "".join('  "%s",\n' % v for v in add)
-        if body.strip() and not body.rstrip().endswith(","):
-            extra = ",\n" + extra
-        return chunk[:close] + extra + chunk[close:]
-    name = re.search(r"^\s*listName\s*=.*$", chunk, re.M)
-    if not name:
-        return chunk
-    block = "\n" + key + " = [\n" + "".join('  "%s",\n' % v for v in values) + "]\n"
-    return chunk[:name.end()] + block + chunk[name.end():]
-
-
 _ARRAY_OPEN = re.compile(r"^[A-Za-z0-9_.-]+\s*=\s*\[")
 
 
@@ -107,14 +83,13 @@ def _reindent_arrays(text, indent):
 
 
 def build_toml(
-    grouped_data, grouped_plugins, unresolved, remove_data=(),
+    grouped_data, grouped_plugins, unresolved,
     *, list_name, indent="  "
 ):
     """Rewrite one pack's insert section; every other pack's text is untouched.
 
-    Hard [NearEnd] base paths cannot be moved by an insert block, so they are
-    removed and written back at the tail. Those removals merge into that pack's
-    existing removeData array; everything the user wrote stays.
+    removeData/removeContent are the owner's disables: the generator never
+    writes them and never re-inserts what they name (owner 12-16).
 
     list_name is mandatory: an unnamed write used to guess the first block.
     indent is the whitespace of every multi-line array item in the WHOLE file
@@ -143,7 +118,6 @@ def build_toml(
         _name, start, end = span
         chunk = _strip_chunk(text[start:end])
 
-    chunk = _merge_chunk(chunk, "removeData", list(remove_data))
     chunk = chunk.rstrip() + "\n\n" + AUTO_MARKER + "\n"
     blocks = [format_insert_block(items, kind, anchor)
               for (kind, anchor), items in grouped_data.items()]

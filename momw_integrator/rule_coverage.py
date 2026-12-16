@@ -5,8 +5,9 @@ validation reports. GTK-free; the GUI keeps thin delegates over a Caches instanc
 import os
 from dataclasses import dataclass, field
 
-from . import baseline, rule_migration
+from . import baseline, config, rule_migration
 from .customizations import insert_tables, read_toml
+from .disabled import read_removed
 
 
 @dataclass
@@ -116,12 +117,14 @@ def rule_report(model, root, caches, force=False):
     custom = m.get("custom_paths") or []
     doc, _err = read_toml()
     inserts = insert_tables(doc, m.get("name"))
+    base_content = _base_content(m.get("name"))
     key = (
         root,
         len(base),
         len(custom),
         tuple(m["disk_remove_data"]),
         tuple(m["disk_remove_content"]),
+        tuple(base_content),
         tuple(
             (t["form"], t["kind"], t["anchor"], tuple(t["lines"]))
             for t in inserts
@@ -139,9 +142,26 @@ def rule_report(model, root, caches, force=False):
     report += rule_migration.analyze_content(m["disk_remove_content"], index)
     report += rule_migration.analyze_paths(custom, walk_cache=walks)
     if base:
-        report += rule_migration.analyze_inserts(inserts, index)
+        report += rule_migration.analyze_inserts(
+            inserts,
+            index,
+            base_content=base_content,
+            removed=read_removed(config.TOML_PATH, m.get("name")),
+        )
         report += rule_migration.analyze_base(
             base, root, m["disk_remove_data"], walk_cache=walks
         )
     caches.rule_report = (key, report)
     return report
+
+
+def _base_content(pack):
+    """The clean content snapshot of the pack; [] without a baseline.
+
+    No baseline means the duplicate class is UNKNOWN, never guessed: the
+    preflight blocks Rebuild on a missing baseline the same way (brief 23).
+    """
+    if not pack:
+        return []
+    snap = baseline.load(pack)
+    return list(snap.get("content") or []) if snap else []

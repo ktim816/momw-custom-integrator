@@ -27,6 +27,7 @@ PATH_PROBLEMS = {
 }
 INSERT_PROBLEMS = {
     "missing": "name a folder or plugin that is gone and will be removed",
+    "duplicate": "duplicate a base content entry and will be removed",
 }
 BASE_PROBLEMS = {
     "moved": "point at a base folder that moved inside the mod and will be re-pointed",
@@ -43,6 +44,7 @@ ACTIONS = {
     ("data", "missing"): ("forget", True),
     ("data", "empty"): ("forget", True),
     ("insert", "missing"): ("remove line", True),
+    ("insert", "duplicate"): ("remove line", True),
     ("base", "moved"): ("re-point", False),
 }
 REASON_DETAILS = {
@@ -56,6 +58,8 @@ REASON_DETAILS = {
     ("data", "missing"): "folder was deleted",
     ("data", "empty"): "folder is empty",
     ("insert", "missing"): "data folder or plugin no longer on disk",
+    ("insert", "duplicate"): "plugin already in the base content list; the "
+    "configurator would write it twice",
     ("base", "moved"): "base folder moved inside the mod",
 }
 

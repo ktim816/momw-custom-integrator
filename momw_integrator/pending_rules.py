@@ -109,13 +109,21 @@ def collapse_for_disable(values, pending, base_paths, root):
 
 
 def pack_fingerprint(model, root):
-    """Identity of the loaded pack: exact path and plugin sets, order-free."""
+    """Identity of the loaded pack: exact path and plugin sets, order-free.
+
+    The clean content snapshot rides along: a Refresh Baseline changes the
+    duplicate-insert verdicts without touching the plugin sets (owner 12-16).
+    """
+    from . import baseline
+
     m = model
     if not m:
         return None
     base = tuple(sorted(m.get("base_paths") or []))
     plugins = tuple(sorted(m.get("base_plugins") or []))
-    return (root, hash(base), hash(plugins))
+    snap = baseline.load(m.get("name"))
+    content = tuple(sorted(snap.get("content") or [])) if snap else ()
+    return (root, hash(base), hash(plugins), hash(content))
 
 
 def refresh_effective(model, pending):

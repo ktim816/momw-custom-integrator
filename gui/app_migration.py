@@ -84,7 +84,7 @@ class AppMigration:
 
         decisions = []
         for record in records:
-            if record["status"] in ("missing", "empty"):
+            if record["status"] in ("missing", "empty", "duplicate"):
                 decisions.append((record["field"], record["rule"], None))
             elif record["proposal"] and record["proposal"] != record["rule"]:
                 decisions.append((record["field"], record["rule"], record["proposal"]))

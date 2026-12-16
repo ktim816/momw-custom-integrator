@@ -211,15 +211,23 @@ def analyze_paths(custom_paths, walk_cache=None):
     return out
 
 
-def analyze_inserts(inserts, index):
-    """Insert lines naming a folder or plugin that is gone from disk.
+def analyze_inserts(inserts, index, base_content=(), removed=None):
+    """Insert lines naming a folder or plugin that is gone from disk, plus
+    stale plugin inserts that duplicate the base content list.
 
     Path lines are checked against the disk, plugin lines against the same
     index analyze_content uses. Blank, comment and template lines are skipped
     but keep their ordinals, so apply can address the exact physical line.
+
+    A plugin line still on disk is stale when the clean base list carries the
+    same name and no removeContent deletes it: the configurator would write
+    two identical content= lines (owner 12-16, the preflight duplicate class).
+    The proposal is removal of the line; an insert whose base line IS removed
+    stays legitimate and is never offered.
     """
     from .preflight import _is_data_path
 
+    base_lower = {str(n).lower() for n in base_content}
     out = []
     for table in inserts:
         for line_ord, raw in enumerate(table["lines"]):
@@ -229,8 +237,17 @@ def analyze_inserts(inserts, index):
             if _is_data_path(line):
                 if os.path.isdir(expand_home(line)):
                     continue
+                status = "missing"
             elif line.lower() in index:
-                continue
+                if (
+                    line.lower() in base_lower
+                    and not (removed and removed.plugin_hit(line))
+                ):
+                    status = "duplicate"
+                else:
+                    continue
+            else:
+                status = "missing"
             display = _display_path(line)
             out.append(
                 {
@@ -238,7 +255,7 @@ def analyze_inserts(inserts, index):
                     "rule": "%d:%d:%s" % (table["ordinal"], line_ord, raw),
                     "value": raw,
                     "display": display,
-                    "status": "missing",
+                    "status": status,
                     "proposal": "",
                     "candidates": [],
                     "counts": {},

@@ -39,7 +39,7 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import GLib, Gtk, GtkSource, PangoCairo
 
 from gui.icons import gtk_settings  # noqa: E402
-from gui.widgets import dim, scrolled  # noqa: E402
+from gui.widgets import dim, scheme_family, scrolled  # noqa: E402
 from momw_integrator import syntax_schemes as syn  # noqa: E402
 from momw_integrator.config import TOML_PATH  # noqa: E402
 from momw_integrator.toml_writer import AUTO_MARKER, build_toml  # noqa: E402
@@ -111,7 +111,7 @@ class TomlPreview(TomlPreviewTags, TomlPreviewFold, Gtk.Box):
 
         prefs = self.settings.toml_preview()
         self.indent_key = prefs["indent"]
-        self.scheme_name = syn.resolve(prefs["scheme"], self._family())
+        self.scheme_name = syn.resolve(prefs["scheme"], scheme_family())
 
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         row.set_margin_top(4)
@@ -201,13 +201,6 @@ class TomlPreview(TomlPreviewTags, TomlPreviewFold, Gtk.Box):
         self._map_handler = self.view.connect("map", self._on_map)
 
     # ---- theme family ----
-    def _family(self):
-        ctx = Gtk.StyleContext()
-        found, bg = ctx.lookup_color("theme_bg_color")
-        if not found:
-            raise RuntimeError("theme token undefined: theme_bg_color")
-        return syn.family(syn.luminance((bg.red, bg.green, bg.blue)))
-
     def _base_color(self):
         ctx = Gtk.StyleContext()
         found, base = ctx.lookup_color("theme_base_color")
@@ -223,7 +216,7 @@ class TomlPreview(TomlPreviewTags, TomlPreviewFold, Gtk.Box):
         return bg
 
     def _fill_schemes(self):
-        fam = self._family()
+        fam = scheme_family()
         for name in syn.offered(fam):
             self.scheme_combo.append(name, name)
         self.scheme_combo.set_active_id(syn.resolve(self.scheme_name, fam))
@@ -359,7 +352,7 @@ class TomlPreview(TomlPreviewTags, TomlPreviewFold, Gtk.Box):
 
     # ---- live restyle ----
     def _restyle(self):
-        colors = syn.SCHEMES[self.scheme_name][self._family()]
+        colors = syn.SCHEMES[self.scheme_name][scheme_family()]
         buf = self.view.get_buffer()
         table = buf.get_tag_table()
         for role in ("comment", "heading", "key", "string", "punct"):
@@ -406,7 +399,7 @@ class TomlPreview(TomlPreviewTags, TomlPreviewFold, Gtk.Box):
         self._restyle()
 
     def _on_theme(self, _settings, _pspec):
-        fam = self._family()
+        fam = scheme_family()
         resolved = syn.resolve(self.scheme_name, fam)
         self.scheme_combo.handler_block(self._scheme_handler)
         self.scheme_combo.remove_all()

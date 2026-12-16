@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MLOX rule files (mlox_*.txt plugin rules, mlox_*.d.txt data path rules).
+     Entries are whole lines: plugin names and data paths highlight only at
+     line start (or inside a directive expression), so prose, URLs and comment
+     interiors stay neutral. Multi-line expressions ([ALL [ANY name.esp ...])
+     highlight their opening brackets, member plugins and closing brackets.
+     Colours come from the generated MOMW style scheme (syntax_schemes palette);
+     map-to defaults keep the file readable under any other scheme. -->
+<language id="mlox" name="MLOX rules" version="2.0" _section="Other">
+  <metadata>
+    <property name="globs">mlox_*.txt</property>
+    <property name="line-comment-start">;</property>
+  </metadata>
+
+  <styles>
+    <style id="comment" name="Comment" map-to="def:comment"/>
+    <style id="section" name="Section marker" map-to="def:preprocessor"/>
+    <style id="directive" name="Directive" map-to="def:keyword"/>
+    <style id="plugin" name="Plugin name" map-to="def:type"/>
+    <style id="path" name="Data path" map-to="def:string"/>
+  </styles>
+
+  <definitions>
+    <!-- Tokens are inlined: GtkSourceView 3 does not expand define-regex
+         references nested inside another define-regex. Runs are possessive
+         and dots structured: nested unbounded quantifiers backtrack
+         exponentially on prose lines (42k-line base stalled ~90 s). -->
+    <define-regex id="dir-open">(?i)\[(?:Order|NearEnd|NearStart|Conflict|Requires|Patch|Note|Version|ALL|ANY|NOT|DESC|VER|SIZE|Official)\b</define-regex>
+    <define-regex id="plugin-entry">(?i)^[ \t]*(?:[a-z0-9_&amp;'()+\-*?,]++(?:\.[a-z0-9_&amp;'()+\-*?,]++)*|&lt;VER&gt;[*?]*)(?:[ \t]+(?:[a-z0-9_&amp;'()+\-*?,]++(?:\.[a-z0-9_&amp;'()+\-*?,]++)*|&lt;VER&gt;[*?]*))*\.(?:esp|esm|omwaddon|omwgame)\*?(?=[ \t]*\]*(?:;|\n|$))</define-regex>
+    <define-regex id="plugin-expr">(?i)(?![0-9])(?:[a-z0-9_&amp;'()+\-*?,]++(?:\.[a-z0-9_&amp;'()+\-*?,]++)*|&lt;VER&gt;[*?]*)(?:[ \t]+(?:[a-z0-9_&amp;'()+\-*?,]++(?:\.[a-z0-9_&amp;'()+\-*?,]++)*|&lt;VER&gt;[*?]*))*\.(?:esp|esm|omwaddon|omwgame)\*?(?=[ \t]*\]*(?:;|\n|$))</define-regex>
+    <define-regex id="data-entry">^[ \t]*(?:data=)?(?:~|/)[^;\[\]]*(?=[ \t]*(?:;|\n|$))</define-regex>
+
+    <context id="mlox">
+      <include>
+        <context id="comment" style-ref="comment" end-at-line-end="true">
+          <start>;</start>
+        </context>
+        <context id="section" style-ref="section" end-at-line-end="true">
+          <start>^[ \t]*@</start>
+        </context>
+        <!-- No style-ref on the container: GtkSourceView 3 ignores nested
+             contexts inside a styled parent. The opening bracket is a child
+             context; the zero-width start lets it consume the bracket. -->
+        <context id="expr" end-at-line-end="true">
+          <start>(?=\%{dir-open})</start>
+          <include>
+            <context id="expr-open" style-ref="directive">
+              <match>\%{dir-open}</match>
+            </context>
+            <context id="expr-comment" style-ref="comment" end-at-line-end="true">
+              <start>;</start>
+            </context>
+            <context id="expr-plugin" style-ref="plugin">
+              <match>\%{plugin-expr}</match>
+            </context>
+            <context id="expr-close" style-ref="directive">
+              <match>\]+(?=[ \t]*(?:;|\n|$))</match>
+            </context>
+          </include>
+        </context>
+        <context id="plugin" style-ref="plugin">
+          <match>\%{plugin-entry}</match>
+        </context>
+        <context id="path" style-ref="path">
+          <match>\%{data-entry}</match>
+        </context>
+        <context id="close" style-ref="directive">
+          <match>\]+(?=[ \t]*(?:;|\n|$))</match>
+        </context>
+      </include>
+    </context>
+  </definitions>
+</language>

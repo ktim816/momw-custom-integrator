@@ -10,6 +10,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
 from gui.icons import ICON_PIXELS, button_image, decorate, decorate_menu_item
+from momw_integrator import syntax_schemes as syn
 from momw_integrator.text import expand_home, normalize_path_part
 
 STEP_LABELS = ("Paths", "Mod Packs", "Mods")
@@ -281,6 +282,15 @@ def scrolled(child, min_height=0):
     for signal in ("value-changed", "changed"):
         sw.get_vadjustment().connect(signal, repaint)
     return sw
+
+
+def scheme_family():
+    """Light/dark family of the live theme for syntax scheme selection."""
+    ctx = Gtk.StyleContext()
+    found, bg = ctx.lookup_color("theme_bg_color")
+    if not found:
+        raise RuntimeError("theme token undefined: theme_bg_color")
+    return syn.family(syn.luminance((bg.red, bg.green, bg.blue)))
 
 
 def short_path(path, root=None):

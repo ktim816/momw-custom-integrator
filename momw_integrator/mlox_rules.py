@@ -64,22 +64,6 @@ def parse_mlox_rules(rule_files):
     return order_blocks, standard_near_end, my_near_end
 
 
-def plugin_hard_order(rule_files, all_plugins):
-    """Individual-file [NearEnd] resolved against the sort input, file order.
-
-    The absolute-tail source shared by Sort and the MOVED labeling (owner
-    12-13): entries keep the order of the rule files they came from,
-    deduplicated. Shared base/user [NearEnd] is a bias and never enters here.
-    """
-    _order_blocks, _standard, my_near_end = parse_mlox_rules(rule_files)
-    order = []
-    for pattern in my_near_end:
-        for name in resolve_pattern(pattern, all_plugins):
-            if name not in order:
-                order.append(name)
-    return order
-
-
 def parse_data_path_order_blocks(file_path):
     """[Order]/[NearEnd] for data paths. Accepts bare paths or data= prefix."""
     order_blocks = []

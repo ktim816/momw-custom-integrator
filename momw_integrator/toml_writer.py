@@ -107,14 +107,14 @@ def _reindent_arrays(text, indent):
 
 
 def build_toml(
-    grouped_data, grouped_plugins, unresolved, remove_data=(), remove_content=(),
+    grouped_data, grouped_plugins, unresolved, remove_data=(),
     *, list_name, indent="  "
 ):
     """Rewrite one pack's insert section; every other pack's text is untouched.
 
-    Hard [NearEnd] base entries cannot be moved by an insert block, so they are
+    Hard [NearEnd] base paths cannot be moved by an insert block, so they are
     removed and written back at the tail. Those removals merge into that pack's
-    existing arrays; everything the user wrote stays.
+    existing removeData array; everything the user wrote stays.
 
     list_name is mandatory: an unnamed write used to guess the first block.
     indent is the whitespace of every multi-line array item in the WHOLE file
@@ -144,7 +144,6 @@ def build_toml(
         chunk = _strip_chunk(text[start:end])
 
     chunk = _merge_chunk(chunk, "removeData", list(remove_data))
-    chunk = _merge_chunk(chunk, "removeContent", list(remove_content))
     chunk = chunk.rstrip() + "\n\n" + AUTO_MARKER + "\n"
     blocks = [format_insert_block(items, kind, anchor)
               for (kind, anchor), items in grouped_data.items()]

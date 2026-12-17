@@ -257,17 +257,21 @@ def parse_output(stdout):
     return order
 
 
-def run_mlox(repo):
+def run_mlox(repo, progress=None):
     """Run the detected mlox CLI on the prepared repository; return stdout.
 
     Always -n (no upstream rule auto-download) and --local (./mlox repository);
     -u is broken in -f mode and never used. The result is read from stdout only.
+    A hung binary raises ValueError (the Sort error path), never the raw
+    TimeoutExpired: the GUI worker only catches OSError/ValueError.
     """
     from . import mlox_cli
 
     exe = mlox_cli.detect()
     if not exe:
         raise ValueError("MLOX CLI not found: install it on step 1 (Download MLOX)")
+    if progress:
+        progress("Preparing MLOX")
     # Lazy onedir extraction (brief 03): a managed install without a tree
     # unpacks once here, off the UI thread; failures fall back to onefile.
     mlox_cli.ensure_extracted(exe)
@@ -276,9 +280,16 @@ def run_mlox(repo):
     argv = sandbox.host_command(
         [exe, "-n", "--local", "-f", repo.input_path], env=env
     )
-    proc = subprocess.run(
-        argv, cwd=repo.tmp, capture_output=True, text=True, timeout=180, env=env
-    )
+    if progress:
+        progress("Running MLOX")
+    try:
+        proc = subprocess.run(
+            argv, cwd=repo.tmp, capture_output=True, text=True, timeout=180, env=env
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("MLOX timed out after %s s" % exc.timeout) from exc
+    if proc.returncode != 0:
+        run_log.warn("MLOX exited with code %d" % proc.returncode)
     # mlox reports rule-graph problems (cycles, missing deps) on stderr as
     # WARNING lines; surface them as non-blocking warnings (owner 12-16).
     for line in (proc.stderr or "").splitlines():
@@ -303,13 +314,14 @@ def run_mlox(repo):
     return proc.stdout
 
 
-def mlox_order(repo):
+def mlox_order(repo, progress=None):
     """The full plugin order in original names; raise on any mlox failure.
 
     No silent fallback to the internal sorter: an ERROR line, an empty order,
-    or a length mismatch is an explicit Sort failure with a reason.
+    a length mismatch or a name-set mismatch is an explicit Sort failure with
+    a reason.
     """
-    stdout = run_mlox(repo)
+    stdout = run_mlox(repo, progress)
     mapped = parse_output(stdout)
     lines = [line.strip() for line in stdout.splitlines()]
     errors = [line for line in lines if _ERROR_LINE.match(line)]
@@ -321,22 +333,32 @@ def mlox_order(repo):
         raise ValueError(
             "MLOX result length %d != input length %d" % (len(mapped), len(repo.seed))
         )
+    # Same length is not enough: a duplicated or renamed line would map back
+    # to a wrong name (or a bare mapped .esp) and ride into the TOML silently.
+    want = {repo.forward[p].lower() for p in repo.seed}
+    got = {n.lower() for n in mapped}
+    if got != want:
+        raise ValueError(
+            "MLOX output names differ from the input (missing: %s)"
+            % ", ".join(sorted(want - got)[:3])
+        )
     return [repo.reverse.get(n.lower(), n) for n in mapped]
 
 
 def plugin_sort(rule_pack, base_plugins, custom_plugins, yml_index, mlox=None,
-                order=None):
+                order=None, progress=None):
     """Sort plugins through the mlox CLI; return the order in original names.
 
     Builds the temp repository (individual [NearEnd] kept as the standard
     MLOX bias, owner 12-16), runs mlox and maps the result back. Deferred
     duplicates ride right after their native anchor. The repository is
-    always cleaned up.
+    always cleaned up. progress(label), when given, names the long external
+    stages (extraction, the mlox run itself) for the GUI progress writer.
     """
     repo = build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
                             mlox=mlox, order=order)
     try:
-        sorted_plugins = mlox_order(repo)
+        sorted_plugins = mlox_order(repo, progress)
     finally:
         repo.cleanup()
     for deferred, anchor in repo.after.items():

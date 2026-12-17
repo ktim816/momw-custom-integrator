@@ -12,6 +12,7 @@ import tomllib
 from collections import Counter
 from pathlib import Path
 
+from . import run_log
 from .disabled import read_removed
 from .simulation import apply_inserts_to_base
 
@@ -61,6 +62,9 @@ def duplicate_content(base_content, toml_path, list_name):
     removed = read_removed(toml_path, list_name)
     kept = [p for p in base_content if not removed.plugin_hit(p)]
     final = apply_inserts_to_base(kept, grouped)
+    # Anchor warnings belong to a sort run's Problems tab, not to this guard;
+    # drain so they never leak into the next dry-run.
+    run_log.pop_warnings()
     base_set = set(base_content)
     out = []
     for name, count in sorted(Counter(final).items()):

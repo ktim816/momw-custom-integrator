@@ -251,7 +251,15 @@ def scan_incremental(mods_dir, cache=None, progress=None):
     cache["mods"] = mods
     cache["root"] = mods_dir
     cache["rules_version"] = RULES_VERSION
-    cache["scanned_at"] = time.time()
+    # A cache hit keeps scanned_at: the persisted payload must stay
+    # byte-identical so an idle collect writes no state (SMR write policy).
+    if (
+        mods != (old_cache.get("mods") or {})
+        or mods_dir != old_cache.get("root")
+        or RULES_VERSION != old_cache.get("rules_version")
+        or not old_cache.get("scanned_at")
+    ):
+        cache["scanned_at"] = time.time()
     fresh.record(cache, old_cache)
     return (
         sorted(all_paths),

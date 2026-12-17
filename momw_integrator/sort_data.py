@@ -1,6 +1,7 @@
-"""Sorting of data= paths. The seed keeps base paths in their relative order;
-[NearEnd] is a tail bias, not an absolute end (owner 12-16): rule edges override
-it, exactly like the MLOX plugin bias."""
+"""Sorting of data paths. The seed keeps base paths in their relative order;
+[NearEnd] is a tail bias and [NearStart] a head bias, not absolute ends
+(owner 12-16, 12-18): rule edges override them, exactly like the MLOX plugin
+bias."""
 
 import heapq
 
@@ -8,7 +9,8 @@ from . import run_log
 
 
 def sort_data_paths(
-    paths, base_paths_set, yaml_order, replace_map, rules_blocks, near_end
+    paths, base_paths_set, yaml_order, replace_map, rules_blocks, near_end,
+    near_start=(),
 ):
     from .matching import build_data_path_index, get_data_path_yaml_index
 
@@ -19,6 +21,7 @@ def sort_data_paths(
     }
 
     near_end_set = set(near_end)
+    near_start_set = set(near_start)
     fixed = [p for p in paths if p in base_paths_set or path_to_yaml[p] is None]
     managed = [
         p for p in paths if p not in base_paths_set and path_to_yaml[p] is not None
@@ -54,14 +57,20 @@ def sort_data_paths(
                 in_degree[v] += 1
 
     yaml_indices = {p: i for i, p in enumerate(yaml_sorted)}
-    # Boosted seed priority pops [NearEnd] paths last among READY nodes; an
-    # explicit rule edge still orders both ways, so the bias never overrules
-    # the rules (owner 12-16, same semantics as the MLOX plugin bias).
+    # Boosted seed priority pops [NearEnd] paths last and [NearStart] paths
+    # first among READY nodes; an explicit rule edge still orders both ways,
+    # so the bias never overrules the rules (owner 12-16, 12-18, same
+    # semantics as the MLOX plugin bias).
     boost = float(len(yaml_sorted) + 1)
-    priority = {
-        p: float(yaml_indices[p]) + (boost if p in near_end_set else 0.0)
-        for p in yaml_sorted
-    }
+    priority = {}
+    for p in yaml_sorted:
+        if p in near_end_set:
+            bias = boost
+        elif p in near_start_set:
+            bias = -boost
+        else:
+            bias = 0.0
+        priority[p] = float(yaml_indices[p]) + bias
     heap = [(priority[p], p) for p in yaml_sorted if in_degree[p] == 0]
     heapq.heapify(heap)
 

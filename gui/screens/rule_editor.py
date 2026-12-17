@@ -11,10 +11,11 @@ name (custom/ and custom/umo/ print only on accept); accepting inserts the
 full path (owner 12-17). An absolute path already on the line is stripped to
 its tail and keeps matching, so appending to a full path still suggests; an
 absolute prefix outside the mods dir offers nothing.
-Ghosts follow the owning section: entry groups only (data: [Order]/[NearEnd];
-plugin: those plus [NearStart]/[Conflict]/[Requires]/[Patch]); expression
-headers keep the outer section, prose groups and lines outside any section
-offer nothing (owner 12-17).
+Ghosts follow the owning section: entry groups only (data:
+[Order]/[NearEnd]/[NearStart]; plugin: those plus [Conflict]/[Requires]/
+[Patch]); expression headers keep the outer section, prose groups and lines
+outside any section offer nothing (owner 12-17). Data patterns accept the
+mlox expansion metacharacters *, ? and <VER> (owner 12-18).
 Colours come from the sanctioned syntax_schemes palette
 through a generated style scheme (same family logic as the TOML preview).
 Shared mlox_base.txt / mlox_user.txt open read only (owner 12-17). Suggestions
@@ -101,7 +102,7 @@ def _token_at(iter):
 
     The prefix is the whole line so far, not the last word: multi-word
     plugin names keep matching after a space (owner 12-17). Leading indent
-    and a data= marker stay outside the prefix.
+    stays outside the prefix.
     """
     line_start = iter.copy()
     line_start.set_line_offset(0)
@@ -112,9 +113,6 @@ def _token_at(iter):
         bracket = line_start.copy()
         bracket.set_line_offset(indent)
         return bracket, line[indent + 1:], True
-    if stripped.startswith("data="):
-        indent += len("data=")
-        stripped = stripped[len("data="):]
     start = line_start.copy()
     start.set_line_offset(indent)
     return start, stripped, False
@@ -156,9 +154,11 @@ class RuleEditPane(Gtk.Box):
                     "or another pack's category from the pack name. An "
                     "absolute path on the line keeps matching from its tail. "
                     "Tab accepts the full path, Ctrl+Tab cycles alternatives. "
-                    "Only [Order] and [NearEnd] offer paths; other groups "
-                    "offer nothing. [Order] takes full paths and wildcards, "
-                    "[NearEnd] biases matching paths to the end.")
+                    "Only [Order], [NearEnd] and [NearStart] offer paths; "
+                    "[Note] prose and other groups offer nothing. [Order] "
+                    "takes full paths and wildcards (*, ?, <VER>), [NearEnd] "
+                    "biases matching paths to the end, [NearStart] to the "
+                    "start.")
         else:
             hint = ("Plugin load-order rules, applied by the MLOX CLI. A "
                     "translucent ghost line continues the whole typed line "
@@ -279,7 +279,7 @@ class RuleEditPane(Gtk.Box):
         else:
             self._candidates = [(p, p) for p in plugins]
         self._entry_sections = (
-            frozenset(d.lower() for d in rule_lint.DATA_DIRECTIVES)
+            rule_lint.DATA_ENTRY_DIRECTIVES
             if self.is_data else rule_lint.ENTRY_DIRECTIVES
         )
         has_b, has_c = bool(base_content or base_paths), bool(
@@ -393,7 +393,8 @@ class RuleEditPane(Gtk.Box):
 
         Expression headers ([ANY ...], [DESC /re/ ...]) continue the outer
         section in plugin files; in data files every bracket line resets it,
-        since the data engine reads only [Order]/[NearEnd].
+        since the engine reads only [Order]/[NearEnd]/[NearStart] and [Note]
+        is prose.
         """
         buf = self.view.get_buffer()
         section = None

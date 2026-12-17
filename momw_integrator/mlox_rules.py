@@ -7,9 +7,18 @@ from .rule_paths import SHARED_RULE_NAMES
 from .text import expand_home
 
 
+# mlox filename expansion (guidelines "Filename Expansion"): '?' matches one
+# character, '*' any run, '<VER>' a version-looking substring of the name.
+VERSION_RE = r"\d+(?:[_.-]?\d+)*[a-z]?"
+
+
 @lru_cache(maxsize=512)
 def _compiled_pattern(pattern):
-    return re.compile(f"^{re.escape(pattern).replace(r'\*', '.*')}$", re.IGNORECASE)
+    escaped = re.escape(pattern)
+    escaped = (escaped.replace(r"\*", ".*")
+               .replace(r"\?", ".")
+               .replace("<VER>", "(?:%s)" % VERSION_RE))
+    return re.compile("^%s$" % escaped, re.IGNORECASE)
 
 
 def resolve_pattern(pattern, available):
@@ -65,13 +74,17 @@ def parse_mlox_rules(rule_files):
 
 
 def parse_data_path_order_blocks(file_path):
-    """[Order]/[NearEnd] for data paths. Accepts bare paths or data= prefix."""
+    """[Order]/[NearEnd]/[NearStart] for data paths; [Note] lines are prose.
+
+    Returns (order_blocks, near_end_patterns, near_start_patterns).
+    """
     order_blocks = []
     near_end_patterns = []
+    near_start_patterns = []
     current_block = []
     current_directive = None
     if not file_path.exists():
-        return order_blocks, near_end_patterns
+        return order_blocks, near_end_patterns, near_start_patterns
 
     for line in _rule_lines(file_path):
         if line.startswith("["):
@@ -80,18 +93,18 @@ def parse_data_path_order_blocks(file_path):
             current_block = []
             current_directive = line[1:].split("]")[0].strip().lower()
             continue
-        if current_directive in ("order", "nearend"):
-            path = line.strip('"').strip("'")
-            if path.startswith("data="):
-                path = path[5:].strip().strip('"').strip("'")
-            path = expand_home(path)
-            if current_directive == "order":
-                current_block.append(path)
-            else:
-                near_end_patterns.append(path)
+        if current_directive not in ("order", "nearend", "nearstart"):
+            continue
+        path = expand_home(line.strip('"').strip("'"))
+        if current_directive == "order":
+            current_block.append(path)
+        elif current_directive == "nearend":
+            near_end_patterns.append(path)
+        else:
+            near_start_patterns.append(path)
     if current_block and current_directive == "order":
         order_blocks.append(current_block)
-    return order_blocks, near_end_patterns
+    return order_blocks, near_end_patterns, near_start_patterns
 
 
 def expand_data_rule_blocks(blocks, available_paths):
@@ -109,7 +122,8 @@ def expand_data_rule_blocks(blocks, available_paths):
     return expanded
 
 
-def expand_data_near_end(patterns, available_paths):
+def expand_data_patterns(patterns, available_paths):
+    """Resolve bias patterns ([NearEnd]/[NearStart]) against known paths."""
     out = []
     seen = set()
     for pattern in patterns:

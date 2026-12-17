@@ -5,9 +5,10 @@ Naming convention inside the mlox folder:
   mlox_*.d.txt    -> data path rules
 
 The `.d.txt` suffix is the only discriminator; no individual filename is
-special-cased. In EVERY mlox_*.d.txt the [NearEnd] section means the absolute
-end of the data path order, exactly like [NearEnd] in mlox_my_rules.txt does for
-plugins. [Order] blocks accept full paths and wildcards.
+special-cased. In EVERY mlox_*.d.txt [NearEnd] is a tail bias and [NearStart]
+a head bias of the data path order (owner 12-16, 12-18), exactly like the
+plugin biases; rule edges override them. [Order] blocks accept full paths
+and the mlox wildcards *, ? and <VER>; [Note] is documentation prose.
 
 Both directories are user-configurable so the app can ship as a .deb with the
 rules living outside the installed tree. Empty settings fall back to the

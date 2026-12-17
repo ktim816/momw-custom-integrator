@@ -5,7 +5,9 @@ custom/umo/ plus the persisted enable/disable state. No filters/*.txt is read.
 
 [NearEnd] is a tail bias everywhere (owner 12-16): sort_data_paths boosts those
 paths last among ready nodes and the grouping stage anchors custom [NearEnd]
-paths after the LAST surviving base element. Rule edges override the bias;
+paths after the LAST surviving base element. [NearStart] is the symmetric head
+bias (owner 12-18): first among ready nodes, custom paths anchored before the
+FIRST surviving base element. Rule edges override the bias;
 base lines are never relocated, and removeData/removeContent stay the owner's
 disables - nothing re-inserts what they name.
 """
@@ -26,7 +28,7 @@ from .customizations import (
     read_toml_text,
 )
 from .mlox_rules import (
-    expand_data_near_end,
+    expand_data_patterns,
     expand_data_rule_blocks,
     parse_data_path_order_blocks,
 )
@@ -202,21 +204,23 @@ def run(progress=None, state=None):
     )
 
 
-def data_near_end_rules(rule_pack, all_data, mlox=None, order=None):
-    """The data-path [NearEnd] bias source (owner 12-16).
+def data_path_bias_rules(rule_pack, all_data, mlox=None, order=None):
+    """The data-path [NearEnd]/[NearStart] bias sources (owner 12-16, 12-18).
 
-    [NearEnd] in every mlox_*.d.txt is a tail bias in the internal engine,
-    exactly like the MLOX plugin bias: rule edges override it, base lines are
-    never relocated. Returns (data_near_end, data_patterns).
+    Both biases in every mlox_*.d.txt act in the internal engine exactly like
+    the MLOX plugin bias: rule edges override them, base lines are never
+    relocated. Returns (data_near_end, data_near_start, data_patterns).
     """
-    data_patterns, near_end_patterns = [], []
+    data_patterns, near_end_patterns, near_start_patterns = [], [], []
     for file in rule_paths.data_path_rule_files(mlox=mlox, pack=rule_pack,
                                                 order=order):
-        blocks, near = parse_data_path_order_blocks(file)
+        blocks, near_end, near_start = parse_data_path_order_blocks(file)
         data_patterns.extend(blocks)
-        near_end_patterns.extend(near)
-    data_near_end = expand_data_near_end(near_end_patterns, all_data)
-    return data_near_end, data_patterns
+        near_end_patterns.extend(near_end)
+        near_start_patterns.extend(near_start)
+    data_near_end = expand_data_patterns(near_end_patterns, all_data)
+    data_near_start = expand_data_patterns(near_start_patterns, all_data)
+    return data_near_end, data_near_start, data_patterns
 
 
 def absent_predicates(removed, pack_root):
@@ -259,6 +263,18 @@ def tail_anchor(base_list, base_set, absent, lower=False):
         if (p.lower() if lower else p) in base_set and not absent(p):
             last = p
     return last
+
+
+def head_anchor(base_list, base_set, absent):
+    """The first base entry as it stands in openmw.cfg, skipping absent ones.
+
+    The head counterpart of tail_anchor: the only anchor that guarantees a
+    start position for custom [NearStart] inserts.
+    """
+    for p in base_list:
+        if p in base_set and not absent(p):
+            return p
+    return None
 
 
 def _sim_tail_grouped(grouped, last_anchor, sim_base):
@@ -346,8 +362,9 @@ def _absence_filters(cfg_data, settings, doc):
 
 
 def _group_data_inserts(sorted_data, custom_data_set, near_end_set, last_base,
-                        base_data_set, data_forced, data_absent, replace_map):
-    """Anchor custom data paths; [NearEnd] rides the surviving base tail."""
+                        base_data_set, data_forced, data_absent, replace_map,
+                        near_start_set=frozenset(), first_base=None):
+    """Anchor custom data paths; the biases ride the surviving base ends."""
     grouped = defaultdict(list)
     unresolved = []
     for path in sorted_data:
@@ -355,6 +372,8 @@ def _group_data_inserts(sorted_data, custom_data_set, near_end_set, last_base,
             continue
         if path in near_end_set and last_base is not None:
             anchor = ("after", last_base)
+        elif path in near_start_set and first_base is not None:
+            anchor = ("before", first_base)
         else:
             anchor = get_anchor(
                 path, sorted_data, base_data_set, is_plugin=False,
@@ -457,9 +476,10 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
             all_data.append(p)
             all_data_set.add(p)
 
-    data_near_end, data_patterns = data_near_end_rules(rule_pack, all_data,
-                                                       mlox=mlox, order=order)
+    data_near_end, data_near_start, data_patterns = data_path_bias_rules(
+        rule_pack, all_data, mlox=mlox, order=order)
     near_end_set = set(data_near_end)
+    near_start_set = set(data_near_start)
     data_rules_blocks = expand_data_rule_blocks(data_patterns, all_data)
 
     report(0.55, "Sorting paths and plugins")
@@ -470,6 +490,7 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         replace_map,
         data_rules_blocks,
         data_near_end,
+        data_near_start,
     )
     sorted_plugins, errors = _plugin_sort_leg(
         rule_pack, base_plugins_list, custom_plugins_list, yml_index,
@@ -488,13 +509,15 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     # everything that will be absent. Taking them from sorted_* would pick a
     # relocated entry that sits mid-file in the real config.
     last_base = tail_anchor(base_data_list, base_data_set, data_absent)
+    first_base = head_anchor(base_data_list, base_data_set, data_absent)
     last_plugin = tail_anchor(
         base_plugins_list, base_plugins_set, plugin_absent, lower=True
     )
 
     grouped_data, unresolved_data = _group_data_inserts(
         sorted_data, custom_data_set, near_end_set, last_base,
-        base_data_set, data_forced, data_absent, replace_map)
+        base_data_set, data_forced, data_absent, replace_map,
+        near_start_set, first_base)
     grouped_plugins, unresolved_plugins = _group_plugin_inserts(
         sorted_plugins, custom_plugins_set, base_content_lower,
         base_plugins_set, plugin_forced, plugin_absent, replace_map)

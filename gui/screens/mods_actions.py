@@ -2,6 +2,7 @@
 from functools import partial
 import os
 import subprocess
+import threading
 
 import gi
 
@@ -108,14 +109,23 @@ class ModsActions:
                 None if exists else "Folder does not exist on disk",
             )
             if key in ("base_paths", "custom_paths"):
-                entry, reason = self._browser_entry(rows[0], key)
+                entry, reason = self._browser_entry_cached(rows[0], key)
                 url = entry.get("url") if entry else ""
+                # A cold session cache is no verdict (brief 01): the item
+                # stays clickable and the click queries in a worker.
+                cold = entry is None and not reason
                 menu.append(Gtk.SeparatorMenuItem())
                 item(
                     "Open in Browser",
-                    lambda: self.open_in_browser(url),
-                    bool(url),
-                    None if url else (reason or "No browser url is known for this mod"),
+                    lambda: self.browse_mod(rows[0], key),
+                    bool(url) or cold,
+                    None if url else (
+                        reason or (
+                            "Reads the installed-mods cache in the background, "
+                            "then opens the page"
+                            if cold else "No browser url is known for this mod"
+                        )
+                    ),
                 )
         else:
             item("Nothing under the cursor", lambda: None, False)
@@ -273,13 +283,11 @@ class ModsActions:
         except GLib.Error as exc:
             self.app.say("Could not open folder: %s" % exc.message)
 
-    def _browser_entry(self, row, key):
-        """(entry, reason) for the mod under this row, from the cache-query index.
+    def _browser_target(self, row, key):
+        """(pack, root, path, reason) for the browser item, cache-independent.
 
-        Identity/display come from umo_mods (keyed by name); matching to the row
-        is by the mod folder (dir). base_paths matches the active pack's .mods,
-        custom_paths matches custom.mods. A query failure or an unmatched folder
-        yields no entry and a reason for the disabled item's tooltip.
+        A non-empty reason is structural: only mod folders open in the
+        browser, and the row must carry a known folder.
         """
         if key == "custom_paths":
             pack = "custom"
@@ -290,15 +298,20 @@ class ModsActions:
                 self.app.mods_dir or "", pack
             )
         else:
-            return None, "Only mod folders open in the browser"
+            return None, None, None, "Only mod folders open in the browser"
         path = self._row_path(row)
         if not path:
-            return None, "No folder is known for this entry"
-        tools = getattr(self.app, "tools", None)
-        try:
-            index = umo_mods.query(tools.get("umo") if tools else "", pack)
-        except RuntimeError as exc:
-            return None, str(exc)
+            return None, None, None, "No folder is known for this entry"
+        return pack, root, path, ""
+
+    def _browser_match(self, index, path, root):
+        """Match the row's folder chain against one cache index.
+
+        A None index is the cold-cache loading state: no entry and no reason
+        yet, the caller resolves it in a worker (brief 01).
+        """
+        if index is None:
+            return None, ""
         if index.get("empty_cache"):
             return None, "cache empty, run umo sync"
         if not index["by_dir"]:
@@ -310,6 +323,68 @@ class ModsActions:
                 if entry:
                     return entry, ""
         return None, "This folder is not a cached mod of the list"
+
+    def _browser_entry(self, row, key):
+        """(entry, reason) for the mod under this row, from the cache-query index.
+
+        Identity/display come from umo_mods (keyed by name); matching to the row
+        is by the mod folder (dir). base_paths matches the active pack's .mods,
+        custom_paths matches custom.mods. A query failure or an unmatched folder
+        yields no entry and a reason for the disabled item's tooltip.
+
+        Runs query(): background workers only (brief 01). The context menu
+        reads the session cache via _browser_entry_cached instead.
+        """
+        pack, root, path, reason = self._browser_target(row, key)
+        if reason:
+            return None, reason
+        tools = getattr(self.app, "tools", None)
+        try:
+            index = umo_mods.query(tools.get("umo") if tools else "", pack)
+        except RuntimeError as exc:
+            return None, str(exc)
+        return self._browser_match(index, path, root)
+
+    def _browser_entry_cached(self, row, key):
+        """Menu-time variant: the session cache only, never launches umo."""
+        pack, root, path, reason = self._browser_target(row, key)
+        if reason:
+            return None, reason
+        return self._browser_match(umo_mods.cached(pack), path, root)
+
+    def browse_mod(self, row, key):
+        """Open in Browser: the cache query runs in a worker (brief 01).
+
+        app.umo_query carries the request note on the statusbar/header; the
+        page opens on resolution, a failure or a missing url reports its
+        reason on the status line.
+        """
+        pack, root, path, reason = self._browser_target(row, key)
+        if reason:
+            self.app.say(reason)
+            return
+        tools = getattr(self.app, "tools", None)
+        binary = tools.get("umo") if tools else ""
+
+        def work():
+            try:
+                index = self.app.umo_query(binary, pack)
+            except RuntimeError as exc:
+                GLib.idle_add(self.app.say, str(exc))
+                return
+            entry, reason = self._browser_match(index, path, root)
+            url = entry.get("url") if entry else ""
+
+            def finish():
+                if url:
+                    self.open_in_browser(url)
+                else:
+                    self.app.say(reason or "No browser url is known for this mod")
+                return False
+
+            GLib.idle_add(finish)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def open_in_browser(self, url):
         """Open the mod's page via gtk_show_uri, falling back to the host shim."""

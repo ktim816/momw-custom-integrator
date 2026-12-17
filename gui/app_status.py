@@ -135,11 +135,12 @@ class AppStatus:
 
         The observer marks ONLY the actual run (extraction included): a
         session-cache answer launches nothing and stays silent (owner 12-16).
-        Synchronous UI-thread reads (dialog builders, Open in Browser) stay
-        direct: they cannot render a note while blocking. The note renders
-        only while no foreground job, catalog or engine probe owns the
-        surfaces (the same guard as the flag-catalog fetch). The header
-        spinner rides the busy() owner counting, which never gates is_busy().
+        Every caller runs this off the UI thread (brief 01): dialog builders
+        open on umo_mods.cached() and overlay names on resolution, Open in
+        Browser queries in a worker. The note renders only while no
+        foreground job, catalog or engine probe owns the surfaces (the same
+        guard as the flag-catalog fetch). The header spinner rides the busy()
+        owner counting, which never gates is_busy().
         """
         from momw_integrator import umo_mods
 

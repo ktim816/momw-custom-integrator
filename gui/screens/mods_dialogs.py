@@ -3,13 +3,14 @@
 import os
 import re
 import textwrap
+import threading
 
 import gi
 
 gi.require_version("Pango", "1.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("PangoCairo", "1.0")
-from gi.repository import Gtk
+from gi.repository import GLib, Gtk
 
 from gui.icons import decorate_dialog
 from gui.screens.packs import source_name
@@ -138,10 +139,12 @@ class UmoRemoveDialog(Gtk.Dialog):
     Same fixed footprint as RebuildPromptDialog. Every target is listed,
     never "and N more"; the body scrolls so a long list cannot inflate the
     window. Cancel is the default response, so Escape or a stray Enter
-    never deletes anything. All text is built once at open and never
-    changes while the window lives; the description states the deletion
-    conditionally ("When on, ..."), so an armed switch never reads as a
-    promise about the current toggle state.
+    never deletes anything. The description is built once at open and never
+    changes while the window lives; it states the deletion conditionally
+    ("When on, ..."), so an armed switch never reads as a promise about the
+    current toggle state. The mod NAMES open from the session cache (raw
+    folders until it warms) and overlay when a background query resolves —
+    the dialog never waits for umo (brief 01).
     """
 
     def __init__(self, app, targets):
@@ -220,7 +223,14 @@ class UmoRemoveDialog(Gtk.Dialog):
         self._app.settings.save()
 
     def _build_text(self):
-        """One-shot text: nothing here reacts to the toggle afterwards."""
+        """One-shot description; the name list overlays on cache resolution.
+
+        Display by the mod's name (brief 61); the umo remove call and the disk
+        deletion still use the folder. The session cache answers at once; a
+        cold custom index queries in a worker (brief 01) and repaints the
+        names, never blocking the confirmation. An unreadable cache keeps the
+        folder names.
+        """
         desc = (
             "When on, the mod folder and its downloaded archive go to the "
             "trash after umo removes the mod. Recoverable until the trash "
@@ -229,16 +239,31 @@ class UmoRemoveDialog(Gtk.Dialog):
         if not self._cache_dir:
             desc += "\nNo MOMW Cache set: the cached archive stays."
         self.delete_desc.set_text(desc)
-        # Display by the mod's name (brief 61); the umo remove call and the disk
-        # deletion still use the folder. Best-effort: an unreadable cache falls
-        # back to the folder name, never blocking the confirmation.
-        name_of = {}
+        self._refresh_names()
         tools = getattr(self._app, "tools", None)
-        try:
-            index = umo_mods.query(tools.get("umo") if tools else "", "custom")
-            name_of = {d: e["name"] for d, e in index["by_dir"].items()}
-        except RuntimeError:
-            name_of = {}
+        binary = tools.get("umo") if tools else None
+        if not binary or umo_mods.cached("custom") is not None:
+            return
+        self._alive = True
+        self.connect("destroy", lambda *_: setattr(self, "_alive", False))
+
+        def work():
+            try:
+                self._app.umo_query(binary, "custom")
+            except RuntimeError:
+                pass
+            GLib.idle_add(done)
+
+        def done():
+            if self._alive:
+                self._refresh_names()
+            return False
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _refresh_names(self):
+        index = umo_mods.cached("custom") or {}
+        name_of = {d: e["name"] for d, e in (index.get("by_dir") or {}).items()}
         names = "\n".join(name_of.get(name, name) for name, _path in self._targets)
         self._body.set_text(
             "umo will remove the mods below from the custom modlist.\n"
@@ -430,25 +455,23 @@ class MergeDialog(Gtk.Dialog):
         replaced_total = 0
 
         # Cache indexes for the Entry name overlay (owner 12-13): custom mods
-        # and the active pack. A failed query leaves raw folder names.
+        # and the active pack. The dialog opens on the session cache — raw
+        # folder names are the loading state; a cold index resolves in a
+        # worker and repaints the rows in place (brief 01: no UI-thread query).
         tools = getattr(app, "tools", None)
-
-        def _idx(pack):
-            if tools is None:
-                return {}
-            try:
-                return umo_mods.query(tools.get("umo"), pack)
-            except RuntimeError:
-                return {}
-
-        custom_idx = _idx("custom")
-        pack_idx = _idx(app.current_list())
+        pack_name = app.current_list()
+        self._indexes = {
+            "custom": umo_mods.cached("custom") or {},
+            "pack": umo_mods.cached(pack_name) or {},
+        }
 
         trees = {}
-        for title, sim, base, off, is_path in (
+        stores = {}
+        tabs = (
             ("Paths", result.sim_data, result.base_data_raw, off_d, True),
             ("Plugins", result.sim_plugins, result.base_plugins, off_p, False),
-        ):
+        )
+        for title, _sim, _base, _off, _is_path in tabs:
             store = Gtk.ListStore(str, str, str, str, str)
             tree = Gtk.TreeView(model=store)
             trees[title] = tree
@@ -476,37 +499,42 @@ class MergeDialog(Gtk.Dialog):
             nc.set_resizable(True)
             tree.append_column(nc)
 
+            stores[title] = store
+            nb.append_page(scrolled(tree), Gtk.Label(label=title))
+
+        def display(value, is_path):
+            if not is_path:
+                return value
+            text = short_path(value, app.root_dir)
+            # INSERT already says this is a custom mod, so the marker prefix
+            # carries no information here and only eats column width.
+            marker = "custom/umo/"
+            custom = text.startswith(marker)
+            if custom:
+                text = text[len(marker) :]
+            # Same display names as the step-3 tables (owner 12-13): the
+            # cache mod name and the download_info child file_name replace
+            # the raw folder components, and the base category level is
+            # dropped (step 3 never shows it). The TOML tab stays verbatim.
+            parts = text.split("/")
+            idx = self._indexes["custom" if custom else "pack"]
+            if not custom:
+                by_dir = idx.get("by_dir") or {}
+                # A leading component that is not a cached mod folder is the
+                # category; drop it. A mod directly under the root keeps it.
+                if len(parts) > 1 and parts[0] not in by_dir:
+                    parts = parts[1:]
+            return "/".join(umo_mods.display_parts(parts, 0, idx))
+
+        def rows_for(sim, base, off, is_path):
             base_set = set(base)
             insert_bg = C["row_ok"]
-
-            def display(value):
-                if not is_path:
-                    return value
-                text = short_path(value, app.root_dir)
-                # INSERT already says this is a custom mod, so the marker prefix
-                # carries no information here and only eats column width.
-                marker = "custom/umo/"
-                custom = text.startswith(marker)
-                if custom:
-                    text = text[len(marker) :]
-                # Same display names as the step-3 tables (owner 12-13): the
-                # cache mod name and the download_info child file_name replace
-                # the raw folder components, and the base category level is
-                # dropped (step 3 never shows it). The TOML tab stays verbatim.
-                parts = text.split("/")
-                idx = custom_idx if custom else pack_idx
-                if not custom:
-                    by_dir = idx.get("by_dir") or {}
-                    # A leading component that is not a cached mod folder is the
-                    # category; drop it. A mod directly under the root keeps it.
-                    if len(parts) > 1 and parts[0] not in by_dir:
-                        parts = parts[1:]
-                return "/".join(umo_mods.display_parts(parts, 0, idx))
-
+            rows = []
+            off_total = replaced_total = 0
             n = 0
             for item in sim:
                 n += 1
-                shown = display(item)
+                shown = display(item, is_path)
                 if is_path:
                     rel = os.path.relpath(item, app.root_dir) if app.root_dir else item
                     hit = (
@@ -524,9 +552,9 @@ class MergeDialog(Gtk.Dialog):
                     tag, fg, bg = "REPLACED", C["info"], C["row_info"]
                     other = replaces[item]
                     if isinstance(other, (list, tuple, set)):
-                        others = [display(o) for o in other]
+                        others = [display(o, is_path) for o in other]
                     else:
-                        others = [display(other)]
+                        others = [display(other, is_path)]
                     # The map may be keyed either way round; whichever side is a
                     # base path is the original that gets struck through.
                     if item in base_set:
@@ -545,25 +573,51 @@ class MergeDialog(Gtk.Dialog):
                 else:
                     tag, fg, bg = "INSERT", C["ok"], insert_bg
                     entry = shown
-                store.append([str(n), tag, entry, fg, bg])
-            nb.append_page(scrolled(tree), Gtk.Label(label=title))
+                rows.append([str(n), tag, entry, fg, bg])
+            return rows, off_total, replaced_total
 
-        notes = []
-        if off_total:
-            notes.append(
-                plural(off_total, "entry", "entries") + " marked OFF: switched "
-                "off in the tracked custom lists or by removeData/removeContent "
-                "in the customization file, so momw-configurator leaves them "
-                "out of the config."
-            )
-        if replaced_total:
-            notes.append(
-                "REPLACED rows: %d. The original path is struck through above "
-                "the path that takes its place." % replaced_total
-            )
-        if notes:
-            summary_note.set_text(" ".join(notes))
-            summary_note.show()
+        def repaint(update):
+            """Fill the tables, or update them in place once names resolve.
+
+            Row order and count never change (the sim lists are fixed), so an
+            overlay keeps the selection and scroll position.
+            """
+            off_total = replaced_total = 0
+            for title, sim, base, off, is_path in tabs:
+                rows, o, r = rows_for(sim, base, off, is_path)
+                off_total += o
+                replaced_total += r
+                store = stores[title]
+                if not update:
+                    for row in rows:
+                        store.append(row)
+                    continue
+                it = store.get_iter_first()
+                for row in rows:
+                    for col, value in enumerate(row):
+                        store.set_value(it, col, value)
+                    it = store.iter_next(it)
+            notes = []
+            if off_total:
+                notes.append(
+                    plural(off_total, "entry", "entries") + " marked OFF: switched "
+                    "off in the tracked custom lists or by removeData/removeContent "
+                    "in the customization file, so momw-configurator leaves them "
+                    "out of the config."
+                )
+            if replaced_total:
+                notes.append(
+                    "REPLACED rows: %d. The original path is struck through above "
+                    "the path that takes its place." % replaced_total
+                )
+            if notes:
+                summary_note.set_text(" ".join(notes))
+                summary_note.show()
+            else:
+                summary_note.hide()
+
+        self._repaint = repaint
+        repaint(False)
 
         if not result.errors:
             nb.append_page(TomlPreview(app, result), Gtk.Label(label="TOML"))
@@ -579,6 +633,38 @@ class MergeDialog(Gtk.Dialog):
         self.notebook = nb
         decorate_dialog(self)
         self.show_all()
+        # Cold indexes resolve off the UI thread (brief 01); the observer leg
+        # (app.umo_query) carries the request note on the statusbar/header.
+        self._alive = True
+        self.connect("destroy", lambda *_: setattr(self, "_alive", False))
+        binary = tools.get("umo") if tools else None
+        if binary:
+            for slot, pack in (("custom", "custom"), ("pack", pack_name)):
+                if umo_mods.cached(pack) is None:
+                    self._resolve_names(slot, pack, binary)
+
+    def _resolve_names(self, slot, pack, binary):
+        """Warm one pack index in a worker; repaint the tables on resolution.
+
+        A failed query keeps the raw folder names (the previous behavior of a
+        failed synchronous read); a destroyed dialog ignores the answer.
+        """
+        def work():
+            try:
+                self.app.umo_query(binary, pack)
+            except RuntimeError:
+                pass
+            GLib.idle_add(done)
+
+        def done():
+            if self._alive:
+                idx = umo_mods.cached(pack)
+                if idx is not None:
+                    self._indexes[slot] = idx
+                    self._repaint(True)
+            return False
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _problems_nav(self, nb, trees, problems):
         """Problems tab as a navigator: activating a row jumps to the row it names.

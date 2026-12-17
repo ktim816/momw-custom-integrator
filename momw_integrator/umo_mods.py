@@ -40,10 +40,26 @@ from collections import Counter
 from . import sandbox
 
 _SESSION = {}
-# One query/extraction at a time: a concurrent caller waits for the in-flight
-# answer instead of launching a duplicate umo process (or a duplicate
-# extraction). Reentrant: query() holds it across extracted_binary().
-_LOCK = threading.RLock()
+# Per-pack query locks (brief 01): a slow query of pack A never delays pack B.
+# Concurrent callers of the SAME pack wait for the in-flight answer instead of
+# launching a duplicate umo process. The guard only creates locks and bumps
+# generations; it is never held across a subprocess or a file read.
+_PACK_LOCKS = {}
+_LOCKS_GUARD = threading.Lock()
+# invalidate() bumps a pack's generation instead of waiting for its lock, so
+# the UI thread never blocks; an in-flight query of a stale generation returns
+# its answer but never stores it (the cache lives exactly until invalidate).
+_GEN = {}
+# Extraction stays single-flight GLOBALLY: one AppImage tree at a time.
+_EXTRACT_LOCK = threading.Lock()
+
+
+def _pack_lock(pack):
+    with _LOCKS_GUARD:
+        lock = _PACK_LOCKS.get(pack)
+        if lock is None:
+            lock = _PACK_LOCKS[pack] = threading.Lock()
+        return lock
 
 # Owner-mandated projection inventory (brief 61 rework 12-13). The gate asserts
 # parse_mods keeps exactly these fields and no others (no dead upstream data).
@@ -167,7 +183,8 @@ def _prune_extracted(parent, keep):
     """Drop sibling extraction trees whose source binary is gone (owner 12-15).
 
     A tree without a readable stamp never completed (a crashed extraction),
-    so it is safe to drop too. Runs under _LOCK: no sibling is mid-extraction.
+    so it is safe to drop too. Runs under _EXTRACT_LOCK: no sibling is
+    mid-extraction.
     """
     try:
         entries = list(parent.iterdir())
@@ -199,7 +216,7 @@ def extracted_binary(binary):
     """
     from . import config
 
-    with _LOCK:
+    with _EXTRACT_LOCK:
         try:
             with open(binary, "rb") as fh:
                 head = fh.read(16)
@@ -283,8 +300,9 @@ def query(binary, pack, force=False, observer=None):
     force) runs `umo cache query momw <pack>.mods` once, from the extracted
     AppImage tree when available, and persists the projected result. The disk
     cache lives until invalidate() (Update / Update custom mods / Remove).
-    Concurrent callers wait for the in-flight query instead of launching a
-    second process. A null/empty body (list not synced) is the NAMED state
+    Concurrent callers of the SAME pack wait for the in-flight query instead
+    of launching a second process; other packs query in parallel (brief 01).
+    A null/empty body (list not synced) is the NAMED state
     empty_cache ("cache empty, run umo sync"), not a silent empty index.
     Failures raise RuntimeError with the short reason.
 
@@ -292,7 +310,7 @@ def query(binary, pack, force=False, observer=None):
     included), never a cache answer: the GUI indicator shows real work, not
     warm reads (owner 12-16).
     """
-    with _LOCK:
+    with _pack_lock(pack):
         if not force and pack in _SESSION:
             return _SESSION[pack]
         if not force:
@@ -302,6 +320,8 @@ def query(binary, pack, force=False, observer=None):
                 return disk
         if not binary:
             raise RuntimeError("umo binary is not resolved from the tools pack")
+        with _LOCKS_GUARD:
+            gen = _GEN.get(pack, 0)
         if observer:
             observer(pack, True)
         try:
@@ -324,8 +344,12 @@ def query(binary, pack, force=False, observer=None):
             else:
                 result = build_index(parse_mods(body))
                 result["empty_cache"] = False
-            _SESSION[pack] = result
-            _save_disk(pack, result)
+            with _LOCKS_GUARD:
+                # An invalidate() during the run dropped the cache: the answer
+                # still serves this one caller, but never resurrects the cache.
+                if _GEN.get(pack, 0) == gen:
+                    _SESSION[pack] = result
+                    _save_disk(pack, result)
             return result
         finally:
             if observer:
@@ -338,13 +362,18 @@ def invalidate(pack):
     Called after a mutation of the modlist — Update, Update custom mods,
     Remove with umo (owner 12-16) — so no reader keeps serving entries the
     list no longer contains. The cache lives exactly until then.
+
+    Non-blocking (brief 01): never waits for an in-flight query of the pack.
+    The generation bump makes that query's result unstorable, so the drop
+    cannot be undone by a run that started before the mutation.
     """
-    with _LOCK:
+    with _LOCKS_GUARD:
+        _GEN[pack] = _GEN.get(pack, 0) + 1
         _SESSION.pop(pack, None)
-        try:
-            _disk_path(pack).unlink()
-        except OSError:
-            pass
+    try:
+        _disk_path(pack).unlink()
+    except OSError:
+        pass
 
 
 def cached(pack):

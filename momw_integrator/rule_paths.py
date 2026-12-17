@@ -39,12 +39,16 @@ LEGACY_DATA_MAP = {"mlox_data_path_rules.txt": DATA_FALLBACK_NAME}
 _MIGRATED = set()
 
 
-def mlox_dir():
-    return Path(Settings()["mlox_dir"] or config.MLOX_DIR)
+def mlox_dir(settings=None):
+    if settings is None:
+        settings = Settings()
+    return Path(settings["mlox_dir"] or config.MLOX_DIR)
 
 
-def order_dir():
-    return Path(Settings()["order_dir"] or config.ORDER_DIR)
+def order_dir(settings=None):
+    if settings is None:
+        settings = Settings()
+    return Path(settings["order_dir"] or config.ORDER_DIR)
 
 
 def is_data_name(name):
@@ -116,21 +120,21 @@ def _ordered(found, saved, defaults):
     return out
 
 
-def ordered_names(mlox=None, pack=None):
+def ordered_names(mlox=None, pack=None, order=None):
     found = discover(mlox, pack)
     shared_found = [n for n in found if n in SHARED_RULE_NAMES]
     individual = [n for n in found if n not in SHARED_RULE_NAMES]
     shared = _ordered(
         shared_found,
-        order_store.read_pack_order(plugin_order_file(), order_store.SHARED_KEY),
+        order_store.read_pack_order(plugin_order_file(order), order_store.SHARED_KEY),
         SHARED_RULE_NAMES,
     )
-    saved = order_store.read_pack_order(plugin_order_file(), pack) if pack else []
+    saved = order_store.read_pack_order(plugin_order_file(order), pack) if pack else []
     return shared + _ordered(individual, saved, (MY_RULES_NAME,))
 
 
-def ordered_data_names(mlox=None, pack=None):
-    saved = order_store.read_pack_order(data_rules_file(), pack) if pack else []
+def ordered_data_names(mlox=None, pack=None, order=None):
+    saved = order_store.read_pack_order(data_rules_file(order), pack) if pack else []
     return _ordered(discover_data(mlox, pack), saved, DATA_DEFAULT_ORDER)
 
 
@@ -144,10 +148,10 @@ def plugin_rule_files(mlox=None, pack=None):
     ]
 
 
-def data_path_rule_files(mlox=None, pack=None):
+def data_path_rule_files(mlox=None, pack=None, order=None):
     directory = Path(mlox) if mlox else mlox_dir()
     target = directory / pack if pack else directory
-    return [target / n for n in ordered_data_names(directory, pack)]
+    return [target / n for n in ordered_data_names(directory, pack, order)]
 
 
 def my_rules_file(mlox=None, pack=None):

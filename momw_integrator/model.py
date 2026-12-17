@@ -5,12 +5,15 @@ import os
 from . import baseline, base_remap, blacklist, replacements
 
 
-def base_paths_for(packs, mods_dir, name, cfg_data, cfg_content):
-    """Root and base lists for one pack: baseline first, cfg prefix fallback."""
+def base_paths_for(packs, mods_dir, name, cfg_data, cfg_content, site=None):
+    """Root and base lists for one pack: baseline first, cfg prefix fallback.
+
+    site, when given, is the caller's resolved active site (brief 09).
+    """
     ml = next((m for m in packs if m.name == name), None)
     root_dir = ml.root if ml and ml.root else (
         os.path.join(mods_dir, name) if mods_dir and name else "")
-    snap = baseline.load(name)
+    snap = baseline.load(name, site)
     if not (root_dir and os.path.isdir(root_dir)):
         # Pack not on disk: empty base, no rules. Installed-ness is disk data,
         # never catalog membership: an empty site cache must not strip the base

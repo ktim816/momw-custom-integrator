@@ -184,15 +184,18 @@ def discard_partial(path):
         pass
 
 
-def current_base():
+def current_base(settings=None):
     """The one source switch: settings use_beta_site drives every default base.
 
     Read fresh from settings.json so a toggle applies without a restart; the
-    GUI saves the key before anything re-reads the catalog.
+    GUI saves the key before anything re-reads the catalog. settings, when
+    given, is the caller's single per-run read (brief 09).
     """
     from .settings import Settings
 
-    return BETA if Settings()["use_beta_site"] else BASE
+    if settings is None:
+        settings = Settings()
+    return BETA if settings["use_beta_site"] else BASE
 
 
 def _base(base):
@@ -203,9 +206,9 @@ def branch_of(base=None):
     return "beta" if _base(base) == BETA else "master"
 
 
-def site_mode():
+def site_mode(settings=None):
     """Which source is active. Informational: the pair rule is the same on both."""
-    return "beta" if current_base() == BETA else "release"
+    return "beta" if current_base(settings) == BETA else "release"
 
 
 def site_base(base=None):

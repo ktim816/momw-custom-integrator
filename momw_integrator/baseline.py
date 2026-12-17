@@ -89,13 +89,14 @@ def capture(pack, mods_dir, cfg_path=None):
     return payload
 
 
-def load(pack):
+def load(pack, site=None):
     """Return the ACTIVE site's snapshot for the pack, or None when missing.
 
     Never falls back to another site or to a legacy unscoped file: absence owes
     a re-capture on this site, so a legacy baseline cannot falsely clear debt.
+    site, when given, is the caller's resolved active site (brief 09).
     """
-    return _read(_file(pack))
+    return _read(_file(pack, site))
 
 
 def exists(pack):

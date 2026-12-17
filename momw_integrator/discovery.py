@@ -106,7 +106,7 @@ def guess_mwmods(cfg_data):
     return None
 
 
-def discover_lists(cfg_data, mods_dir="", extra_names=()):
+def discover_lists(cfg_data, mods_dir="", extra_names=(), base=None):
     """Build cards from the given slugs; installed-ness comes from disk.
 
     extra_names are the site catalog slugs plus hand-added custom packs (dicts
@@ -121,7 +121,7 @@ def discover_lists(cfg_data, mods_dir="", extra_names=()):
     else:
         base = guess_mwmods(cfg_data)
 
-    catalog = momw_api.catalog() or {}
+    catalog = momw_api.catalog(base) or {}
     names = []
     extra_titles = {}
     for item in extra_names:
@@ -160,13 +160,13 @@ def mru_order(packs, last_built):
     )
 
 
-def apply_catalog(packs):
+def apply_catalog(packs, base=None):
     """Overlay cached API data onto discovered packs; installed/root stay local."""
     from . import momw_api
 
     applied = 0
     for ml in packs or []:
-        info = momw_api.info_for(ml.name)
+        info = momw_api.info_for(ml.name, base)
         if not info:
             continue
         for field, key in (
@@ -187,17 +187,21 @@ def apply_catalog(packs):
     return applied
 
 
-def packs_from_catalog(mods_dir, custom_packs):
-    """Build ModList objects for the cached site slugs plus hand-added packs."""
+def packs_from_catalog(mods_dir, custom_packs, base=None):
+    """Build ModList objects for the cached site slugs plus hand-added packs.
+
+    base, when given, is the caller's resolved site base (one settings read
+    per run, brief 09); without it momw_api resolves the active site itself.
+    """
     from . import momw_api
 
-    names = sorted(momw_api.catalog() or {})
+    names = sorted(momw_api.catalog(base) or {})
     for extra in custom_packs:
         name = extra.get("name") if isinstance(extra, dict) else str(extra)
         if name and name not in names:
             names.append(extra)
-    packs = discover_lists((), mods_dir, names)
-    apply_catalog(packs)
+    packs = discover_lists((), mods_dir, names, base=base)
+    apply_catalog(packs, base)
     return packs
 
 

@@ -174,7 +174,7 @@ class MloxRepo:
 
 
 def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
-                     mlox=None):
+                     mlox=None, order=None):
     """Create the temp cwd with the input list and the copied mlox repository.
 
     Returns an MloxRepo; the caller owns cleanup(). Reads create nothing in the
@@ -215,7 +215,7 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
     # Individual pack files, reversed dialog order -> mlox first-wins preserves
     # the dialog's "later overrides". [NearEnd] stays as the standard bias.
     individual = [
-        n for n in rule_paths.ordered_names(directory, rule_pack)
+        n for n in rule_paths.ordered_names(directory, rule_pack, order)
         if n not in rule_paths.SHARED_RULE_NAMES
     ]
     chunks = [
@@ -324,7 +324,8 @@ def mlox_order(repo):
     return [repo.reverse.get(n.lower(), n) for n in mapped]
 
 
-def plugin_sort(rule_pack, base_plugins, custom_plugins, yml_index, mlox=None):
+def plugin_sort(rule_pack, base_plugins, custom_plugins, yml_index, mlox=None,
+                order=None):
     """Sort plugins through the mlox CLI; return the order in original names.
 
     Builds the temp repository (individual [NearEnd] kept as the standard
@@ -333,7 +334,7 @@ def plugin_sort(rule_pack, base_plugins, custom_plugins, yml_index, mlox=None):
     always cleaned up.
     """
     repo = build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
-                            mlox=mlox)
+                            mlox=mlox, order=order)
     try:
         sorted_plugins = mlox_order(repo)
     finally:

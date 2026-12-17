@@ -15,7 +15,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from . import baseline as baseline_store
-from . import discovery, model, mlox_sort, rule_paths, run_log
+from . import discovery, model, mlox_sort, momw_api, rule_paths, run_log
 from .anchors import get_anchor
 from .config import OPENMW_CFG_PATH
 from .custom_scan import scan_incremental
@@ -24,6 +24,7 @@ from .customizations import (
     customizations,
     load_replace_map,
     read_toml,
+    read_toml_text,
 )
 from .mlox_rules import (
     expand_data_near_end,
@@ -64,11 +65,17 @@ class SortResult:
     list_name: str = ""
 
 
-def active_pack(cfg_data):
-    """Return (pack_name, mods_dir, pack_root) for the list being customized."""
-    settings = Settings()
+def active_pack(cfg_data, settings=None, doc=None):
+    """Return (pack_name, mods_dir, pack_root) for the list being customized.
+
+    settings/doc, when given, are the caller's single per-run read of
+    settings.json and the TOML; without them each call reads fresh.
+    """
+    if settings is None:
+        settings = Settings()
+    if doc is None:
+        doc, _err = read_toml()
     name = ""
-    doc, _err = read_toml()
     for c in customizations(doc):
         if c.get("listName"):
             name = c["listName"]
@@ -80,14 +87,20 @@ def active_pack(cfg_data):
     return name, mods_dir, root
 
 
-def collect_lists(state=None, progress=None):
+def collect_lists(state=None, progress=None, cfg=None, settings=None, doc=None):
     """Base skeleton from the baseline snapshot; custom lists from an
-    incremental scan plus the persisted enable/disable state."""
-    cfg_data, cfg_content = read_cfg(OPENMW_CFG_PATH)
-    name, mods_dir, root = active_pack(cfg_data)
+    incremental scan plus the persisted enable/disable state.
+
+    cfg/settings/doc, when given, are the caller's single per-run reads;
+    without them this call reads fresh (direct GUI/gate callers).
+    """
+    cfg_data, cfg_content = cfg if cfg is not None else read_cfg(OPENMW_CFG_PATH)
+    if settings is None:
+        settings = Settings()
+    name, mods_dir, root = active_pack(cfg_data, settings, doc)
     # Resolve the base by the SELECTED list - the same source the writer uses for
     # list_name. The first TOML block's pack must not leak into another's sort.
-    name = target_list() or name
+    name = target_list(settings) or name
     root = os.path.join(mods_dir, name) if mods_dir else root
     state = state if state is not None else CustomState()
     state.set_active_pack(name)
@@ -107,9 +120,11 @@ def collect_lists(state=None, progress=None):
         state.cache = cache
     state.flush()
 
-    packs = discovery.packs_from_catalog(mods_dir, Settings().custom_packs())
+    packs = discovery.packs_from_catalog(mods_dir, settings.custom_packs(),
+                                         base=momw_api.current_base(settings))
     root, _snap, base_paths, base_content = model.base_paths_for(
-        packs, mods_dir, name, cfg_data, cfg_content
+        packs, mods_dir, name, cfg_data, cfg_content,
+        site=momw_api.site_mode(settings),
     )
 
     mods_prefix = (mods_dir + os.sep) if mods_dir else None
@@ -144,23 +159,17 @@ def collect_lists(state=None, progress=None):
     return base_plugins, base_paths, custom_plugins, custom_paths, base_content
 
 
-def target_list():
+def target_list(settings=None):
     """The list the app intends to configure, from the persisted selection.
 
     active_pack() describes whichever pack the current cfg happens to contain. The
     configurator is invoked for the selected list, so the TOML block must be that
     list's, otherwise a switch writes one pack's rules into another's block.
+    settings, when given, is the caller's single per-run read of settings.json.
     """
-    import json
-    from pathlib import Path
-
-    from .config import STATE_FILE
-
-    path = Path(STATE_FILE).parent / "settings.json"
-    try:
-        return json.loads(path.read_text("utf-8")).get("active_list") or ""
-    except (OSError, ValueError):
-        return ""
+    if settings is None:
+        settings = Settings()
+    return settings["active_list"] or ""
 
 
 def run(progress=None, state=None):
@@ -171,20 +180,31 @@ def run(progress=None, state=None):
             progress(fraction, label)
 
     report(0.03, "Reading lists")
+    # One read per run (brief 09): cfg, settings and TOML are loaded here and
+    # passed down. Nothing is cached between runs; a fresh run re-reads.
+    cfg_data, cfg_content = read_cfg(OPENMW_CFG_PATH)
+    settings = Settings()
+    toml_text, text_err = read_toml_text()
+    doc, _err = read_toml(toml_text)
     # Same single source as the writer: the selected list, cfg fallback only.
-    _cfg_data, _cfg_content = read_cfg(OPENMW_CFG_PATH)
-    rule_pack = target_list() or active_pack(_cfg_data)[0]
-    replace_map = load_replace_map(rule_pack)
+    rule_pack = target_list(settings) or active_pack(cfg_data, settings, doc)[0]
+    replace_map = load_replace_map(rule_pack, doc=doc)
     (base_plugins_list, base_data_raw, custom_plugins_list, custom_data_list,
-     base_content_raw) = collect_lists(state=state, progress=progress)
+     base_content_raw) = collect_lists(state=state, progress=progress,
+                                       cfg=(cfg_data, cfg_content),
+                                       settings=settings, doc=doc)
     return simulate_order(
         rule_pack, replace_map, base_plugins_list, base_data_raw,
         custom_plugins_list, custom_data_list, base_content_raw,
-        progress=progress,
+        progress=progress, cfg=(cfg_data, cfg_content),
+        settings=settings, doc=doc,
+        # A failed raw read stays None so build_toml's own read raises on an
+        # unreadable file exactly as it did before the single-read refactor.
+        toml_text=toml_text if text_err is None else None,
     )
 
 
-def data_near_end_rules(rule_pack, all_data):
+def data_near_end_rules(rule_pack, all_data, mlox=None, order=None):
     """The data-path [NearEnd] bias source (owner 12-16).
 
     [NearEnd] in every mlox_*.d.txt is a tail bias in the internal engine,
@@ -192,7 +212,8 @@ def data_near_end_rules(rule_pack, all_data):
     never relocated. Returns (data_near_end, data_patterns).
     """
     data_patterns, near_end_patterns = [], []
-    for file in rule_paths.data_path_rule_files(pack=rule_pack):
+    for file in rule_paths.data_path_rule_files(mlox=mlox, pack=rule_pack,
+                                                order=order):
         blocks, near = parse_data_path_order_blocks(file)
         data_patterns.extend(blocks)
         near_end_patterns.extend(near)
@@ -257,18 +278,30 @@ def _sim_tail_grouped(grouped, last_anchor, sim_base):
 
 def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
                    custom_plugins_list, custom_data_list, base_content_raw,
-                   progress=None):
+                   progress=None, cfg=None, settings=None, doc=None,
+                   toml_text=None):
     """The pure part of run(): sort, group inserts, build TOML, simulate.
 
     The caller supplies the lists, so the GUI preview runs the exact same
-    simulation the generator runs.
+    simulation the generator runs. cfg/settings/doc/toml_text, when given, are
+    the caller's single per-run reads; without them this call reads fresh.
     """
 
     def report(fraction, label):
         if progress:
             progress(fraction, label)
 
-    _cfg_data, _cfg_content = read_cfg(OPENMW_CFG_PATH)
+    cfg_data, _cfg_content = cfg if cfg is not None else read_cfg(OPENMW_CFG_PATH)
+    if settings is None:
+        settings = Settings()
+    if toml_text is None:
+        toml_text, text_err = read_toml_text()
+    else:
+        text_err = None
+    if doc is None:
+        doc, _err = read_toml(toml_text)
+    mlox = rule_paths.mlox_dir(settings)
+    order = rule_paths.order_dir(settings)
     base_plugins_set = {p.lower() for p in base_plugins_list}
     # The configurator's content list is the clean snapshot, not the reclassified
     # base_plugins_list: a custom mod sharing a base plugin's name does not remove
@@ -280,15 +313,16 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     custom_data_set = set(custom_data_list) - replaced_dests
 
     report(0.40, "Parsing rules")
-    yml_index = plugin_index(parse_plugin_order_yml(rule_paths.plugin_order_file()))
-    yaml_order = parse_data_rules_yaml(rule_paths.data_rules_file())
+    yml_index = plugin_index(parse_plugin_order_yml(rule_paths.plugin_order_file(order)))
+    yaml_order = parse_data_rules_yaml(rule_paths.data_rules_file(order))
 
     all_data = list(base_data_list)
     for p in sorted(custom_data_set):
         if p not in all_data:
             all_data.append(p)
 
-    data_near_end, data_patterns = data_near_end_rules(rule_pack, all_data)
+    data_near_end, data_patterns = data_near_end_rules(rule_pack, all_data,
+                                                       mlox=mlox, order=order)
     near_end_set = set(data_near_end)
     data_rules_blocks = expand_data_rule_blocks(data_patterns, all_data)
 
@@ -304,7 +338,8 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     errors = []
     try:
         sorted_plugins = mlox_sort.plugin_sort(
-            rule_pack, base_plugins_list, custom_plugins_list, yml_index
+            rule_pack, base_plugins_list, custom_plugins_list, yml_index,
+            mlox=mlox, order=order,
         )
     except (OSError, ValueError) as exc:
         # Keep a failed sort debuggable (owner 12-16): the dry-run still shows
@@ -329,12 +364,12 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     from .disabled import read_removed
 
     toml_path = getattr(config, "TOML_PATH", "") or ""
-    _pack_name, _mods_dir, pack_root = active_pack(_cfg_data)
+    pack_name, mods_dir, pack_root = active_pack(cfg_data, settings, doc)
     # Same override as collect_lists: the absence filters must relativize
     # against the SELECTED pack root, not the cfg pack's, when they disagree.
-    _pack_name = target_list() or _pack_name
-    pack_root = os.path.join(_mods_dir, _pack_name) if _mods_dir else pack_root
-    removed = read_removed(toml_path, _pack_name) if toml_path else None
+    pack_name = target_list(settings) or pack_name
+    pack_root = os.path.join(mods_dir, pack_name) if mods_dir else pack_root
+    removed = read_removed(toml_path, pack_name, doc=doc) if toml_path else None
     data_absent, plugin_absent = absent_predicates(removed, pack_root)
 
     # Tail anchors come from the base order as it stands in openmw.cfg, skipping
@@ -396,15 +431,13 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     report(0.85, "Building TOML")
     # Name the target block explicitly: with several lists in the file, guessing
     # from the first block would write one pack's inserts into another.
-    _cfg_data, _cfg_content = read_cfg(OPENMW_CFG_PATH)
-    _cfg_pack, _mods_dir, _root = active_pack(_cfg_data)
-    pack_name = target_list() or _cfg_pack
     if not pack_name:
         raise ValueError(
             "No pack selected: cannot write customizations without a list name"
         )
     toml = build_toml(grouped_data, grouped_plugins, unresolved,
-                      list_name=pack_name)
+                      list_name=pack_name,
+                      text=toml_text if text_err is None else None)
 
     report(0.93, "Simulating result")
     # The preview keeps removed entries visible so MergeDialog labels them OFF.

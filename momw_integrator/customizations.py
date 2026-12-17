@@ -7,13 +7,28 @@ from .config import TOML_PATH
 from .text import expand_home
 
 
-def read_toml():
-    """Return (document, error). Never raises."""
+def read_toml_text():
+    """Return (raw TOML text, error). Never raises; "" when absent/unreadable."""
     if not TOML_PATH.exists():
-        return {}, None
+        return "", None
     try:
-        with open(TOML_PATH, "rb") as f:
-            return tomllib.load(f), None
+        return TOML_PATH.read_text("utf-8"), None
+    except Exception as exc:
+        return "", str(exc)
+
+
+def read_toml(text=None):
+    """Return (document, error). Never raises.
+
+    text, when given, is the caller's already-read raw TOML, so one run reads
+    the file once and shares both the text (writer) and the document (readers).
+    """
+    if text is None:
+        text, err = read_toml_text()
+        if err:
+            return {}, err
+    try:
+        return tomllib.loads(text), None
     except Exception as exc:
         return {}, str(exc)
 
@@ -35,9 +50,13 @@ def collect_removes(doc, list_name=None):
     return rd, rc, rg, rf
 
 
-def load_replace_map(list_name):
-    """Map normalized dest path -> source name for one pack's block."""
-    doc, _err = read_toml()
+def load_replace_map(list_name, doc=None):
+    """Map normalized dest path -> source name for one pack's block.
+
+    doc, when given, is the caller's already-parsed TOML (one read per run).
+    """
+    if doc is None:
+        doc, _err = read_toml()
     replace_map = {}
     for c in customizations(doc):
         if c.get("listName") != list_name:

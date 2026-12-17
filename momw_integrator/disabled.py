@@ -62,22 +62,25 @@ class Removed:
         return bool(target) and target in self.plugins
 
 
-def read_removed(toml_path, list_name=None):
+def read_removed(toml_path, list_name=None, doc=None):
     """Removed sets from one pack's block; empty when it cannot be read.
 
     With list_name only that [[Customizations]] block is read, so another pack's
     removeData cannot mark this pack's paths absent. Without it, all blocks (legacy).
+    doc, when given, is the caller's already-parsed content of toml_path (one
+    read per run); an empty doc yields empty sets, exactly like a failed read.
     """
     data, plugins = set(), set()
-    path = Path(toml_path) if toml_path else None
-    if path is None or not path.is_file():
-        return Removed()
-    try:
-        with path.open("rb") as handle:
-            document = tomllib.load(handle)
-    except (OSError, tomllib.TOMLDecodeError, ValueError):
-        return Removed()
-    blocks = document.get("Customizations") or []
+    if doc is None:
+        path = Path(toml_path) if toml_path else None
+        if path is None or not path.is_file():
+            return Removed()
+        try:
+            with path.open("rb") as handle:
+                doc = tomllib.load(handle)
+        except (OSError, tomllib.TOMLDecodeError, ValueError):
+            return Removed()
+    blocks = doc.get("Customizations") or []
     if list_name:
         blocks = [
             b for b in blocks if isinstance(b, dict) and b.get("listName") == list_name

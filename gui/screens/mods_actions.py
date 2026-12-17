@@ -266,7 +266,7 @@ class ModsActions:
                 return
         try:
             subprocess.Popen(
-                ["xdg-open", folder],
+                sandbox.host_command(["xdg-open", folder]),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

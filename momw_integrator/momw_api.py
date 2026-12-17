@@ -60,120 +60,141 @@ string, flat map, rule-less, raw-rule or oid-less pair) stay readable and
 rebase once at equal (version, items) so the schema switches raise no
 phantom Update badge.
 
+Layers (brief 17): momw_api_parse (ApiError + pure parsers), momw_api_store
+(site/path constants, disk cache, force policy), momw_api_http (transport,
+abort, request budget), momw_api_gitlab (GraphQL/REST repository access).
+This module keeps the stateful core — stale policy, changelog cache and
+descent, stamps, catalog, CLI — and re-exports every moved name below.
+Facade assignments propagate to the owning layer, so the monkeypatch seam
+(momw_api.open_url = ..., momw_api._read_cache = ...) keeps working exactly
+as before the split.
+
 Stdlib only, no authentication.
 """
 
 import argparse
-import base64
-import contextlib
 import hashlib
-import html
-import json
-import re
-import socket
-import ssl
+import sys
 import threading
 import time
-import tomllib
+import types
 import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
-from .atomic import atomic_write_text
-from .config import STATE_FILE
-import gzip
+from . import momw_api_gitlab as _gitlab
+from . import momw_api_http as _http
+from . import momw_api_parse as _parse
+from . import momw_api_store as _store
 
-# Nothing refreshes on a timer: only Check for updates hits the network.
-CACHE_FOREVER = 10**9
+# The facade: every name the pre-split module defined, re-exported under its
+# original name so existing importers and attribute users work unchanged.
+from .momw_api_parse import ApiError as ApiError
+from .momw_api_parse import CHANGELOG_NAME as CHANGELOG_NAME
+from .momw_api_parse import _REQUIRED_OPENMW as _REQUIRED_OPENMW
+from .momw_api_parse import _LIST_CARD as _LIST_CARD
+from .momw_api_parse import _LIST_TITLE as _LIST_TITLE
+from .momw_api_parse import version_key as version_key
+from .momw_api_parse import parse_changelog as parse_changelog
+from .momw_api_parse import _text as _text
+from .momw_api_parse import _meta_from_body as _meta_from_body
+from .momw_api_parse import parse_required as parse_required
+from .momw_api_parse import changed as changed
 
-PROJECT = "modding-openmw/modding-openmw.com"
-PROJECT_ID = 33677697
-RAW = "https://gitlab.com/%s/-/raw" % PROJECT
-BASE = RAW + "/master"
-BETA = RAW + "/beta"
-TREE_API = "https://gitlab.com/api/v4/projects/%d/repository/tree" % PROJECT_ID
-# The card source (brief 59): the site index per source toggle.
-SITE_RELEASE = "https://modding-openmw.com"
-SITE_BETA = "https://beta.modding-openmw.com"
-LISTS_PAGE = "/lists/"
-DATA_DIR = "momw/momw/data_seeds/data"
-CHANGELOG_DIR = DATA_DIR + "/changelogs"
-VERSION_PATH = "momw/momw/templates/shared/_openmw_version.html"
-# rules_updater pulls the shared seed YAMLs from the Release data dir.
-GITLAB_DATA = BASE + "/" + DATA_DIR
+from .momw_api_store import CACHE_FOREVER as CACHE_FOREVER
+from .momw_api_store import PROJECT as PROJECT
+from .momw_api_store import PROJECT_ID as PROJECT_ID
+from .momw_api_store import RAW as RAW
+from .momw_api_store import BASE as BASE
+from .momw_api_store import BETA as BETA
+from .momw_api_store import TREE_API as TREE_API
+from .momw_api_store import SITE_RELEASE as SITE_RELEASE
+from .momw_api_store import SITE_BETA as SITE_BETA
+from .momw_api_store import LISTS_PAGE as LISTS_PAGE
+from .momw_api_store import DATA_DIR as DATA_DIR
+from .momw_api_store import CHANGELOG_DIR as CHANGELOG_DIR
+from .momw_api_store import VERSION_PATH as VERSION_PATH
+from .momw_api_store import GITLAB_DATA as GITLAB_DATA
+from .momw_api_store import CACHE_FILE as CACHE_FILE
+from .momw_api_store import TTL as TTL
+from .momw_api_store import SCHEMA as SCHEMA
+from .momw_api_store import current_base as current_base
+from .momw_api_store import _base as _base
+from .momw_api_store import branch_of as branch_of
+from .momw_api_store import site_mode as site_mode
+from .momw_api_store import site_base as site_base
+from .momw_api_store import raw_url as raw_url
+from .momw_api_store import _read_cache as _read_cache
+from .momw_api_store import _write_cache as _write_cache
+from .momw_api_store import _FORCE as _FORCE
+from .momw_api_store import _force_active as _force_active
+from .momw_api_store import forced as forced
+from .momw_api_store import _cache_fresh as _cache_fresh
 
-CACHE_FILE = STATE_FILE.parent / "momw_api.json"
-TTL = CACHE_FOREVER
-USER_AGENT = "momw-custom-integrator/1.0 (+https://gitlab.com/modding-openmw)"
+from .momw_api_http import USER_AGENT as USER_AGENT
+from .momw_api_http import brief_error as brief_error
+from .momw_api_http import CONNECT_DEADLINE_S as CONNECT_DEADLINE_S
+from .momw_api_http import open_url as open_url
+from .momw_api_http import _ABORT as _ABORT
+from .momw_api_http import _LIVE as _LIVE
+from .momw_api_http import _LIVE_LOCK as _LIVE_LOCK
+from .momw_api_http import abort_requests as abort_requests
+from .momw_api_http import reset_abort as reset_abort
+from .momw_api_http import MAX_BODY as MAX_BODY
+from .momw_api_http import read_body as read_body
+from .momw_api_http import _get as _get
+from .momw_api_http import _get_json as _get_json
+from .momw_api_http import _fetch_text as _fetch_text
+from .momw_api_http import COLD_BUDGET as COLD_BUDGET
+from .momw_api_http import WARM_BUDGET as WARM_BUDGET
+from .momw_api_http import _RUN as _RUN
+from .momw_api_http import _run as _run
+from .momw_api_http import _enter_transport as _enter_transport
+from .momw_api_http import degraded_fallback as degraded_fallback
+from .momw_api_http import transport_requests as transport_requests
+from .momw_api_http import _degrade as _degrade
 
-# Bump when the cached parse shape changes: entries without this key (or with
-# an older one) are stale, refetched once and rewritten small. The cache holds
-# the parse result, never a page body. Schema 6 (brief 59): cards come from
-# the site index; the GitLab list-file parses, their sha-ledger entries and
-# the branch+build catalog records are dropped once on the first read.
-# Schema 7 (brief 02): changelog identity — the cl/idx/pair records carry the
-# mentioning file's blob oid; schema-6 entries refetch once and rewrite.
-SCHEMA = 7
+from .momw_api_gitlab import GRAPHQL as GRAPHQL
+from .momw_api_gitlab import TREE_PAGE as TREE_PAGE
+from .momw_api_gitlab import TREE_PAGES as TREE_PAGES
+from .momw_api_gitlab import _graphql as _graphql
+from .momw_api_gitlab import _offset_cursor as _offset_cursor
+from .momw_api_gitlab import _repo_query as _repo_query
+from .momw_api_gitlab import _repo as _repo
+from .momw_api_gitlab import _tree_from_repo as _tree_from_repo
+from .momw_api_gitlab import _ledger_key as _ledger_key
+from .momw_api_gitlab import _ledger_get as _ledger_get
+from .momw_api_gitlab import _ledger_put as _ledger_put
+from .momw_api_gitlab import _blobs_rest as _blobs_rest
+from .momw_api_gitlab import _fetch_blobs as _fetch_blobs
+from .momw_api_gitlab import _TREE_MEMO as _TREE_MEMO
+from .momw_api_gitlab import _tree_rest as _tree_rest
+from .momw_api_gitlab import _tree as _tree
+
+# Gates and drivers stub momw_api.<name> (open_url, _graphql, _read_cache,
+# CACHE_FILE, ...). A plain re-export would leave the layers calling the
+# original, so every facade assignment propagates to the layer that owns
+# the name; cross-layer calls go through module attributes for the same
+# reason. Each layer's __all__ lists the names it owes the facade.
+_OWNERS = {}
+for _mod in (_parse, _store, _http, _gitlab):
+    for _name in _mod.__all__:
+        _OWNERS[_name] = _mod
+
+
+class _FacadeModule(types.ModuleType):
+    def __setattr__(self, name, value):
+        super().__setattr__(name, value)
+        owner = _OWNERS.get(name)
+        if owner is not None:
+            setattr(owner, name, value)
+
+
+sys.modules[__name__].__class__ = _FacadeModule
 
 # Changelog descent transport (brief 53): the two newest files are fetched as
 # one batch; a cold run may top up to the cap in a second batch query.
 WINDOW = 2
 DESCENT_CAP = 8
-
-# GraphQL transport (brief 53). The tree connection clamps first: to 100, so
-# TREE_PAGES aliased offset pages ride ONE flat query; the offset cursors are
-# base64 of the entry offset (verified against the live endCursor). Beyond
-# TREE_PAGES * TREE_PAGE entries the listing is an explicit error and the
-# REST fallback paginates without limit.
-GRAPHQL = "https://gitlab.com/api/graphql"
-TREE_PAGE = 100
-TREE_PAGES = 4
-COLD_BUDGET = 3
-WARM_BUDGET = 2
-
-CHANGELOG_NAME = re.compile(r"\d+(\.\d+)*\.toml")
-# Only the requirement callout may match, never the pack descriptions.
-_REQUIRED_OPENMW = re.compile(r"now\s+require\s+OpenMW\s+(\d+)\.(\d+)", re.I)
-
-# The site /lists/ card grid (brief 59, restored from the pre-brief-51 code):
-# listtitle anchor href = slug, listdesc = description, listcount = mod count.
-_LIST_CARD = re.compile(
-    r'<div\s+class="listtitle">\s*<a[^>]*href="/lists/([^"/]+)/?"[^>]*>(.*?)</a>\s*</div>'
-    r'\s*<div\s+class="listdesc">(.*?)</div>'
-    r'\s*<div\s+class="listcount">\s*(\d+)\s*</div>',
-    re.S,
-)
-_LIST_TITLE = re.compile(
-    r'<div\s+class="listtitle">\s*<a[^>]*href="/lists/([^"/]+)/?"', re.I
-)
-
-
-class ApiError(RuntimeError):
-    pass
-
-
-def brief_error(exc):
-    """Short human reason for a failed request: no errno, no urlopen wrapper,
-    no URL (owner 12-09). Unknown exceptions keep their own message."""
-    if isinstance(exc, urllib.error.HTTPError):
-        return "HTTP %s" % exc.code
-    reason = getattr(exc, "reason", None)
-    if isinstance(reason, socket.gaierror) or isinstance(exc, socket.gaierror):
-        return "DNS lookup failed"
-    if isinstance(reason, ConnectionRefusedError):
-        return "connection refused"
-    if isinstance(reason, ssl.SSLError):
-        return "TLS handshake failed"
-    if isinstance(reason, (socket.timeout, TimeoutError)) or isinstance(
-        exc, (socket.timeout, TimeoutError)
-    ):
-        return "timed out"
-    if isinstance(reason, OSError):
-        return reason.strerror or "network error"
-    if isinstance(exc, urllib.error.URLError):
-        return str(reason) if reason is not None else "network error"
-    return str(exc)
 
 
 def discard_partial(path):
@@ -183,206 +204,6 @@ def discard_partial(path):
             path.unlink()
     except OSError:
         pass
-
-
-def current_base(settings=None):
-    """The one source switch: settings use_beta_site drives every default base.
-
-    Read fresh from settings.json so a toggle applies without a restart; the
-    GUI saves the key before anything re-reads the catalog. settings, when
-    given, is the caller's single per-run read (brief 09).
-    """
-    from .settings import Settings
-
-    if settings is None:
-        settings = Settings()
-    return BETA if settings["use_beta_site"] else BASE
-
-
-def _base(base):
-    return current_base() if base is None else base
-
-
-def branch_of(base=None):
-    return "beta" if _base(base) == BETA else "master"
-
-
-def site_mode(settings=None):
-    """Which source is active. Informational: the pair rule is the same on both."""
-    return "beta" if current_base(settings) == BETA else "release"
-
-
-def site_base(base=None):
-    """The card site of the active (or given) GitLab base: the toggle owns it."""
-    return SITE_BETA if branch_of(base) == "beta" else SITE_RELEASE
-
-
-def raw_url(path, base=None):
-    return _base(base).rstrip("/") + "/" + path
-
-
-def _read_cache():
-    try:
-        raw = json.loads(CACHE_FILE.read_text("utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(raw, dict):
-        return {}
-    # One-time schema-5 migration (brief 54): the legacy https-keyed entries
-    # (tool-flag sources and the dead tags listing) carried page bodies and
-    # have no reader left. Drop them and rewrite once; later reads are clean.
-    legacy = [k for k in raw if k.startswith("https:")]
-    # One-time schema-6 migration (brief 59): the GitLab list-file parses,
-    # their sha-ledger oids (wip stems included), the seed-script oid and the
-    # branch+build catalog records have no reader left; cards come from the
-    # site index keyed by site. The changelog tree/callout oids stay.
-    seed_path = "momw/momw/data_seeds/mod_lists.py"
-    legacy += [
-        k for k in raw
-        if k.startswith("list:")
-        or k.startswith("catalog:master:")
-        or k.startswith("catalog:beta:")
-        or (
-            k.startswith("oid:")
-            and (
-                k.split(":", 2)[2] == seed_path
-                or (
-                    k.split(":", 2)[2].startswith(DATA_DIR + "/")
-                    and k.endswith(".toml")
-                )
-            )
-        )
-    ]
-    if legacy:
-        for k in legacy:
-            raw.pop(k, None)
-        _write_cache(raw)
-    return raw
-
-
-def _write_cache(raw):
-    CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(CACHE_FILE, json.dumps(raw))
-
-
-# getaddrinfo ignores the socket timeout, so the open (DNS + connect + TLS +
-# response headers) runs in a daemon thread joined for CONNECT_DEADLINE_S.
-# Once it returns, the transfer is bounded only by the per-recv socket timeout:
-# a slow download is never cut mid-stream (owner 12-09).
-CONNECT_DEADLINE_S = 30
-
-
-def open_url(req, timeout, connect_s=None):
-    """urlopen with a connect-phase deadline; URLError on connect timeout so
-    every existing OSError/URLError handler keeps working."""
-    if connect_s is None:
-        connect_s = CONNECT_DEADLINE_S
-    if _ABORT.is_set():
-        raise urllib.error.URLError("network connection lost")
-    box = []
-
-    def work():
-        try:
-            box.append(urllib.request.urlopen(req, timeout=timeout))
-        except Exception as exc:
-            box.append(exc)
-
-    thread = threading.Thread(target=work, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + connect_s
-    while not box:
-        thread.join(0.2)
-        if _ABORT.is_set():
-            raise urllib.error.URLError("network connection lost")
-        if time.monotonic() >= deadline:
-            raise urllib.error.URLError("connect timed out after %d s" % connect_s)
-    result = box[0]
-    if isinstance(result, Exception):
-        raise result
-    return result
-
-
-_ABORT = threading.Event()
-_LIVE = set()
-_LIVE_LOCK = threading.Lock()
-
-
-def abort_requests():
-    """Network lost: interrupt every in-flight connect and read at once.
-
-    shutdown() is what wakes a blocked recv; close() alone leaves the reading
-    thread parked until its socket timeout (owner 12-09).
-    """
-    _ABORT.set()
-    with _LIVE_LOCK:
-        live = list(_LIVE)
-    for resp in live:
-        raw = getattr(getattr(resp, "fp", None), "raw", None)
-        sock = getattr(raw, "_sock", None)
-        if sock is not None:
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-
-
-def reset_abort():
-    """Network restored: new requests fail on their own merits again."""
-    _ABORT.clear()
-
-
-# Above any legitimate catalog response; an unbounded read could exhaust
-# the 8 GiB host.
-MAX_BODY = 64 * 1024 * 1024
-
-
-def read_body(resp):
-    """resp.read() registered for abort_requests, so a lost network surfaces
-    as one short reason instead of an EOF or errno surprise mid-transfer.
-    A body over MAX_BODY fails with a short reason instead of being read."""
-    with _LIVE_LOCK:
-        _LIVE.add(resp)
-    try:
-        raw = resp.read(MAX_BODY + 1)
-    except Exception as exc:
-        if _ABORT.is_set():
-            raise urllib.error.URLError("network connection lost") from exc
-        raise
-    finally:
-        with _LIVE_LOCK:
-            _LIVE.discard(resp)
-    if _ABORT.is_set():
-        raise urllib.error.URLError("network connection lost")
-    if len(raw) > MAX_BODY:
-        raise urllib.error.URLError("response too large")
-    return raw
-
-
-def _get(url, timeout=10, accept="application/json"):
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept": accept,
-            "Accept-Encoding": "gzip",
-        },
-    )
-    with open_url(req, timeout) as resp:
-        payload = read_body(resp)
-        if resp.headers.get("Content-Encoding") == "gzip":
-            payload = gzip.decompress(payload)
-        return payload.decode("utf-8", "replace")
-
-
-def _get_json(url, timeout=10):
-    return json.loads(_get(url, timeout=timeout))
-
-
-_FORCE = threading.local()
-
-
-def _force_active():
-    return getattr(_FORCE, "on", False)
 
 
 _STALE = threading.local()
@@ -412,45 +233,6 @@ def stale_fallback():
     return getattr(_STALE, "on", False)
 
 
-@contextlib.contextmanager
-def forced():
-    """Every fetch inside this block bypasses the persistent cache, in this
-    thread only. Check for updates wraps its whole job in this. The per-run
-    tree memo still shares one listing across the job's slugs (budget)."""
-    previous = getattr(_FORCE, "on", False)
-    _FORCE.on = True
-    try:
-        yield
-    finally:
-        _FORCE.on = previous
-
-
-def _cache_fresh(entry, valid, ttl, force):
-    """The shared cache-hit test: schema-valid, young enough, not forced."""
-    return (
-        not force
-        and not _force_active()
-        and valid
-        and entry.get("at", 0) + ttl > time.time()
-    )
-
-
-def _fetch_text(url):
-    """GET one document as text, transparently decompressing gzip."""
-    request = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept-Encoding": "gzip",
-        },
-    )
-    with open_url(request, timeout=10) as reply:
-        payload = read_body(reply)
-        if reply.headers.get("Content-Encoding") == "gzip":
-            payload = gzip.decompress(payload)
-        return payload.decode("utf-8", "replace")
-
-
 def _pair_result(entry):
     """A cached pair as the list_version result shape."""
     return {
@@ -471,292 +253,6 @@ def pair_known(info):
     )
 
 
-# ---------- transport run state (brief 53) ----------
-_RUN = threading.local()
-
-
-def _run():
-    state = getattr(_RUN, "state", None)
-    if state is None:
-        state = {
-            "req": 0, "budget": None, "cold": False, "degraded": False,
-            "cl": {}, "cl_oid": {}, "cl_fetched": {}, "cl_errors": {},
-        }
-        _RUN.state = state
-    return state
-
-
-def _enter_transport(cold):
-    """The first transport entry of a run pins its budget: cold <= COLD_BUDGET
-    GraphQL queries, warm <= WARM_BUDGET. Later calls in the same run share it."""
-    run = _run()
-    if run["budget"] is None:
-        run["cold"] = bool(cold)
-        run["budget"] = COLD_BUDGET if cold else WARM_BUDGET
-
-
-def degraded_fallback():
-    """True when this run engaged the REST fallback for repository data.
-    The GUI and the CLI report it explicitly; it is never a silent stale."""
-    return _run()["degraded"]
-
-
-def transport_requests():
-    """GraphQL queries issued by this run. The REST fallback is degraded and
-    exempt from the GraphQL budget: tree + ledger + raw cannot fit it."""
-    return _run()["req"]
-
-
-def _degrade():
-    _run()["degraded"] = True
-
-
-def _graphql(query, variables):
-    """One anonymous GraphQL POST. Counts against the run budget; a breach
-    is an explicit error, never an extra request."""
-    run = _run()
-    if run["budget"] is not None and run["req"] >= run["budget"]:
-        raise ApiError(
-            "GraphQL transport budget exceeded: %d requests on a %s run"
-            % (run["budget"], "cold" if run["cold"] else "warm")
-        )
-    run["req"] += 1
-    payload = json.dumps({"query": query, "variables": variables}).encode("utf-8")
-    req = urllib.request.Request(
-        GRAPHQL,
-        data=payload,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        },
-    )
-    with open_url(req, timeout=30) as resp:
-        doc = json.loads(read_body(resp).decode("utf-8", "replace"))
-    if doc.get("errors"):
-        raise ApiError(
-            "GraphQL: %s"
-            % "; ".join(str(e.get("message"))[:120] for e in doc["errors"])
-        )
-    data = doc.get("data")
-    if not isinstance(data, dict):
-        raise ApiError("GraphQL: empty response")
-    return data
-
-
-def _offset_cursor(offset):
-    return base64.b64encode(str(offset).encode("ascii")).decode("ascii")
-
-
-def _repo_query(ref, groups, tree_path=None, project=PROJECT):
-    """The flat query shape: aliased blobs groups + aliased tree pages at one
-    repository level. groups = [(alias, paths, content)]; paths travel as
-    variables named after their alias. project selects the repository
-    (fullPath); the catalog default is the momw.com data repo."""
-    var_defs = ["$fullPath: ID!", "$ref: String!"]
-    variables = {"fullPath": project, "ref": ref}
-    fields = []
-    for alias, paths, content in groups:
-        if not paths:
-            continue
-        var_defs.append("$%s: [String!]!" % alias)
-        variables[alias] = list(paths)
-        node_fields = "path oid rawTextBlob" if content else "path oid"
-        fields.append(
-            "%s: blobs(paths: $%s, ref: $ref) { nodes { %s } }"
-            % (alias, alias, node_fields)
-        )
-    if tree_path:
-        var_defs.append("$treePath: String!")
-        variables["treePath"] = tree_path
-        for i in range(TREE_PAGES):
-            after = "" if i == 0 else ', after: "%s"' % _offset_cursor(i * TREE_PAGE)
-            extra = " trees { nodes { name } } lastCommit { sha }" if i == 0 else ""
-            fields.append(
-                't%d: tree(path: $treePath, ref: $ref) { blobs(first: %d%s) '
-                "{ nodes { name } pageInfo { hasNextPage endCursor } }%s }"
-                % (i, TREE_PAGE, after, extra)
-            )
-    query = "query(%s) { project(fullPath: $fullPath) { repository { %s } } }" % (
-        ", ".join(var_defs), " ".join(fields),
-    )
-    return query, variables
-
-
-def _repo(ref, groups, tree_path=None, project=PROJECT):
-    query, variables = _repo_query(ref, groups, tree_path, project=project)
-    data = _graphql(query, variables)
-    repo = (data.get("project") or {}).get("repository")
-    if not isinstance(repo, dict):
-        raise ApiError("GraphQL: repository unavailable for %s" % ref)
-    return repo
-
-
-def _tree_from_repo(repo):
-    """([(name, type)], tree oid, complete) from the aliased tree pages."""
-    entries = []
-    oid = None
-    for i in range(TREE_PAGES):
-        page = repo.get("t%d" % i)
-        if not page:
-            break
-        blobs = page.get("blobs") or {}
-        entries.extend((n["name"], "blob") for n in blobs.get("nodes") or [])
-        if i == 0:
-            entries.extend(
-                (n["name"], "tree")
-                for n in (page.get("trees") or {}).get("nodes") or []
-            )
-            oid = (page.get("lastCommit") or {}).get("sha")
-        info = blobs.get("pageInfo") or {}
-        if not info.get("hasNextPage"):
-            return entries, oid, True
-        if info.get("endCursor") != _offset_cursor((i + 1) * TREE_PAGE):
-            raise ApiError("tree cursor drift at offset %d" % ((i + 1) * TREE_PAGE))
-    return entries, oid, False
-
-
-# ---------- sha-ledger (brief 53) ----------
-def _ledger_key(br, path):
-    return "oid:%s:%s" % (br, path)
-
-
-def _ledger_get(br, path):
-    entry = _read_cache().get(_ledger_key(br, path)) or {}
-    if entry.get("schema") == SCHEMA and entry.get("oid"):
-        return entry["oid"]
-    return None
-
-
-def _ledger_put(br, oids):
-    """Record branch+path -> oid for every fetched path. REST raw bodies have
-    no git oid: their ledger value is the content sha256, so the next GraphQL
-    warm check sees one change and rewrites real oids (self-healing)."""
-    if not oids:
-        return
-    raw = _read_cache()
-    now = time.time()
-    for path, oid in oids.items():
-        if oid:
-            raw[_ledger_key(br, path)] = {"schema": SCHEMA, "at": now, "oid": oid}
-    _write_cache(raw)
-
-
-# ---------- blob batches ----------
-def _blobs_rest(base, paths):
-    """REST fallback bodies: one raw GET per path; a missing file is absent
-    from the result, exactly like a missing GraphQL node."""
-    out = {}
-    for path in paths:
-        try:
-            body = _fetch_text(raw_url(path, base))
-        except (urllib.error.URLError, OSError):
-            continue
-        out[path] = {
-            "oid": hashlib.sha256(body.encode("utf-8")).hexdigest(),
-            "body": body,
-        }
-    return out
-
-
-def _fetch_blobs(base, groups):
-    """{path: {oid, body}} for the requested groups, GraphQL first, REST
-    fallback degraded. Every fetched path lands in the sha-ledger."""
-    br = branch_of(base)
-    try:
-        repo = _repo(br, groups)
-        out = {}
-        for alias, _paths, _content in groups:
-            for node in (repo.get(alias) or {}).get("nodes") or []:
-                out[node["path"]] = {
-                    "oid": node.get("oid"),
-                    "body": node.get("rawTextBlob"),
-                }
-    except (ApiError, urllib.error.URLError, OSError):
-        _degrade()
-        out = _blobs_rest(base, [p for _a, paths, _c in groups for p in paths])
-    _ledger_put(br, {p: v["oid"] for p, v in out.items()})
-    return out
-
-
-# ---------- GitLab tree listing ----------
-# One listing per (base, path) per run: the catalog and every slug's descent
-# share it, so a forced job reads the changelog index once, not once per slug.
-_TREE_MEMO = {}
-
-
-def _tree_rest(base, path):
-    """REST fallback listing: paginated API v4 tree (gzip via _get_json).
-    Returns (entries, composite tree oid, {path: blob oid}); the per-blob ids
-    are the ledger, the composite sha stands in for the GraphQL tree oid."""
-    br = branch_of(base)
-    entries = []
-    oids = {}
-    page = 1
-    while True:
-        url = "%s?%s" % (
-            TREE_API,
-            urllib.parse.urlencode(
-                {"ref": br, "path": path, "per_page": 100, "page": page}
-            ),
-        )
-        batch = _get_json(url)
-        if not isinstance(batch, list):
-            raise ApiError("tree listing: unexpected response for %s" % path)
-        for e in batch:
-            entries.append([e["name"], e["type"]])
-            if e["type"] == "blob" and e.get("id"):
-                oids["%s/%s" % (path, e["name"])] = e["id"]
-        if len(batch) < 100:
-            break
-        page += 1
-    composite = hashlib.sha256(
-        json.dumps(sorted(oids.items())).encode("utf-8")
-    ).hexdigest()
-    return entries, composite, oids
-
-
-def _tree(path, base=None, force=False):
-    """[(name, type)] of one repo directory; cached parse result. GraphQL
-    first (tree oid = lastCommit sha); the REST fallback writes the blob-oid
-    ledger and marks the run degraded."""
-    base = _base(base)
-    br = branch_of(base)
-    memo_key = (base, path)
-    if memo_key in _TREE_MEMO:
-        return _TREE_MEMO[memo_key]
-    key = "tree:%s:%s" % (br, path)
-    raw = _read_cache()
-    entry = raw.get(key) or {}
-    valid = entry.get("schema") == SCHEMA and "entries" in entry
-    if _cache_fresh(entry, valid, TTL, force):
-        _TREE_MEMO[memo_key] = entry["entries"]
-        return entry["entries"]
-    try:
-        repo = _repo(br, [], tree_path=path)
-        entries, oid, complete = _tree_from_repo(repo)
-        if not complete:
-            raise ApiError(
-                "tree listing exceeds %d entries: %s"
-                % (TREE_PAGE * TREE_PAGES, path)
-            )
-        _ledger_put(br, {path: oid})
-    except (ApiError, urllib.error.URLError, OSError):
-        _degrade()
-        entries, oid, oids = _tree_rest(base, path)
-        _ledger_put(br, dict(oids, **{path: oid}))
-    raw = _read_cache()
-    raw[key] = {"schema": SCHEMA, "at": time.time(), "entries": entries}
-    _write_cache(raw)
-    _TREE_MEMO[memo_key] = entries
-    return entries
-
-
-def version_key(text):
-    """Numeric order of a dotted version, for comparisons and the descent."""
-    return tuple(int(x) for x in re.findall(r"\d+", str(text or "")))
-
-
 def changelog_versions(base=None, force=False):
     """Changelog versions, newest first by NUMERIC components.
 
@@ -772,26 +268,6 @@ def changelog_versions(base=None, force=False):
 
 
 # ---------- changelog parses, index and the descent ----------
-def parse_changelog(body):
-    """{slug: newest date} over the structured log_entry fields only.
-
-    The prose text and its template tags are never parsed.
-    """
-    try:
-        doc = tomllib.loads(body)
-    except tomllib.TOMLDecodeError as exc:
-        raise ApiError("changelog: invalid TOML (%s)" % exc) from exc
-    out = {}
-    for entry in doc.get("log_entry") or []:
-        if not isinstance(entry, dict):
-            continue
-        date = str(entry.get("date") or "")
-        for slug in entry.get("modlists") or []:
-            if slug and date > out.get(slug, ""):
-                out[slug] = date
-    return out
-
-
 def _cl_key(br, version):
     return "cl:%s:%s" % (br, version)
 
@@ -937,40 +413,6 @@ def _resolve_version(slug, versions, br, base, force):
 
 
 # ---------- the site card index (brief 59) ----------
-def _text(fragment):
-    """Strip inline markup and entities from a page fragment."""
-    return html.unescape(re.sub(r"<[^>]+>", "", fragment or "")).strip()
-
-
-def _meta_from_body(body):
-    """{slug: {name, description, mod_count}} of the /lists/ card grid.
-
-    Every declared listtitle row must parse as a full card: a partial parse
-    means the page format drifted, which is a loud error, never a guess.
-    """
-    out = {}
-    for slug, name, desc, count in _LIST_CARD.findall(body or ""):
-        if slug == "add":
-            continue
-        try:
-            number = int(count)
-        except (TypeError, ValueError):
-            number = 0
-        out[slug] = {
-            "name": _text(name),
-            "description": _text(desc),
-            "mod_count": number,
-        }
-    declared = len([s for s in _LIST_TITLE.findall(body or "") if s != "add"])
-    if not out:
-        raise ApiError("/lists/: no list rows parsed")
-    if len(out) != declared:
-        raise ApiError(
-            "/lists/: %d rows declared but %d parsed" % (declared, len(out))
-        )
-    return out
-
-
 def _lists_page(base=None):
     """Fetch and parse the site /lists/ index: one HTML document per refresh.
 
@@ -1312,16 +754,6 @@ def info_for(slug, base=None):
     return catalog(base).get(slug) or {}
 
 
-def parse_required(body):
-    """The engine requirement from the version callout, or None.
-
-    The version is literal text in the template; the {% url %} tag sits in
-    the link only and is never parsed.
-    """
-    m = _REQUIRED_OPENMW.search(body or "")
-    return "%s.%s" % (m.group(1), m.group(2)) if m else None
-
-
 def refresh_catalog(base=None, force=False, progress=None):
     """Build the catalog from the site /lists/ index (brief 59).
 
@@ -1472,19 +904,6 @@ def refresh_catalog(base=None, force=False, progress=None):
     }
     _write_cache(raw)
     return entries
-
-
-def changed(previous, current):
-    before = previous or {}
-    return {
-        "added": sorted(set(current) - set(before)),
-        "removed": sorted(set(before) - set(current)),
-        "updated": sorted(
-            s
-            for s in set(current) & set(before)
-            if current[s].get("fingerprint") != before[s].get("fingerprint")
-        ),
-    }
 
 
 def main():

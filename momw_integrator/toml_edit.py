@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+from .atomic import atomic_write_text
+
 
 def toml_str(value):
     return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
@@ -137,7 +139,7 @@ def commit_toml(path, new_text):
     """Back up the live file, then write the generated content."""
     p = Path(path)
     if p.is_file():
-        Path(str(p) + ".bak").write_text(
-            p.read_text("utf-8", errors="replace"), "utf-8"
+        atomic_write_text(
+            Path(str(p) + ".bak"), p.read_text("utf-8", errors="replace")
         )
-    p.write_text(new_text, "utf-8")
+    atomic_write_text(p, new_text)

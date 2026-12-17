@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from .atomic import atomic_write_text
 from .pack_store import migrate, pack_path, packs_root, state_root
 
 SITES = ("release", "beta")
@@ -160,12 +161,10 @@ class Freshness:
     def _write_record(path, record):
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = Path(str(path) + ".tmp")
-            tmp.write_text(
+            atomic_write_text(
+                path,
                 json.dumps(dict(record, schema=DEBT_SCHEMA), indent=2, sort_keys=True),
-                encoding="utf-8",
             )
-            tmp.replace(path)
         except OSError:
             pass
 

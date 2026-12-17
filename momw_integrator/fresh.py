@@ -9,8 +9,8 @@ compare against.
 """
 
 import json
-from pathlib import Path
 
+from .atomic import atomic_write_text
 from .config import STATE_FILE
 from .text import abs_from_root, norm_key
 
@@ -27,9 +27,7 @@ def _read():
 
 def _write(raw):
     FRESH_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = Path(str(FRESH_FILE) + ".tmp")
-    tmp.write_text(json.dumps(raw, indent=2), "utf-8")
-    tmp.replace(FRESH_FILE)
+    atomic_write_text(FRESH_FILE, json.dumps(raw, indent=2))
 
 
 def _keys(cache):

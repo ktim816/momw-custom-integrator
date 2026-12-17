@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 
 from . import pack_store
+from .atomic import atomic_write_text
 from .config import STATE_FILE
 from .custom_scan import PLUGIN_EXT, RULES_VERSION
 from .text import abs_from_root, expand_home
@@ -173,9 +174,7 @@ class CustomState:
         if self._written.get(path) == text:
             return
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = Path(str(path) + ".tmp")
-        tmp.write_text(text, "utf-8")
-        tmp.replace(path)
+        atomic_write_text(path, text)
         self._written[path] = text
 
 

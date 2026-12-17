@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 
+from .atomic import atomic_write_text
 from .text import expand_home, unquote
 
 
@@ -65,5 +66,5 @@ def replace_data(path, old, new):
         lines[i] = indent + "data=" + _format_like(value, new) + newline
         changed += 1
     if changed:
-        p.write_text("".join(lines), "utf-8")
+        atomic_write_text(p, "".join(lines))
     return changed

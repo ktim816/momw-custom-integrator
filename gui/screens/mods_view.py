@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 from gui.screens.mods_view_render import ModsViewRender
 from gui.screens.mods_view_state import ModsViewState
 from gui.screens.mods_rows import ModsRows
-from gui.screens.mods_view_util import ON_PAD, _dim_hex, _rgba_hex, _mtime_key
+from gui.screens.mods_view_util import ON_PAD as ON_PAD, _dim_hex, _rgba_hex as _rgba_hex
 
 
 class ModsView(ModsViewRender, ModsViewState, ModsRows, ModsState):

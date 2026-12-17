@@ -311,8 +311,8 @@ def mlox_order(repo):
     """
     stdout = run_mlox(repo)
     mapped = parse_output(stdout)
-    lines = [l.strip() for l in stdout.splitlines()]
-    errors = [l for l in lines if _ERROR_LINE.match(l)]
+    lines = [line.strip() for line in stdout.splitlines()]
+    errors = [line for line in lines if _ERROR_LINE.match(line)]
     if errors:
         raise ValueError("MLOX reported an error: " + errors[0])
     if not mapped:

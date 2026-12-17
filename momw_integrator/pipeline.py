@@ -14,7 +14,6 @@ import os
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from . import baseline as baseline_store
 from . import discovery, model, mlox_sort, momw_api, rule_paths, run_log
 from .anchors import get_anchor
 from .config import OPENMW_CFG_PATH
@@ -128,7 +127,6 @@ def collect_lists(state=None, progress=None, cfg=None, settings=None, doc=None):
     )
 
     mods_prefix = (mods_dir + os.sep) if mods_dir else None
-    pack_prefix = (root + os.sep) if root else None
     # Only common user dirs (custom/) are custom; another pack's paths in the cfg
     # are foreign data, not custom mods of the selected list.
     pack_names = {m.name for m in packs if m.installed}

@@ -451,8 +451,6 @@ class MergeDialog(Gtk.Dialog):
             inserted.update(items)
         for items in result.grouped_plugins.values():
             inserted.update(items)
-        off_total = 0
-        replaced_total = 0
 
         # Cache indexes for the Entry name overlay (owner 12-13): custom mods
         # and the active pack. The dialog opens on the session cache — raw

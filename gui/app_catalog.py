@@ -2,8 +2,6 @@
 import contextlib
 import threading
 
-import gi
-
 from gi.repository import GLib
 
 from gui.netwatch import OFF_TIP

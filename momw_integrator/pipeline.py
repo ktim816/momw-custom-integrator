@@ -317,9 +317,11 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     yaml_order = parse_data_rules_yaml(rule_paths.data_rules_file(order))
 
     all_data = list(base_data_list)
+    all_data_set = set(base_data_list)
     for p in sorted(custom_data_set):
-        if p not in all_data:
+        if p not in all_data_set:
             all_data.append(p)
+            all_data_set.add(p)
 
     data_near_end, data_patterns = data_near_end_rules(rule_pack, all_data,
                                                        mlox=mlox, order=order)

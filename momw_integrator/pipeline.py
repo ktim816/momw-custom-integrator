@@ -274,6 +274,152 @@ def _sim_tail_grouped(grouped, last_anchor, sim_base):
     return retargeted
 
 
+def _run_reads(cfg, settings, toml_text, doc):
+    """Resolve the caller's single per-run reads, reading fresh when absent."""
+    cfg_data, _cfg_content = cfg if cfg is not None else read_cfg(OPENMW_CFG_PATH)
+    if settings is None:
+        settings = Settings()
+    if toml_text is None:
+        toml_text, text_err = read_toml_text()
+    else:
+        text_err = None
+    if doc is None:
+        doc, _err = read_toml(toml_text)
+    mlox = rule_paths.mlox_dir(settings)
+    order = rule_paths.order_dir(settings)
+    return cfg_data, settings, toml_text, text_err, doc, mlox, order
+
+
+def _match_sets(base_plugins_list, base_content_raw, base_data_raw,
+                replace_map, custom_plugins_list, custom_data_list):
+    """Matching indexes shared by the sort and grouping stages."""
+    base_plugins_set = {p.lower() for p in base_plugins_list}
+    # The configurator's content list is the clean snapshot, not the reclassified
+    # base_plugins_list: a custom mod sharing a base plugin's name does not remove
+    # that name from the base order. Inserts must be checked against this set.
+    base_content_lower = {n.lower() for n in base_content_raw}
+    base_data_list, replaced_dests = apply_replacements(base_data_raw, replace_map)
+    base_data_set = set(base_data_list)
+    custom_plugins_set = set(custom_plugins_list)
+    custom_data_set = set(custom_data_list) - replaced_dests
+    return (base_plugins_set, base_content_lower, base_data_list,
+            base_data_set, custom_plugins_set, custom_data_set)
+
+
+def _plugin_sort_leg(rule_pack, base_plugins_list, custom_plugins_list,
+                     yml_index, mlox, order, report):
+    """The external MLOX leg; a failed sort keeps the unsorted seed visible."""
+    errors = []
+    try:
+        sorted_plugins = mlox_sort.plugin_sort(
+            rule_pack, base_plugins_list, custom_plugins_list, yml_index,
+            mlox=mlox, order=order,
+            progress=lambda label: report(0.60, label),
+        )
+    except (OSError, ValueError) as exc:
+        # Keep a failed sort debuggable (owner 12-16): the dry-run still shows
+        # the data sort and the unsorted plugin seed; the error rides the
+        # Plugins tab and Apply stays disabled.
+        errors.append(str(exc))
+        sorted_plugins = [
+            p for p in mlox_sort.build_seed_input(
+                base_plugins_list, custom_plugins_list, yml_index)
+            if mlox_sort.map_plugin_name(p) is not None
+        ]
+    return sorted_plugins, errors
+
+
+def _absence_filters(cfg_data, settings, doc):
+    """Presence filters relativized against the SELECTED pack, not cfg's."""
+    from . import config
+    from .disabled import read_removed
+
+    toml_path = getattr(config, "TOML_PATH", "") or ""
+    pack_name, mods_dir, pack_root = active_pack(cfg_data, settings, doc)
+    # Same override as collect_lists: the absence filters must relativize
+    # against the SELECTED pack root, not the cfg pack's, when they disagree.
+    pack_name = target_list(settings) or pack_name
+    pack_root = os.path.join(mods_dir, pack_name) if mods_dir else pack_root
+    removed = read_removed(toml_path, pack_name, doc=doc) if toml_path else None
+    data_absent, plugin_absent = absent_predicates(removed, pack_root)
+    return pack_name, data_absent, plugin_absent
+
+
+def _group_data_inserts(sorted_data, custom_data_set, near_end_set, last_base,
+                        base_data_set, data_forced, data_absent, replace_map):
+    """Anchor custom data paths; [NearEnd] rides the surviving base tail."""
+    grouped = defaultdict(list)
+    unresolved = []
+    for path in sorted_data:
+        if path not in custom_data_set:
+            continue
+        if path in near_end_set and last_base is not None:
+            anchor = ("after", last_base)
+        else:
+            anchor = get_anchor(
+                path, sorted_data, base_data_set, is_plugin=False,
+                forced=data_forced, unavailable=data_absent,
+            )
+        if anchor:
+            kind, target = anchor
+            target_norm = os.path.normpath(target)
+            if target_norm in replace_map:
+                target = replace_map[target_norm]
+            grouped[(kind, target)].append(path)
+        else:
+            unresolved.append(
+                f'[[Customizations.insert]]\ninsert = "{path}"\n# after/before = "?"\n'
+            )
+    return grouped, unresolved
+
+
+def _group_plugin_inserts(sorted_plugins, custom_plugins_set, base_content_lower,
+                          base_plugins_set, plugin_forced, plugin_absent,
+                          replace_map):
+    """Anchor custom plugins; the owner's removeContent disables win."""
+    grouped = defaultdict(list)
+    unresolved = []
+    for plugin in sorted_plugins:
+        # A custom mod sharing a base plugin's name is resolved by data=
+        # priority, not a second content line; an insert here would duplicate
+        # the base entry on every configurator run. removeContent names stay
+        # removed: the owner's disable wins over any leftover insert block.
+        if plugin.lower() in base_content_lower:
+            continue
+        if plugin not in custom_plugins_set:
+            continue
+        anchor = get_anchor(
+            plugin, sorted_plugins, base_plugins_set, is_plugin=True,
+            forced=plugin_forced, unavailable=plugin_absent,
+        )
+        if anchor:
+            kind, target = anchor
+            if target in replace_map:
+                target = replace_map[target]
+            grouped[(kind, target)].append(plugin)
+        else:
+            unresolved.append(
+                f'[[Customizations.insert]]\ninsert = "{plugin}"\n# after/before = "?"\n'
+            )
+    return grouped, unresolved
+
+
+def _simulate_preview(base_data_raw, base_content_raw, grouped_data,
+                      grouped_plugins, last_base, last_plugin, replace_map):
+    """Removed entries stay visible so MergeDialog can label them OFF."""
+    sim_base_data = list(base_data_raw)
+    sim_base_plugins = list(base_content_raw)
+    sim_data = apply_inserts_to_base(
+        sim_base_data, _sim_tail_grouped(grouped_data, last_base, sim_base_data)
+    )
+    sim_data, _ = apply_replacements(sim_data, replace_map)
+    sim_plugins = apply_inserts_to_base(
+        sim_base_plugins,
+        _sim_tail_grouped(grouped_plugins, last_plugin, sim_base_plugins),
+    )
+    return sim_data, sim_plugins
+
+
 def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
                    custom_plugins_list, custom_data_list, base_content_raw,
                    progress=None, cfg=None, settings=None, doc=None,
@@ -289,26 +435,12 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         if progress:
             progress(fraction, label)
 
-    cfg_data, _cfg_content = cfg if cfg is not None else read_cfg(OPENMW_CFG_PATH)
-    if settings is None:
-        settings = Settings()
-    if toml_text is None:
-        toml_text, text_err = read_toml_text()
-    else:
-        text_err = None
-    if doc is None:
-        doc, _err = read_toml(toml_text)
-    mlox = rule_paths.mlox_dir(settings)
-    order = rule_paths.order_dir(settings)
-    base_plugins_set = {p.lower() for p in base_plugins_list}
-    # The configurator's content list is the clean snapshot, not the reclassified
-    # base_plugins_list: a custom mod sharing a base plugin's name does not remove
-    # that name from the base order. Inserts must be checked against this set.
-    base_content_lower = {n.lower() for n in base_content_raw}
-    base_data_list, replaced_dests = apply_replacements(base_data_raw, replace_map)
-    base_data_set = set(base_data_list)
-    custom_plugins_set = set(custom_plugins_list)
-    custom_data_set = set(custom_data_list) - replaced_dests
+    cfg_data, settings, toml_text, text_err, doc, mlox, order = _run_reads(
+        cfg, settings, toml_text, doc)
+    (base_plugins_set, base_content_lower, base_data_list, base_data_set,
+     custom_plugins_set, custom_data_set) = _match_sets(
+        base_plugins_list, base_content_raw, base_data_raw, replace_map,
+        custom_plugins_list, custom_data_list)
 
     report(0.40, "Parsing rules")
     # Measured 12-17 (expanded-vanilla: 1121 paths, 2844 yml entries): seed
@@ -339,23 +471,9 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         data_rules_blocks,
         data_near_end,
     )
-    errors = []
-    try:
-        sorted_plugins = mlox_sort.plugin_sort(
-            rule_pack, base_plugins_list, custom_plugins_list, yml_index,
-            mlox=mlox, order=order,
-            progress=lambda label: report(0.60, label),
-        )
-    except (OSError, ValueError) as exc:
-        # Keep a failed sort debuggable (owner 12-16): the dry-run still shows
-        # the data sort and the unsorted plugin seed; the error rides the
-        # Plugins tab and Apply stays disabled.
-        errors.append(str(exc))
-        sorted_plugins = [
-            p for p in mlox_sort.build_seed_input(
-                base_plugins_list, custom_plugins_list, yml_index)
-            if mlox_sort.map_plugin_name(p) is not None
-        ]
+    sorted_plugins, errors = _plugin_sort_leg(
+        rule_pack, base_plugins_list, custom_plugins_list, yml_index,
+        mlox, order, report)
     plugin_forced = {}
     data_forced = build_data_before_anchors(
         data_rules_blocks, custom_data_set, base_data_set
@@ -363,17 +481,8 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
 
     report(0.70, "Grouping insert blocks")
 
-    from . import config
-    from .disabled import read_removed
-
-    toml_path = getattr(config, "TOML_PATH", "") or ""
-    pack_name, mods_dir, pack_root = active_pack(cfg_data, settings, doc)
-    # Same override as collect_lists: the absence filters must relativize
-    # against the SELECTED pack root, not the cfg pack's, when they disagree.
-    pack_name = target_list(settings) or pack_name
-    pack_root = os.path.join(mods_dir, pack_name) if mods_dir else pack_root
-    removed = read_removed(toml_path, pack_name, doc=doc) if toml_path else None
-    data_absent, plugin_absent = absent_predicates(removed, pack_root)
+    pack_name, data_absent, plugin_absent = _absence_filters(
+        cfg_data, settings, doc)
 
     # Tail anchors come from the base order as it stands in openmw.cfg, skipping
     # everything that will be absent. Taking them from sorted_* would pick a
@@ -383,53 +492,13 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         base_plugins_list, base_plugins_set, plugin_absent, lower=True
     )
 
-    grouped_data = defaultdict(list)
-    grouped_plugins = defaultdict(list)
-    unresolved = []
-
-    for path in sorted_data:
-        if path not in custom_data_set:
-            continue
-        if path in near_end_set and last_base is not None:
-            anchor = ("after", last_base)
-        else:
-            anchor = get_anchor(
-                path, sorted_data, base_data_set, is_plugin=False,
-                forced=data_forced, unavailable=data_absent,
-            )
-        if anchor:
-            kind, target = anchor
-            target_norm = os.path.normpath(target)
-            if target_norm in replace_map:
-                target = replace_map[target_norm]
-            grouped_data[(kind, target)].append(path)
-        else:
-            unresolved.append(
-                f'[[Customizations.insert]]\ninsert = "{path}"\n# after/before = "?"\n'
-            )
-
-    for plugin in sorted_plugins:
-        # A custom mod sharing a base plugin's name is resolved by data=
-        # priority, not a second content line; an insert here would duplicate
-        # the base entry on every configurator run. removeContent names stay
-        # removed: the owner's disable wins over any leftover insert block.
-        if plugin.lower() in base_content_lower:
-            continue
-        if plugin not in custom_plugins_set:
-            continue
-        anchor = get_anchor(
-            plugin, sorted_plugins, base_plugins_set, is_plugin=True,
-            forced=plugin_forced, unavailable=plugin_absent,
-        )
-        if anchor:
-            kind, target = anchor
-            if target in replace_map:
-                target = replace_map[target]
-            grouped_plugins[(kind, target)].append(plugin)
-        else:
-            unresolved.append(
-                f'[[Customizations.insert]]\ninsert = "{plugin}"\n# after/before = "?"\n'
-            )
+    grouped_data, unresolved_data = _group_data_inserts(
+        sorted_data, custom_data_set, near_end_set, last_base,
+        base_data_set, data_forced, data_absent, replace_map)
+    grouped_plugins, unresolved_plugins = _group_plugin_inserts(
+        sorted_plugins, custom_plugins_set, base_content_lower,
+        base_plugins_set, plugin_forced, plugin_absent, replace_map)
+    unresolved = unresolved_data + unresolved_plugins
 
     report(0.85, "Building TOML")
     # Name the target block explicitly: with several lists in the file, guessing
@@ -443,17 +512,9 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
                       text=toml_text if text_err is None else None)
 
     report(0.93, "Simulating result")
-    # The preview keeps removed entries visible so MergeDialog labels them OFF.
-    sim_base_data = list(base_data_raw)
-    sim_base_plugins = list(base_content_raw)
-    sim_data = apply_inserts_to_base(
-        sim_base_data, _sim_tail_grouped(grouped_data, last_base, sim_base_data)
-    )
-    sim_data, _ = apply_replacements(sim_data, replace_map)
-    sim_plugins = apply_inserts_to_base(
-        sim_base_plugins,
-        _sim_tail_grouped(grouped_plugins, last_plugin, sim_base_plugins),
-    )
+    sim_data, sim_plugins = _simulate_preview(
+        base_data_raw, base_content_raw, grouped_data, grouped_plugins,
+        last_base, last_plugin, replace_map)
 
     total = sum(len(v) for v in grouped_data.values()) + sum(
         len(v) for v in grouped_plugins.values()

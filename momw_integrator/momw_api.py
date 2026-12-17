@@ -331,13 +331,19 @@ def reset_abort():
     _ABORT.clear()
 
 
-def read_body(resp, size=None):
+# Above any legitimate catalog response; an unbounded read could exhaust
+# the 8 GiB host.
+MAX_BODY = 64 * 1024 * 1024
+
+
+def read_body(resp):
     """resp.read() registered for abort_requests, so a lost network surfaces
-    as one short reason instead of an EOF or errno surprise mid-transfer."""
+    as one short reason instead of an EOF or errno surprise mid-transfer.
+    A body over MAX_BODY fails with a short reason instead of being read."""
     with _LIVE_LOCK:
         _LIVE.add(resp)
     try:
-        raw = resp.read() if size is None else resp.read(size)
+        raw = resp.read(MAX_BODY + 1)
     except Exception as exc:
         if _ABORT.is_set():
             raise urllib.error.URLError("network connection lost") from exc
@@ -347,6 +353,8 @@ def read_body(resp, size=None):
             _LIVE.discard(resp)
     if _ABORT.is_set():
         raise urllib.error.URLError("network connection lost")
+    if len(raw) > MAX_BODY:
+        raise urllib.error.URLError("response too large")
     return raw
 
 

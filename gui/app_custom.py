@@ -182,14 +182,23 @@ class AppCustom:
         return run.returncode, ""
 
     def _delete_one(self, path):
-        """Move one guarded path to the trash, reusing the pack-card builder."""
+        """Move one guarded path to the trash, reusing the pack-card builder.
+
+        The timeout is the only escape from a hung gio trash: the headless
+        Remove job has no Reject button.
+        """
         if not os.path.exists(path):
             return path, "not found", ""
         command, _title = commands.remove_command(
             path, os.path.basename(path), "trash"
         )
         argv = sandbox.host_command(["bash", "-c", command])
-        proc = subprocess.run(argv, capture_output=True, text=True)
+        try:
+            proc = subprocess.run(
+                argv, capture_output=True, text=True, timeout=60
+            )
+        except subprocess.TimeoutExpired:
+            return path, "failed", "timed out after 60 s"
         if proc.returncode != 0:
             return path, "failed", (
                 proc.stderr.strip() or "exit code %d" % proc.returncode

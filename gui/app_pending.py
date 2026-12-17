@@ -1,4 +1,5 @@
 """App pending mixin: staged edits, follow blocks and commit/reject."""
+from gui.app_status import BUSY_MSG
 from momw_integrator import pending_rules
 from momw_integrator import replacements
 from momw_integrator.text import plural
@@ -43,7 +44,7 @@ class AppPending:
     def set_pending(self, kind, values, enable):
         """Stage edits, then patch only the affected rows. No tree rebuild."""
         if self.is_busy():
-            self.say("Busy - wait for the current task to finish.")
+            self.say(BUSY_MSG)
             return
         m = self.model
         if not m:
@@ -128,7 +129,7 @@ class AppPending:
         items: [(kind, action, value)]. Files on disk are never touched.
         """
         if self.is_busy():
-            self.say("Busy - wait for the current task to finish.")
+            self.say(BUSY_MSG)
             return
         # Dropping an automatic block is a refusal, not a manual rule: keep it
         # refused across rebuilds until the folder itself is toggled again.

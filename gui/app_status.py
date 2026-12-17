@@ -4,6 +4,8 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk
 
+BUSY_MSG = "Busy - wait for the current task to finish."
+
 
 class AppStatus:
     # ---------- progress ----------

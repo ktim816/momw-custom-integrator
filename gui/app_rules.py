@@ -3,6 +3,7 @@ import threading
 
 from gi.repository import GLib
 
+from gui.app_status import BUSY_MSG
 from momw_integrator import mlox_cli
 from momw_integrator import pipeline
 from momw_integrator import rule_paths
@@ -143,7 +144,7 @@ class AppRules:
     def run_sort_async(self, on_done):
         """Dry-run sort off the UI thread, with progress and gated navigation."""
         if self.is_busy():
-            self.say("Busy - wait for the current task to finish.")
+            self.say(BUSY_MSG)
             return
         self._sorting = True
         self._gate_nav(False)

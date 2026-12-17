@@ -13,7 +13,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
-from gui.app_status import AppStatus
+from gui.app_status import AppStatus, BUSY_MSG
 from gui.app_catalog import AppCatalog
 from gui.app_openmw import AppOpenmw
 from gui.app_mods import AppMods
@@ -308,7 +308,7 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
         # watch binds only in Flatpak): closing mid-job orphans bash/umo and
         # skips its post-processing. Same busy triple as the engine-probe gate.
         if self.is_busy() or self._openmw_busy or getattr(self, "_catalog_busy", False):
-            self.say("Busy - wait for the current task to finish.")
+            self.say(BUSY_MSG)
             return True
         return False
 
@@ -421,7 +421,7 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
             self.say(OFF_TIP)
             return False
         if self.is_busy():
-            self.say("Busy - wait for the current task to finish.")
+            self.say(BUSY_MSG)
             return False
         return True
 

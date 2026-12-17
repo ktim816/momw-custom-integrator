@@ -10,6 +10,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import GLib, Gdk, Gio, Gtk
 
+from gui.app_status import BUSY_MSG
 from gui.screens.mods_dialogs import MergeDialog
 from gui.screens.mods_dialogs import RebuildPromptDialog
 from gui.screens.mods_state import T_HEADER
@@ -44,7 +45,7 @@ class ModsActions:
             # A running job owns the disk/state: mutation items carry the busy
             # reason in their tooltip, view-only items stay available.
             busy = self.app.is_busy()
-            busy_tip = "Busy - wait for the current task to finish."
+            busy_tip = BUSY_MSG
             can_enable = any(not self._row_enabled(r) for r in rows)
             can_disable = any(
                 self._row_enabled(r) and not self._row_locked(r) for r in rows
@@ -429,7 +430,7 @@ class ModsActions:
 
     def sort(self, *_):
         if self.app.is_busy():
-            self.app.say("Busy - wait for the current task to finish.")
+            self.app.say(BUSY_MSG)
             return
         if not self._rules_ok:
             self.app.say(

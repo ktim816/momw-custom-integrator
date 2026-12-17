@@ -6,6 +6,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk
 
+from gui.app_status import BUSY_MSG
 from gui.widgets_terminal import TerminalProgressDialog
 
 from momw_integrator import commands
@@ -127,7 +128,7 @@ class AppJobs:
         fraction None pulses: the job's length is unknown (headless remove).
         """
         if self.is_busy():
-            self.say("Busy - wait for the current task to finish.")
+            self.say(BUSY_MSG)
             return
         self._tasking = True
         self._gate_nav(False)

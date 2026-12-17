@@ -14,6 +14,7 @@ import os
 import time
 from pathlib import Path
 
+from .atomic import atomic_write_text
 from .config import OPENMW_CFG_PATH
 from .openmw_cfg import read_cfg
 from .pack_store import pack_path
@@ -83,9 +84,7 @@ def capture(pack, mods_dir, cfg_path=None):
     # first's baseline, which is what drift detection is measured against.
     target = _file(pack)
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = Path(str(target) + ".tmp")
-    tmp.write_text(json.dumps(payload, indent=2), "utf-8")
-    tmp.replace(target)
+    atomic_write_text(target, json.dumps(payload, indent=2))
     return payload
 
 

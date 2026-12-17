@@ -38,6 +38,7 @@ import time
 from collections import Counter
 
 from . import sandbox
+from .atomic import atomic_write_text
 
 _SESSION = {}
 # Per-pack query locks (brief 01): a slow query of pack A never delays pack B.
@@ -247,7 +248,7 @@ def extracted_binary(binary):
             if run.returncode != 0 or not (extracted / "AppRun").exists():
                 raise RuntimeError("appimage extract failed")
             extracted.rename(root)
-            stamp.write_text(json.dumps(want))
+            atomic_write_text(stamp, json.dumps(want))
             return str(appr)
         except (OSError, RuntimeError, subprocess.TimeoutExpired):
             return binary
@@ -286,7 +287,7 @@ def _save_disk(pack, result):
     try:
         path = _disk_path(pack)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(doc))
+        atomic_write_text(path, json.dumps(doc))
     except OSError:
         pass
 

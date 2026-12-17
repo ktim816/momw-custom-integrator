@@ -40,6 +40,7 @@ import subprocess
 
 from . import sandbox
 from . import umo_mods
+from .atomic import atomic_write_text
 from .config import TOOLS_FLAGS_FILE
 from .settings import DEFAULT_FLAGS, UMO_DEFAULT_FLAGS, UMO_DEFAULT_VALUES
 
@@ -283,7 +284,7 @@ def _store_disk(tool, identity, grouped):
         "flags": grouped,
     }
     try:
-        TOOLS_FLAGS_FILE.write_text(json.dumps(store), "utf-8")
+        atomic_write_text(TOOLS_FLAGS_FILE, json.dumps(store))
     except OSError:
         pass
 

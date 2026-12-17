@@ -80,6 +80,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from .atomic import atomic_write_text
 from .config import STATE_FILE
 import gzip
 
@@ -261,9 +262,7 @@ def _read_cache():
 
 def _write_cache(raw):
     CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = Path(str(CACHE_FILE) + ".tmp")
-    tmp.write_text(json.dumps(raw), "utf-8")
-    tmp.replace(CACHE_FILE)
+    atomic_write_text(CACHE_FILE, json.dumps(raw))
 
 
 # getaddrinfo ignores the socket timeout, so the open (DNS + connect + TLS +

@@ -10,6 +10,7 @@ import urllib.request
 from pathlib import Path
 
 from . import momw_api
+from .atomic import atomic_write_text, tmp_path
 from .momw_api import GITLAB_DATA
 
 MLOX_SOURCES = (
@@ -32,7 +33,7 @@ LABELS = {"mlox": "mlox rules", "seeds": "MOMW seed YAMLs"}
 
 def _fetch(name, url, dest):
     """Download one source into dest; return (name, ok, detail)."""
-    tmp = dest / (name + ".download")
+    target = dest / name
     try:
         req = urllib.request.Request(
             url, headers={"User-Agent": "momw-custom-integrator"}
@@ -44,11 +45,10 @@ def _fetch(name, url, dest):
             raise ValueError("empty file received")
         if text.lstrip().lower().startswith(("<!doctype", "<html")):
             raise ValueError("HTML received instead of a rule file")
-        tmp.write_text(text, encoding="utf-8", newline="\n")
-        tmp.replace(dest / name)
+        atomic_write_text(target, text, newline="\n")
         return (name, True, "%d bytes" % len(raw))
     except (OSError, ValueError, urllib.error.URLError) as exc:
-        momw_api.discard_partial(tmp)
+        momw_api.discard_partial(tmp_path(target))
         return (name, False, momw_api.brief_error(exc))
 
 

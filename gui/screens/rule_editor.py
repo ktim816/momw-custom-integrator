@@ -34,6 +34,7 @@ from gui.widgets import button, dim, hbox, scheme_family, scrolled, spacer
 from momw_integrator import baseline as baseline_mod
 from momw_integrator import rule_lint, rule_paths
 from momw_integrator import syntax_schemes as syn
+from momw_integrator.atomic import atomic_write_text
 from momw_integrator.state import CustomState
 from momw_integrator.theme import C
 
@@ -455,10 +456,8 @@ class RuleEditPane(Gtk.Box):
 
     def _save(self):
         text = self._text()
-        tmp = Path(str(self.path) + ".tmp")
         try:
-            tmp.write_text(text, encoding="utf-8")
-            tmp.replace(self.path)
+            atomic_write_text(self.path, text)
         except OSError as exc:
             self.app.say("Save failed: %s" % exc)
             return

@@ -10,6 +10,8 @@ managed block and never overwrite the seed or an absent file's other packs.
 
 from pathlib import Path
 
+from .atomic import atomic_write_text
+
 BEGIN = "# BEGIN pack_rule_order (managed by momw-integrator)"
 END = "# END pack_rule_order"
 # Reserved pseudo-pack holding the shared base/user order (not a real pack).
@@ -74,7 +76,7 @@ def write_all(path, sections):
             block.append("    - %s" % name)
     block.append(END)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(out + block) + "\n", encoding="utf-8")
+    atomic_write_text(path, "\n".join(out + block) + "\n")
 
 
 def write_pack_order(path, pack, names):

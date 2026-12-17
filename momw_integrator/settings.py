@@ -5,6 +5,7 @@ import re
 import time
 from pathlib import Path
 
+from .atomic import atomic_write_text
 from .syntax_schemes import DEFAULT_INDENT, DEFAULT_SCHEME, INDENTS, SCHEMES
 
 APP_DIR = Path.home() / ".config" / "momw-custom-integrator"
@@ -95,7 +96,7 @@ class Settings:
 
     def save(self):
         APP_DIR.mkdir(parents=True, exist_ok=True)
-        SETTINGS_FILE.write_text(json.dumps(self.data, indent=2), "utf-8")
+        atomic_write_text(SETTINGS_FILE, json.dumps(self.data, indent=2))
 
     def __getitem__(self, key):
         return self.data.get(key, "")

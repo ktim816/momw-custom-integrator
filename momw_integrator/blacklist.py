@@ -5,6 +5,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .atomic import atomic_write_text
 from .text import norm_key, normalize_path_part
 
 PLUGIN_EXT = {".esp", ".esm", ".omwaddon", ".omwgame", ".omwscripts"}
@@ -84,7 +85,6 @@ def scan_plugin_homes(paths, pack, progress=None, cache=None, root=None):
     Returns (index, cache, changed).
     """
     import json
-    from pathlib import Path
 
     from .custom_scan import RULES_VERSION
     from .text import rel_to_root
@@ -145,8 +145,8 @@ def scan_plugin_homes(paths, pack, progress=None, cache=None, root=None):
         progress(total, total)
     try:
         store.parent.mkdir(parents=True, exist_ok=True)
-        tmp = Path(str(store) + ".tmp")
-        tmp.write_text(
+        atomic_write_text(
+            store,
             json.dumps(
                 {
                     "schema": BASE_CACHE_SCHEMA,
@@ -156,9 +156,7 @@ def scan_plugin_homes(paths, pack, progress=None, cache=None, root=None):
                 },
                 sort_keys=True,
             ),
-            encoding="utf-8",
         )
-        tmp.replace(store)
     except OSError:
         pass
     return dict(index), cache, changed
@@ -250,8 +248,8 @@ def _migrate_monolith():
             }
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                tmp = Path(str(target) + ".tmp")
-                tmp.write_text(
+                atomic_write_text(
+                    target,
                     json.dumps(
                         {
                             "schema": BASE_CACHE_SCHEMA,
@@ -261,9 +259,7 @@ def _migrate_monolith():
                         },
                         sort_keys=True,
                     ),
-                    encoding="utf-8",
                 )
-                tmp.replace(target)
             except OSError:
                 complete = False
     if complete:

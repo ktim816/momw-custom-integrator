@@ -21,6 +21,7 @@ import json
 from pathlib import Path
 
 from . import pack_store
+from .atomic import atomic_write_text
 from .config import APP_STATE_DIR
 
 PENDING_FILE = APP_STATE_DIR / "pending.json"  # legacy single slot, migrated once
@@ -134,9 +135,7 @@ class PendingEdits:
         """
         path = self._file()
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = Path(str(path) + ".tmp")
-        tmp.write_text(json.dumps(raw, indent=2), "utf-8")
-        tmp.replace(path)
+        atomic_write_text(path, json.dumps(raw, indent=2))
         try:
             PENDING_FILE.unlink()
         except OSError:
@@ -169,9 +168,7 @@ class PendingEdits:
         payload = {"pack": self.pack}
         payload.update(self.edits)
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = Path(str(path) + ".tmp")
-        tmp.write_text(json.dumps(payload, indent=2), "utf-8")
-        tmp.replace(path)
+        atomic_write_text(path, json.dumps(payload, indent=2))
 
     def clear(self):
         self.edits = {k: {"add": [], "drop": []} for k in KINDS}

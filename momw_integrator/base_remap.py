@@ -11,6 +11,8 @@ validation, so the removeData old rule keeps resolving against the clean base.
 
 import json
 
+from .atomic import atomic_write_text
+
 
 def _file(pack):
     from .pack_store import pack_path
@@ -36,7 +38,7 @@ def record(pack, pairs):
         cur[str(old)] = str(new)
     path = _file(pack)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cur, indent=2), "utf-8")
+    atomic_write_text(path, json.dumps(cur, indent=2))
 
 
 def forget(pack, olds):
@@ -46,7 +48,7 @@ def forget(pack, olds):
     path = _file(pack)
     if cur:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(cur, indent=2), "utf-8")
+        atomic_write_text(path, json.dumps(cur, indent=2))
     else:
         try:
             path.unlink()

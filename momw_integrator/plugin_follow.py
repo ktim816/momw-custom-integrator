@@ -13,6 +13,7 @@ the plugins this mechanism blocked, never ones the user staged by hand.
 import json
 from pathlib import Path
 
+from .atomic import atomic_write_text
 from .pending import norm_key
 
 
@@ -53,7 +54,7 @@ def save_auto(names):
     path = _registry_file()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(sorted(names), indent=2), encoding="utf-8")
+        atomic_write_text(path, json.dumps(sorted(names), indent=2))
     except OSError:
         pass
 
@@ -129,7 +130,7 @@ def save_optout(tags):
     path = _optout_file()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(sorted(tags), indent=2), encoding="utf-8")
+        atomic_write_text(path, json.dumps(sorted(tags), indent=2))
     except OSError:
         pass
 

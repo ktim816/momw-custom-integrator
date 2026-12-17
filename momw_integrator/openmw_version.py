@@ -11,6 +11,7 @@ import re
 import subprocess
 
 from . import sandbox
+from .atomic import atomic_write_text
 from .config import APP_STATE_DIR
 
 # A successful probe is stored against the binary's identity (owner 12-14):
@@ -77,13 +78,13 @@ def cached_probe():
 
 def _store_probe(path, identity, version, raw):
     try:
-        PROBE_CACHE.write_text(json.dumps({
+        atomic_write_text(PROBE_CACHE, json.dumps({
             "path": path,
             "mtime_ns": identity[0],
             "size": identity[1],
             "version": list(version),
             "raw": raw,
-        }), "utf-8")
+        }))
     except OSError:
         pass
 

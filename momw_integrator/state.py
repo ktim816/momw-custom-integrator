@@ -38,9 +38,20 @@ class CustomState:
     def __init__(self, path=None):
         self.path = Path(path) if path else STATE_FILE
         self.off = {True: set(), False: set()}
+        self._known = None
+        self._written = {}
         self.cache = {"scanned_at": 0, "rules_version": 0, "root": "", "mods": {}}
         self._active_pack = None
         self.load()
+
+    @property
+    def cache(self):
+        return self._cache
+
+    @cache.setter
+    def cache(self, value):
+        self._cache = value
+        self._known = None
 
     # ---------- persistence ----------
     def load(self):
@@ -64,26 +75,33 @@ class CustomState:
 
         Paths are the union of every mod's data dirs (reconstructed absolute from
         the stored root); plugins are the raw names keying the merged plugins map,
-        so display casing survives.
+        so display casing survives. Cached: the cache setter, load() and
+        set_active_pack() invalidate it.
         """
-        root = self.cache.get("root") or ""
-        paths, names = set(), set()
-        for entry in (self.cache.get("mods") or {}).values():
-            paths.update(os.path.normpath(abs_from_root(p, root)) for p in entry.get("paths") or [])
-            names.update((entry.get("plugins") or {}).keys())
-        return {True: paths, False: names}
+        if self._known is None:
+            root = self.cache.get("root") or ""
+            paths, names = set(), set()
+            for entry in (self.cache.get("mods") or {}).values():
+                paths.update(os.path.normpath(abs_from_root(p, root)) for p in entry.get("paths") or [])
+                names.update((entry.get("plugins") or {}).keys())
+            self._known = {True: paths, False: names}
+        return self._known
 
     def _read_state(self):
         if not self.path.is_file():
             return {}
         try:
-            return json.loads(self.path.read_text("utf-8"))
+            text = self.path.read_text("utf-8")
+            raw = json.loads(text)
         except (OSError, ValueError):
             return {}
+        self._written[self.path] = text
+        return raw
 
     def set_active_pack(self, name):
         """Scope the disable preference to one pack; known/cache stay shared."""
         self._active_pack = name or None
+        self._known = None
         self._load_off()
 
     def _load_off(self, raw=None):
@@ -93,9 +111,12 @@ class CustomState:
             )
             if off_file.is_file():
                 try:
-                    raw = json.loads(off_file.read_text("utf-8"))
+                    text = off_file.read_text("utf-8")
+                    raw = json.loads(text)
                 except (OSError, ValueError):
                     raw = {}
+                else:
+                    self._written[off_file] = text
             elif self._active_pack == LEGACY_PACK:
                 # One-time migration: the legacy shared flags belong to the first pack.
                 raw = self._read_state() if raw is None else raw
@@ -122,8 +143,9 @@ class CustomState:
         state.json is solely CustomState-owned (Pending lives in packs/<pack>/pending.json), so
         this writes the payload directly — a staged toggle never rewrites the cache,
         and any legacy known_*/pending keys are dropped on the first flush.
+        A payload byte-identical to the last written text is skipped, each file
+        independently: an idle collect must not rewrite state on an SMR disk.
         """
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "version": VERSION,
             "custom_cache": self.cache,
@@ -132,9 +154,8 @@ class CustomState:
             off_file = pack_store.pack_path(
                 self._active_pack, "custom-off", root=self.path.parent
             )
-            off_file.parent.mkdir(parents=True, exist_ok=True)
-            off_tmp = Path(str(off_file) + ".tmp")
-            off_tmp.write_text(
+            self._write_if_changed(
+                off_file,
                 json.dumps(
                     {
                         "disabled_paths": sorted(self.off[True]),
@@ -142,15 +163,20 @@ class CustomState:
                     },
                     indent=2,
                 ),
-                "utf-8",
             )
-            off_tmp.replace(off_file)
         else:
             payload["disabled_paths"] = sorted(self.off[True])
             payload["disabled_plugins"] = sorted(self.off[False])
-        tmp = Path(str(self.path) + ".tmp")
-        tmp.write_text(json.dumps(payload, indent=2), "utf-8")
-        tmp.replace(self.path)
+        self._write_if_changed(self.path, json.dumps(payload, indent=2))
+
+    def _write_if_changed(self, path, text):
+        if self._written.get(path) == text:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(str(path) + ".tmp")
+        tmp.write_text(text, "utf-8")
+        tmp.replace(path)
+        self._written[path] = text
 
 
     # ---------- query ----------

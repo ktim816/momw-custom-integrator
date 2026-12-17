@@ -390,21 +390,7 @@ class MergeDialog(Gtk.Dialog):
                 "Sort failed - nothing to apply; fix the problems and Sort again"
             )
         if result.errors and not result.stats:
-            # Early failure: no lists were read, nothing to show but the reason.
-            area.pack_start(
-                dim(
-                    "Sort failed - no order was produced, so there is nothing to "
-                    "apply. The problems are listed on the Problems tab.",
-                    wrap=True,
-                ),
-                False, False, 0,
-            )
-            nb = Gtk.Notebook()
-            nb.append_page(problems_page(result), Gtk.Label(label="Problems"))
-            area.pack_start(nb, True, True, 0)
-            self.notebook = nb
-            decorate_dialog(self)
-            self.show_all()
+            self._show_early_failure(area)
             return
         s = result.stats
         area.pack_start(
@@ -428,29 +414,13 @@ class MergeDialog(Gtk.Dialog):
                 ),
                 False, False, 0,
             )
-        summary_note = dim("", wrap=True)
-        summary_note.set_no_show_all(True)
-        area.pack_start(summary_note, False, False, 0)
+        self._summary_note = dim("", wrap=True)
+        self._summary_note.set_no_show_all(True)
+        area.pack_start(self._summary_note, False, False, 0)
 
         nb = Gtk.Notebook()
-        replaces = app.replace_map
-        cl = app.custom_lists
-        off_d = {p for p in cl.all(True) if not cl.enabled(True, p)}
-        off_p = {p for p in cl.all(False) if not cl.enabled(False, p)}
-
-        # A base entry switched off by removeData/removeContent is not in the
-        # tracked custom lists, so the TOML is read here as the second source.
-        from momw_integrator.disabled import read_removed
-
-        removed = read_removed(app.settings["customizations"], app.current_list())
-        # A relocated [NearEnd] entry is written into removeData/removeContent AND
-        # re-inserted at the tail, so it is active, not OFF. Anything the insert
-        # groups add back is excluded from the disabled labeling.
-        inserted = set()
-        for items in result.grouped_data.values():
-            inserted.update(items)
-        for items in result.grouped_plugins.values():
-            inserted.update(items)
+        self._replaces = app.replace_map
+        off_d, off_p, self._removed, self._inserted = self._off_sources()
 
         # Cache indexes for the Entry name overlay (owner 12-13): custom mods
         # and the active pack. The dialog opens on the session cache — raw
@@ -463,12 +433,73 @@ class MergeDialog(Gtk.Dialog):
             "pack": umo_mods.cached(pack_name) or {},
         }
 
-        trees = {}
-        stores = {}
-        tabs = (
+        self._tabs = (
             ("Paths", result.sim_data, result.base_data_raw, off_d, True),
             ("Plugins", result.sim_plugins, result.base_plugins, off_p, False),
         )
+        trees, self._stores = self._build_tabs(nb, self._tabs)
+
+        self._repaint(False)
+
+        if not result.errors:
+            nb.append_page(TomlPreview(app, result), Gtk.Label(label="TOML"))
+        problems = [("Error", m) for m in result.errors] + [
+            ("Warning", m) for m in result.warnings
+        ]
+        if problems:
+            nb.append_page(
+                self._problems_nav(nb, trees, problems), Gtk.Label(label="Problems")
+            )
+            nb.set_current_page(nb.get_n_pages() - 1)
+        area.pack_start(nb, True, True, 0)
+        self.notebook = nb
+        decorate_dialog(self)
+        self.show_all()
+        self._start_name_resolution(tools, pack_name)
+
+    def _show_early_failure(self, area):
+        """Early failure: no lists were read, nothing to show but the reason."""
+        area.pack_start(
+            dim(
+                "Sort failed - no order was produced, so there is nothing to "
+                "apply. The problems are listed on the Problems tab.",
+                wrap=True,
+            ),
+            False, False, 0,
+        )
+        nb = Gtk.Notebook()
+        nb.append_page(problems_page(self.result), Gtk.Label(label="Problems"))
+        area.pack_start(nb, True, True, 0)
+        self.notebook = nb
+        decorate_dialog(self)
+        self.show_all()
+
+    def _off_sources(self):
+        """OFF labeling sources: tracked custom lists plus the TOML second source."""
+        cl = self.app.custom_lists
+        off_d = {p for p in cl.all(True) if not cl.enabled(True, p)}
+        off_p = {p for p in cl.all(False) if not cl.enabled(False, p)}
+        # A base entry switched off by removeData/removeContent is not in the
+        # tracked custom lists, so the TOML is read here as the second source.
+        from momw_integrator.disabled import read_removed
+
+        removed = read_removed(
+            self.app.settings["customizations"], self.app.current_list()
+        )
+        # A relocated [NearEnd] entry is written into removeData/removeContent AND
+        # re-inserted at the tail, so it is active, not OFF. Anything the insert
+        # groups add back is excluded from the disabled labeling.
+        inserted = set()
+        for items in self.result.grouped_data.values():
+            inserted.update(items)
+        for items in self.result.grouped_plugins.values():
+            inserted.update(items)
+        return off_d, off_p, removed, inserted
+
+    def _build_tabs(self, nb, tabs):
+        """Paths/Plugins tables: StrikeCellRenderer in every column, SINGLE row."""
+        trees = {}
+        stores = {}
         for title, _sim, _base, _off, _is_path in tabs:
             store = Gtk.ListStore(str, str, str, str, str)
             tree = Gtk.TreeView(model=store)
@@ -499,140 +530,130 @@ class MergeDialog(Gtk.Dialog):
 
             stores[title] = store
             nb.append_page(scrolled(tree), Gtk.Label(label=title))
+        return trees, stores
 
-        def display(value, is_path):
-            if not is_path:
-                return value
-            text = short_path(value, app.root_dir)
-            # INSERT already says this is a custom mod, so the marker prefix
-            # carries no information here and only eats column width.
-            marker = "custom/umo/"
-            custom = text.startswith(marker)
-            if custom:
-                text = text[len(marker) :]
-            # Same display names as the step-3 tables (owner 12-13): the
-            # cache mod name and the download_info child file_name replace
-            # the raw folder components, and the base category level is
-            # dropped (step 3 never shows it). The TOML tab stays verbatim.
-            parts = text.split("/")
-            idx = self._indexes["custom" if custom else "pack"]
-            if not custom:
-                by_dir = idx.get("by_dir") or {}
-                # A leading component that is not a cached mod folder is the
-                # category; drop it. A mod directly under the root keeps it.
-                if len(parts) > 1 and parts[0] not in by_dir:
-                    parts = parts[1:]
-            return "/".join(umo_mods.display_parts(parts, 0, idx))
+    def _display(self, value, is_path):
+        """Entry name overlay: cached mod names replace raw folder components."""
+        if not is_path:
+            return value
+        text = short_path(value, self.app.root_dir)
+        # INSERT already says this is a custom mod, so the marker prefix
+        # carries no information here and only eats column width.
+        marker = "custom/umo/"
+        custom = text.startswith(marker)
+        if custom:
+            text = text[len(marker) :]
+        # Same display names as the step-3 tables (owner 12-13): the
+        # cache mod name and the download_info child file_name replace
+        # the raw folder components, and the base category level is
+        # dropped (step 3 never shows it). The TOML tab stays verbatim.
+        parts = text.split("/")
+        idx = self._indexes["custom" if custom else "pack"]
+        if not custom:
+            by_dir = idx.get("by_dir") or {}
+            # A leading component that is not a cached mod folder is the
+            # category; drop it. A mod directly under the root keeps it.
+            if len(parts) > 1 and parts[0] not in by_dir:
+                parts = parts[1:]
+        return "/".join(umo_mods.display_parts(parts, 0, idx))
 
-        def rows_for(sim, base, off, is_path):
-            base_set = set(base)
-            insert_bg = C["row_ok"]
-            rows = []
-            off_total = replaced_total = 0
-            n = 0
-            for item in sim:
-                n += 1
-                shown = display(item, is_path)
-                if is_path:
-                    rel = os.path.relpath(item, app.root_dir) if app.root_dir else item
-                    hit = (
-                        removed.data_hit(item)
-                        or removed.data_hit(shown)
-                        or removed.data_hit(rel)
-                    )
-                else:
-                    hit = removed.plugin_hit(item)
-                if item in off:
-                    tag, fg, bg = "OFF", C["bad"], C["row_bad"]
-                    entry = shown
-                    off_total += 1
-                elif item in replaces:
-                    tag, fg, bg = "REPLACED", C["info"], C["row_info"]
-                    other = replaces[item]
-                    if isinstance(other, (list, tuple, set)):
-                        others = [display(o, is_path) for o in other]
-                    else:
-                        others = [display(other, is_path)]
-                    # The map may be keyed either way round; whichever side is a
-                    # base path is the original that gets struck through.
-                    if item in base_set:
-                        old_lines, new_line = [shown], "  ".join(others)
-                    else:
-                        old_lines, new_line = others, shown
-                    entry = "%s\n%s" % ("  ".join(old_lines), new_line)
-                    replaced_total += 1
-                elif hit and item in base_set and item not in inserted:
-                    tag, fg, bg = "OFF", C["bad"], C["row_bad"]
-                    entry = shown
-                    off_total += 1
-                elif item in base_set:
-                    tag, fg, bg = "BASE", None, None
-                    entry = shown
-                else:
-                    tag, fg, bg = "INSERT", C["ok"], insert_bg
-                    entry = shown
-                rows.append([str(n), tag, entry, fg, bg])
-            return rows, off_total, replaced_total
-
-        def repaint(update):
-            """Fill the tables, or update them in place once names resolve.
-
-            Row order and count never change (the sim lists are fixed), so an
-            overlay keeps the selection and scroll position.
-            """
-            off_total = replaced_total = 0
-            for title, sim, base, off, is_path in tabs:
-                rows, o, r = rows_for(sim, base, off, is_path)
-                off_total += o
-                replaced_total += r
-                store = stores[title]
-                if not update:
-                    for row in rows:
-                        store.append(row)
-                    continue
-                it = store.get_iter_first()
-                for row in rows:
-                    for col, value in enumerate(row):
-                        store.set_value(it, col, value)
-                    it = store.iter_next(it)
-            notes = []
-            if off_total:
-                notes.append(
-                    plural(off_total, "entry", "entries") + " marked OFF: switched "
-                    "off in the tracked custom lists or by removeData/removeContent "
-                    "in the customization file, so momw-configurator leaves them "
-                    "out of the config."
+    def _rows_for(self, sim, base, off, is_path):
+        """Classify each sim entry: OFF / REPLACED / BASE / INSERT row."""
+        base_set = set(base)
+        insert_bg = C["row_ok"]
+        rows = []
+        off_total = replaced_total = 0
+        n = 0
+        for item in sim:
+            n += 1
+            shown = self._display(item, is_path)
+            if is_path:
+                rel = (
+                    os.path.relpath(item, self.app.root_dir)
+                    if self.app.root_dir else item
                 )
-            if replaced_total:
-                notes.append(
-                    "REPLACED rows: %d. The original path is struck through above "
-                    "the path that takes its place." % replaced_total
+                hit = (
+                    self._removed.data_hit(item)
+                    or self._removed.data_hit(shown)
+                    or self._removed.data_hit(rel)
                 )
-            if notes:
-                summary_note.set_text(" ".join(notes))
-                summary_note.show()
             else:
-                summary_note.hide()
+                hit = self._removed.plugin_hit(item)
+            if item in off:
+                tag, fg, bg = "OFF", C["bad"], C["row_bad"]
+                entry = shown
+                off_total += 1
+            elif item in self._replaces:
+                tag, fg, bg = "REPLACED", C["info"], C["row_info"]
+                other = self._replaces[item]
+                if isinstance(other, (list, tuple, set)):
+                    others = [self._display(o, is_path) for o in other]
+                else:
+                    others = [self._display(other, is_path)]
+                # The map may be keyed either way round; whichever side is a
+                # base path is the original that gets struck through.
+                if item in base_set:
+                    old_lines, new_line = [shown], "  ".join(others)
+                else:
+                    old_lines, new_line = others, shown
+                entry = "%s\n%s" % ("  ".join(old_lines), new_line)
+                replaced_total += 1
+            elif hit and item in base_set and item not in self._inserted:
+                tag, fg, bg = "OFF", C["bad"], C["row_bad"]
+                entry = shown
+                off_total += 1
+            elif item in base_set:
+                tag, fg, bg = "BASE", None, None
+                entry = shown
+            else:
+                tag, fg, bg = "INSERT", C["ok"], insert_bg
+                entry = shown
+            rows.append([str(n), tag, entry, fg, bg])
+        return rows, off_total, replaced_total
 
-        self._repaint = repaint
-        repaint(False)
+    def _repaint(self, update):
+        """Fill the tables, or update them in place once names resolve.
 
-        if not result.errors:
-            nb.append_page(TomlPreview(app, result), Gtk.Label(label="TOML"))
-        problems = [("Error", m) for m in result.errors] + [
-            ("Warning", m) for m in result.warnings
-        ]
-        if problems:
-            nb.append_page(
-                self._problems_nav(nb, trees, problems), Gtk.Label(label="Problems")
+        Row order and count never change (the sim lists are fixed), so an
+        overlay keeps the selection and scroll position.
+        """
+        off_total = replaced_total = 0
+        for title, sim, base, off, is_path in self._tabs:
+            rows, o, r = self._rows_for(sim, base, off, is_path)
+            off_total += o
+            replaced_total += r
+            store = self._stores[title]
+            if not update:
+                for row in rows:
+                    store.append(row)
+                continue
+            it = store.get_iter_first()
+            for row in rows:
+                for col, value in enumerate(row):
+                    store.set_value(it, col, value)
+                it = store.iter_next(it)
+        notes = []
+        if off_total:
+            notes.append(
+                plural(off_total, "entry", "entries") + " marked OFF: switched "
+                "off in the tracked custom lists or by removeData/removeContent "
+                "in the customization file, so momw-configurator leaves them "
+                "out of the config."
             )
-            nb.set_current_page(nb.get_n_pages() - 1)
-        area.pack_start(nb, True, True, 0)
-        self.notebook = nb
-        decorate_dialog(self)
-        self.show_all()
-        # Cold indexes resolve off the UI thread (brief 01); the observer leg
-        # (app.umo_query) carries the request note on the statusbar/header.
+        if replaced_total:
+            notes.append(
+                "REPLACED rows: %d. The original path is struck through above "
+                "the path that takes its place." % replaced_total
+            )
+        if notes:
+            self._summary_note.set_text(" ".join(notes))
+            self._summary_note.show()
+        else:
+            self._summary_note.hide()
+
+    def _start_name_resolution(self, tools, pack_name):
+        """Cold indexes resolve off the UI thread (brief 01); the observer leg
+        (app.umo_query) carries the request note on the statusbar/header."""
         self._alive = True
         self.connect("destroy", lambda *_: setattr(self, "_alive", False))
         binary = tools.get("umo") if tools else None

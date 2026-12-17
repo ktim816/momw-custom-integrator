@@ -2,7 +2,8 @@
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk
 
 BUSY_MSG = "Busy - wait for the current task to finish."
 
@@ -216,10 +217,31 @@ class AppStatus:
             owners.add(owner)
         else:
             owners.discard(owner)
+        self._busy_cursor(bool(owners))
         spinner = getattr(self, "spinner", None)
         if spinner is None:
             return
         spinner.start() if owners else spinner.stop()
+
+    def _busy_cursor(self, on):
+        """"progress", not "watch": the UI stays responsive while busy.
+        The terminal dialog is a separate top-level, so its interactive
+        input keeps the normal cursor."""
+        win = getattr(self, "win", None)
+        if win is None:
+            return
+        window = win.get_window()
+        if window is None:
+            return
+        try:
+            cursor = (
+                Gdk.Cursor.new_from_name(win.get_display(), "progress")
+                if on
+                else None
+            )
+            window.set_cursor(cursor)
+        except (TypeError, AttributeError):
+            pass
 
     def _hide_progress(self):
         self._progress_hide = None

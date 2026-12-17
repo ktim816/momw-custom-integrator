@@ -264,14 +264,7 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
                 self.say("List data has not been fetched yet - finish loading on step 2.")
                 return
         self.stack.set_visible_child_name(key)
-        titles = dict(STEPS)
-        idx = [k for k, _ in STEPS].index(key) + 1
-        label = titles[key]
-        if key == "mods":
-            name = self.current_list()
-            if name:
-                label += " (%s)" % self.pack_title(name)
-        self.hb.set_subtitle("Step %d of %d - %s" % (idx, len(STEPS), label))
+        self._update_subtitle()
         if key == "paths":
             self.refresh_rules_status()
             self.check_mlox_update()
@@ -284,6 +277,18 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
                 # Do not guess the state before the config is read.
                 self.screens["mods"].show_loading()
             self.ensure_mods()
+
+    def _update_subtitle(self):
+        """The pack rides the subtitle on step 3 only (owner 12-18)."""
+        key = self.stack.get_visible_child_name() or "paths"
+        titles = dict(STEPS)
+        idx = [k for k, _ in STEPS].index(key) + 1
+        label = titles[key]
+        if key == "mods":
+            name = self.current_list()
+            if name:
+                label += " (%s)" % self.pack_title(name)
+        self.hb.set_subtitle("Step %d of %d - %s" % (idx, len(STEPS), label))
 
     def _key(self, _w, event):
         ctrl = event.state & Gdk.ModifierType.CONTROL_MASK
@@ -298,8 +303,15 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
         if ctrl and k in (Gdk.KEY_z, Gdk.KEY_Z):
             self.screens["mods"].undo()
             return True
-        if k == Gdk.KEY_F5 and not self.is_busy():
-            self.refresh_all(keep_screen=True)
+        if ctrl and k in (Gdk.KEY_q, Gdk.KEY_Q):
+            if not self._close_guard(self.win, None):
+                self._quit()
+            return True
+        if k == Gdk.KEY_F5:
+            if self.is_busy():
+                self.say(BUSY_MSG)
+            else:
+                self.refresh_all(keep_screen=True)
             return True
         return False
 
@@ -346,6 +358,7 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
                 "Refresh Baseline required before applying changes."
                 % (status.selected or "(none)", status.cfg_pack)
             )
+        self._update_subtitle()
         screen = self.screens.get("packs")
         hook = getattr(screen, "refresh_rebuild_state", None)
         if callable(hook):

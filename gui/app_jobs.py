@@ -78,8 +78,17 @@ class AppJobs:
                 settle("rejected", title + ": rejected - the command was stopped.")
                 return
             if error:
+                self._notify_away(
+                    title, title + " failed: " + error, dlg, "dialog-warning"
+                )
                 settle("fail", title + " failed: " + error)
                 return
+            self._notify_away(
+                title,
+                title + ": finished (exit code %d)." % code,
+                dlg,
+                "dialog-information",
+            )
             dlg.set_finished(code)
 
         def accept():
@@ -114,6 +123,24 @@ class AppJobs:
         dlg.show_all()
         self.busy(True)
         job.start()
+
+    def _notify_away(self, summary, body, dlg, icon):
+        """Desktop notification for a terminal finish out of focus (brief 63).
+
+        Notify is lazy and optional: a missing typelib or a failed show must
+        never break the terminal chain. Reject stays silent by design.
+        """
+        if self.win.is_active() or dlg.is_active():
+            return
+        try:
+            gi.require_version("Notify", "0.7")
+            from gi.repository import Notify
+
+            if not Notify.is_initted():
+                Notify.init("MOMW Custom Integrator")
+            Notify.Notification.new(summary, body, icon).show()
+        except (ImportError, ValueError, GLib.Error):
+            pass
 
     def _require(self, key, label):
         if commands.has_tool(self.tools, key):

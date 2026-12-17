@@ -67,7 +67,7 @@ Priority: optional
 Architecture: all
 Depends: python3 (>= 3.12), python3-gi, python3-gi-cairo, python3-cairo,
  gir1.2-gtk-3.0, gir1.2-pango-1.0, gir1.2-gtksource-3.0, gir1.2-vte-2.91,
- libglib2.0-bin
+ gir1.2-notify-0.7, libglib2.0-bin
 Maintainer: $MAINTAINER
 Installed-Size: $SIZE
 Description: GTK3 manager for Modding-OpenMW customizations

@@ -15,6 +15,8 @@ finish-args:
   - --filesystem=home
   # Jobs run the MOMW tools as host processes (embedded terminal spawns them).
   - --talk-name=org.freedesktop.Flatpak
+  # Terminal-task finish notifications while the window is out of focus.
+  - --talk-name=org.freedesktop.Notifications
 
 modules:
   # Embedded terminal (VTE 2.91, GTK3 widget); the GNOME 51 runtime ships no

@@ -4,6 +4,7 @@ import threading
 
 from gi.repository import GLib
 
+from gui.app_status import BUSY_MSG
 from momw_integrator import custom_scan
 from momw_integrator import discovery
 from momw_integrator.text import plural
@@ -215,7 +216,7 @@ class AppMods:
     def _require_mods_dir(self):
         """False (with a message) when a job is running or step 1 is unset."""
         if self.is_busy():
-            self.say("Busy - wait for the current task to finish.")
+            self.say(BUSY_MSG)
             return False
         if not self.mods_dir:
             self.say("Set the mods folder on step 1 first.")

@@ -8,6 +8,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Pango", "1.0")
 from gi.repository import GLib, Gtk, Pango
 
+from gui.app_status import BUSY_MSG
 from gui.screens.mods_state import KIND_TAB
 from gui.screens.mods_state import L_ACT
 from gui.screens.mods_state import L_BG
@@ -163,7 +164,7 @@ class ModsPending:
 
     def undo(self, *_):
         if self.app.is_busy():
-            self.app.say("Busy - wait for the current task to finish.")
+            self.app.say(BUSY_MSG)
             return
         if not self.undo_stack:
             self.app.say("Nothing to undo.")

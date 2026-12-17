@@ -10,6 +10,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk
 
+from gui.app_status import BUSY_MSG
 from gui.screens.mods_dialogs import NoCustomModsDialog
 
 from momw_integrator import baseline as baseline_store
@@ -86,7 +87,7 @@ class AppCustom:
             self.say("Remove cancelled.")
             return
         if self.is_busy():
-            self.say("Busy - wait for the current task to finish.")
+            self.say(BUSY_MSG)
             return
         command = " && ".join(
             self.umo_command("remove", "custom", mod=name)

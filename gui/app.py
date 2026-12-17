@@ -94,6 +94,9 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
         self.win = Gtk.Window(title="MOMW Custom Integrator")
         self.win.connect("destroy", self._quit)
         self.win.connect("key-press-event", self._key)
+        # Before window_state.attach: a blocked close stops emission here,
+        # the geometry save still runs on the real close.
+        self.win.connect("delete-event", self._close_guard)
         self.window_state.attach(self.win)
         theme.init(self.win)
         self.win.connect("realize", lambda *_: theme.init(self.win))
@@ -297,6 +300,15 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
             return True
         if k == Gdk.KEY_F5 and not self.is_busy():
             self.refresh_all(keep_screen=True)
+            return True
+        return False
+
+    def _close_guard(self, _window, _event):
+        # In the .deb a host job is not bound to the app lifetime (the sandbox
+        # watch binds only in Flatpak): closing mid-job orphans bash/umo and
+        # skips its post-processing. Same busy triple as the engine-probe gate.
+        if self.is_busy() or self._openmw_busy or getattr(self, "_catalog_busy", False):
+            self.say("Busy - wait for the current task to finish.")
             return True
         return False
 

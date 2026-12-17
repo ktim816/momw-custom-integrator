@@ -95,7 +95,7 @@ class _DiffNumberColumn(GtkSource.GutterRenderer):
         PangoCairo.show_layout(cr, layout)
 from gui.toml_preview_tags import TomlPreviewTags
 from gui.toml_preview_fold import TomlPreviewFold
-from gui.toml_preview_util import _pack_spans, _hex, line_body, _rgb, _band
+from gui.toml_preview_util import _pack_spans, _rgb, _band
 
 
 class TomlPreview(TomlPreviewTags, TomlPreviewFold, Gtk.Box):
@@ -261,8 +261,8 @@ class TomlPreview(TomlPreviewTags, TomlPreviewFold, Gtk.Box):
         # left-stripped lines so an indent change updates array lines in place
         # instead of a "-" line plus a duplicate at the new indent.
         matcher = difflib.SequenceMatcher(
-            None, [l.lstrip() for l in base_lines],
-            [l.lstrip() for l in result_lines], autojunk=False)
+            None, [line.lstrip() for line in base_lines],
+            [line.lstrip() for line in result_lines], autojunk=False)
         out = []
         numbers = []
         for tag, i1, i2, j1, j2 in matcher.get_opcodes():

@@ -50,16 +50,11 @@ from gui.screens.packs_load import PacksLoad
 from gui.screens.packs_nav import PacksNav
 from gui.screens.packs_tips import (
     CHECK_TIP,
-    CHECKING_VERSION_TIP,
-    REBUILD_TIP,
-    RETRY_TIP,
-    SYNC_SUFFIX,
-    VERSION_DEBT_TIP,
-    VERSION_UNKNOWN_TIP,
-    openmw_block_tip,
-    openmw_pending_tip,
+    VERSION_DEBT_TIP as VERSION_DEBT_TIP,
+    openmw_block_tip as openmw_block_tip,
+    openmw_pending_tip as openmw_pending_tip,
     source_name,
-    unknown_reason,
+    unknown_reason as unknown_reason,
 )
 
 

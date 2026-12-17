@@ -1,8 +1,6 @@
 """App rules mixin: rule status, mlox update/download and the sort job."""
 import threading
 
-import gi
-
 from gi.repository import GLib
 
 from momw_integrator import mlox_cli

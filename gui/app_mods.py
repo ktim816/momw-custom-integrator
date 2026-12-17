@@ -2,8 +2,6 @@
 import queue
 import threading
 
-import gi
-
 from gi.repository import GLib
 
 from momw_integrator import custom_scan
@@ -11,7 +9,6 @@ from momw_integrator import discovery
 from momw_integrator.text import plural
 from momw_integrator import model
 from momw_integrator import pack_store
-from momw_integrator import pipeline
 from momw_integrator import replacements
 from momw_integrator.blacklist import scan_plugin_homes
 from momw_integrator.custom_scan import scan_incremental

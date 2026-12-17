@@ -11,8 +11,8 @@ def _pack_spans(lines):
     """(listName, lo, hi) per [[Customizations]] block, in file order. hi is
     the next plain heading (or len); a block without a listName yields None.
     The single span source for the generation marks and the pack selector."""
-    heads = [i for i, l in enumerate(lines)
-             if re.match(r"^\[\[Customizations\]\][ \t]*$", l)]
+    heads = [i for i, line in enumerate(lines)
+             if re.match(r"^\[\[Customizations\]\][ \t]*$", line)]
     out = []
     for k, lo in enumerate(heads):
         hi = heads[k + 1] if k + 1 < len(heads) else len(lines)

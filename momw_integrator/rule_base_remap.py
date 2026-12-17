@@ -10,7 +10,7 @@ from .customizations import read_toml
 from .toml_edit import commit_toml
 from .toml_edit import set_removes
 
-from .rule_fields import BASE_FIELD, SEARCH_MAX_DEPTH, SEARCH_MAX_SCANDIRS
+from .rule_fields import BASE_FIELD
 from .rule_repair import _walk_dirs
 
 

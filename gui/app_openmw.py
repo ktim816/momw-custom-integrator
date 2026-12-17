@@ -1,8 +1,6 @@
 """App OpenMW engine gate mixin: probe, veto and the warning bar."""
 import threading
 
-import gi
-
 from gi.repository import GLib
 
 from gui.screens.packs import source_name

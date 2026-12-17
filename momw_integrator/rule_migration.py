@@ -19,7 +19,7 @@ from pathlib import Path
 from .baseline import covering_keys, norm_rel, rel_keys
 from .custom_scan import PLUGIN_EXT
 from .customizations import collect_removes, insert_tables, read_toml
-from .text import expand_home, norm_key, normalize_path_part, plural
+from .text import norm_key, plural
 from .toml_edit import commit_toml, edit_inserts, set_removes
 
 
@@ -27,17 +27,20 @@ from .toml_edit import commit_toml, edit_inserts, set_removes
 # ONE mod root; a full pack walk (measured 8636 scandirs on expanded-vanilla)
 # is never the fallback for a vanished mod.
 from .rule_fields import (
-    BASE_FIELD,
+    BASE_FIELD as BASE_FIELD,
     CONTENT_FIELD,
     DATA_FIELD,
     INSERT_FIELD,
-    PATH_FIELD,
-    SEARCH_MAX_DEPTH,
-    SEARCH_MAX_SCANDIRS,
+    PATH_FIELD as PATH_FIELD,
+    SEARCH_MAX_SCANDIRS as SEARCH_MAX_SCANDIRS,
 )
-from .rule_repair import _moved_data_candidates, _moved_path_candidates
-from .rule_repair import analyze_inserts, analyze_paths, apply_paths
-from .rule_base_remap import analyze_base, apply_base_remap
+from .rule_repair import _moved_data_candidates, _moved_path_candidates as _moved_path_candidates
+from .rule_repair import (
+    analyze_inserts as analyze_inserts,
+    analyze_paths as analyze_paths,
+    apply_paths as apply_paths,
+)
+from .rule_base_remap import analyze_base as analyze_base, apply_base_remap as apply_base_remap
 
 
 def plugin_index(paths):

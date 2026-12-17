@@ -10,11 +10,12 @@ from . import run_log
 def sort_data_paths(
     paths, base_paths_set, yaml_order, replace_map, rules_blocks, near_end
 ):
-    from .matching import get_data_path_yaml_index
+    from .matching import build_data_path_index, get_data_path_yaml_index
 
     original_indices = {p: i for i, p in enumerate(paths)}
+    index = build_data_path_index(yaml_order)
     path_to_yaml = {
-        p: get_data_path_yaml_index(p, yaml_order, replace_map) for p in paths
+        p: get_data_path_yaml_index(p, index, replace_map) for p in paths
     }
 
     near_end_set = set(near_end)

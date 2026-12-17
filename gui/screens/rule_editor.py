@@ -47,11 +47,6 @@ from momw_integrator.state import CustomState
 from momw_integrator.theme import C
 
 _LANG_DIR = str(Path(__file__).resolve().parents[1] / "data")
-_PLUGIN_DIRECTIVES = (
-    "Order", "NearEnd", "NearStart", "Conflict", "Requires", "Patch",
-    "Note", "Version", "ALL", "ANY", "NOT", "DESC", "VER", "SIZE", "Official",
-)
-_DATA_DIRECTIVES = ("Order", "NearEnd")
 # lang style -> palette role; directives carry bold for scanability.
 _STYLE_ROLES = {
     "comment": "comment", "section": "heading", "directive": "heading",
@@ -403,7 +398,8 @@ class RuleEditPane(Gtk.Box):
             if key_typed and it.ends_line() and not buf.get_has_selection():
                 pool = (
                     [("[%s]" % d, "[%s]" % d) for d in
-                     (_DATA_DIRECTIVES if self.is_data else _PLUGIN_DIRECTIVES)]
+                     (rule_lint.DATA_DIRECTIVES if self.is_data
+                      else rule_lint.PLUGIN_DIRECTIVES)]
                     if typed.startswith("[") else self._candidates
                 )
                 low = key_typed.lower()

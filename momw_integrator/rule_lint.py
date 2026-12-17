@@ -30,6 +30,9 @@ _DATA_LOWER = frozenset(d.lower() for d in DATA_DIRECTIVES)
 # Directives whose entries are plain names/paths; the rest take free text or
 # expressions and get no entry checks.
 ENTRY_DIRECTIVES = {"order", "nearend", "nearstart", "conflict", "requires", "patch"}
+# Nested expression headers continue the enclosing section instead of opening
+# a new one, so section tracking keeps the outer group under them.
+EXPRESSION_DIRECTIVES = _PLUGIN_LOWER - ENTRY_DIRECTIVES - {"note", "version"}
 
 
 def _diag(line, col, end, severity, message):

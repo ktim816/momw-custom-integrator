@@ -340,6 +340,7 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         sorted_plugins = mlox_sort.plugin_sort(
             rule_pack, base_plugins_list, custom_plugins_list, yml_index,
             mlox=mlox, order=order,
+            progress=lambda label: report(0.60, label),
         )
     except (OSError, ValueError) as exc:
         # Keep a failed sort debuggable (owner 12-16): the dry-run still shows

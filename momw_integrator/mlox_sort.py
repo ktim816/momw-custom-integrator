@@ -231,8 +231,13 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
 
 
 # mlox marks each proposed line with its original number wrapped in marker
-# chars: _001_, *002*, *!003*!, !!004!!, !!!005!!!.
-_LOAD_LINE = re.compile(r"^([*_!]{1,3})\d{3}\1\s+(.+?)\s*$")
+# chars: _001_, *002*, *!003*!, !!004!!, !!!005!!!. Numbering is %03d, so the
+# marker grows past three digits at 1000 (_1000_).
+_LOAD_LINE = re.compile(r"^([*_!]{1,3})\d{3,}\1\s+(.+?)\s*$")
+
+# mlox error lines start with ERROR plus a delimiter: "ERROR: ..." or the
+# logging form "ERROR (logger): ...". A plugin named ERROR.esp must not match.
+_ERROR_LINE = re.compile(r"^ERROR[:\s(]")
 
 
 def parse_output(stdout):
@@ -306,7 +311,8 @@ def mlox_order(repo):
     """
     stdout = run_mlox(repo)
     mapped = parse_output(stdout)
-    errors = [l.strip() for l in stdout.splitlines() if "ERROR" in l]
+    lines = [l.strip() for l in stdout.splitlines()]
+    errors = [l for l in lines if _ERROR_LINE.match(l)]
     if errors:
         raise ValueError("MLOX reported an error: " + errors[0])
     if not mapped:

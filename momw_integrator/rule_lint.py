@@ -24,12 +24,15 @@ PLUGIN_DIRECTIVES = (
     "Order", "NearEnd", "NearStart", "Conflict", "Requires", "Patch",
     "Note", "Version", "ALL", "ANY", "NOT", "DESC", "VER", "SIZE", "Official",
 )
-DATA_DIRECTIVES = ("Order", "NearEnd")
+DATA_DIRECTIVES = ("Order", "NearEnd", "NearStart", "Note")
 _PLUGIN_LOWER = frozenset(d.lower() for d in PLUGIN_DIRECTIVES)
 _DATA_LOWER = frozenset(d.lower() for d in DATA_DIRECTIVES)
 # Directives whose entries are plain names/paths; the rest take free text or
 # expressions and get no entry checks.
 ENTRY_DIRECTIVES = {"order", "nearend", "nearstart", "conflict", "requires", "patch"}
+# Data rules read only the ordering groups; [Note] is documentation prose
+# (owner 12-18, mlox guidelines), never entries.
+DATA_ENTRY_DIRECTIVES = {"order", "nearend", "nearstart"}
 # Nested expression headers continue the enclosing section instead of opening
 # a new one, so section tracking keeps the outer group under them.
 EXPRESSION_DIRECTIVES = _PLUGIN_LOWER - ENTRY_DIRECTIVES - {"note", "version"}
@@ -97,11 +100,9 @@ def lint(text, is_data, plugins=None, paths=None):
         # Entries are whole lines: plugin names and data paths contain spaces.
         token = line
         if is_data:
-            path = token.strip('"').strip("'")
-            if path.startswith("data="):
-                path = path[5:].strip().strip('"').strip("'")
-            path = expand_home(path)
-            if not os.path.isabs(path) and "*" not in path:
+            path = expand_home(token.strip('"').strip("'"))
+            wild = "*" in path or "?" in path or "<VER>" in path
+            if not os.path.isabs(path) and not wild:
                 out.append(_diag(
                     i, col, end, "error",
                     "Data rule expects a full path (or a wildcard)",
@@ -110,7 +111,7 @@ def lint(text, is_data, plugins=None, paths=None):
             if known_d:
                 norm = os.path.normpath(path)
                 hit = norm in set_d or (
-                    "*" in norm and resolve_pattern(norm, known_d)
+                    wild and resolve_pattern(norm, known_d)
                 )
                 if not hit:
                     out.append(_diag(
@@ -118,7 +119,7 @@ def lint(text, is_data, plugins=None, paths=None):
                     ))
         else:
             ext = os.path.splitext(token)[1].lower()
-            wild = "*" in token or "<VER>" in token
+            wild = "*" in token or "?" in token or "<VER>" in token
             if ext == ".omwscripts":
                 out.append(_diag(
                     i, col, end, "warning", ".omwscripts is a script, not a plugin"
@@ -129,11 +130,10 @@ def lint(text, is_data, plugins=None, paths=None):
                     "Not a plugin file name (.esp/.esm/.omwaddon/.omwgame)",
                 ))
             if known_p and (ext in PLUGIN_EXTS or wild):
-                probe = token.replace("<VER>", "*")
-                if "*" in probe:
-                    hit = bool(resolve_pattern(probe, known_p))
+                if wild:
+                    hit = bool(resolve_pattern(token, known_p))
                 else:
-                    hit = probe.lower() in lower_p
+                    hit = token.lower() in lower_p
                 if not hit:
                     out.append(_diag(
                         i, col, end, "warning", "Not in the current load order"

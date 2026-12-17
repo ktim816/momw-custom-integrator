@@ -23,6 +23,8 @@ DEFAULT_FLAGS = {
     "enlightened-flames": False,
     "skip-enlightened-flames": False,
     "only-tools": False,
+    "no-umo": False,
+    "no-customizations": False,
 }
 # Refresh layer over DEFAULT_FLAGS: the baseline capture skips the navmesh build.
 REFRESH_DEFAULT_FLAGS = {

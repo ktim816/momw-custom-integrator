@@ -116,6 +116,9 @@ def raw_url(path, base=None):
 
 
 def _read_cache():
+    # Read-once memo measured and rejected (brief 17): a full parse is ~0.1 ms
+    # at 20 KB, a deepcopy-preserving memo is ~5x slower, and a shared-dict
+    # memo would change the read-modify-write clobber semantics.
     try:
         raw = json.loads(CACHE_FILE.read_text("utf-8"))
     except (OSError, ValueError):

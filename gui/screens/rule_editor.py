@@ -5,17 +5,25 @@ Close and the window cross return to the rule list (owner 12-17).
 GtkSourceView 3 supplies the editor chrome and the mlox.lang highlighting;
 suggestions render as a translucent inline ghost line after the cursor
 (Copilot-style, owner 12-17), Tab accepts and Ctrl+Tab cycles alternatives.
+Data path keys never start absolute: the edited pack's paths start at their
+category, another pack's category at the pack name, custom mods at the mod
+name (custom/ and custom/umo/ print only on accept); accepting inserts the
+full path (owner 12-17). An absolute path already on the line is stripped to
+its tail and keeps matching, so appending to a full path still suggests; an
+absolute prefix outside the mods dir offers nothing.
 Colours come from the sanctioned syntax_schemes palette
 through a generated style scheme (same family logic as the TOML preview).
 Shared mlox_base.txt / mlox_user.txt open read only (owner 12-17). Suggestions
-are built ONLY from formed caches - the pack baseline, the custom scan cache,
-or both; a missing source contributes nothing and never triggers a scan.
+are built from the formed caches - the pack baseline, the custom scan cache -
+plus the installed packs' first-level category dirs (a shallow disk read,
+never a scan); a missing source contributes nothing.
 Diagnostics underline the offending span and ride the line's hover tooltip
 (owner 12-17: no problems pane, no empty band). Validation is the lightweight
 local lint only - no MLOX CLI run (owner 12-17). Saving writes atomically and
 returns to the rule list.
 """
 
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -144,10 +152,13 @@ class RuleEditPane(Gtk.Box):
                     "mlox_my_rules.txt and mlox_*.d.txt.")
         elif is_data:
             hint = ("Data path rules, applied by the app. A translucent ghost "
-                    "line continues the whole typed line with a data path "
-                    "from the formed caches; Tab accepts it, Ctrl+Tab cycles "
-                    "alternatives. [Order] takes full paths and wildcards, "
-                    "[NearEnd] biases matching paths to the end.")
+                    "line continues the typed line with a data path: type a "
+                    "pack path from its category, a custom mod from its name, "
+                    "or another pack's category from the pack name. An "
+                    "absolute path on the line keeps matching from its tail. "
+                    "Tab accepts the full path, Ctrl+Tab cycles alternatives. "
+                    "[Order] takes full paths and wildcards, [NearEnd] biases "
+                    "matching paths to the end.")
         else:
             hint = ("Plugin load-order rules, applied by the MLOX CLI. A "
                     "translucent ghost line continues the whole typed line "
@@ -233,21 +244,82 @@ class RuleEditPane(Gtk.Box):
         ]
         base_set = set(base_paths)
         paths = list(base_paths) + [p for p in custom_paths if p not in base_set]
+        cats = self._category_dirs() if self.is_data else []
+        known = base_set | set(custom_paths)
+        paths += [p for p in cats if p not in known]
         self._plugins = plugins
         self._paths = paths
-        self._candidates = paths if self.is_data else plugins
+        # (match key, inserted value) pairs. Keys never start absolute: the
+        # edited pack's paths start at their category, another pack's category
+        # at the pack name, custom mods at the mod name (containers stripped).
+        # The value stays the full
+        # path, so accepting prints the mods dir prefix. Vanilla Data Files
+        # outside the mods dir are not suggested (they would force absolute
+        # typing); plugin names match as themselves.
+        self._mods_prefix = (self._mods_dir + os.sep) if self._mods_dir else ""
+        self._pack_prefix = (
+            self._mods_prefix + self.pack + os.sep
+            if self._mods_prefix and self.pack else ""
+        )
+        self._custom_containers = sorted(
+            {h.rsplit(os.sep, 1)[0] + os.sep
+             for h in (cache.cache.get("mods") or {}) if os.sep in h},
+            key=len, reverse=True)
+        if self.is_data:
+            pairs = []
+            for p in paths:
+                if self._pack_prefix and p.startswith(self._pack_prefix):
+                    pairs.append((p[len(self._pack_prefix):], p))
+                elif self._mods_prefix and p.startswith(self._mods_prefix):
+                    rel = self._custom_strip(p[len(self._mods_prefix):])
+                    pairs.append((rel, p))
+            self._candidates = pairs
+        else:
+            self._candidates = [(p, p) for p in plugins]
         has_b, has_c = bool(base_content or base_paths), bool(
             custom_plugins or custom_paths
         )
-        if has_b and has_c:
-            self._source_note = "Suggestions: baseline + custom cache."
-        elif has_b:
-            self._source_note = "Suggestions: baseline only (custom cache not formed)."
-        elif has_c:
-            self._source_note = "Suggestions: custom cache only (no baseline)."
+        sources = []
+        if has_b:
+            sources.append("baseline")
+        if has_c:
+            sources.append("custom cache")
+        if cats:
+            sources.append("pack categories")
+        if sources:
+            self._source_note = "Suggestions: " + " + ".join(sources) + "."
         else:
             self._source_note = ("Suggestions off: no baseline or custom cache "
                                  "formed yet.")
+
+    def _custom_strip(self, rel):
+        """Drop the custom container prefix (custom/, custom/umo/): keys start
+        at the mod name; the container prints only on accept."""
+        for cont in self._custom_containers:
+            if rel.startswith(cont):
+                return rel[len(cont):]
+        return rel
+
+    def _category_dirs(self):
+        """First-level dirs of every installed pack: the category folders.
+
+        Shallow disk read, never a scan: a missing or unreadable pack dir
+        contributes nothing. Categories join the data pool so a whole
+        category can be ordered without typing its mod children.
+        """
+        out = []
+        if not self._mods_dir:
+            return out
+        for m in getattr(self.app, "packs", []) or []:
+            if not getattr(m, "installed", False):
+                continue
+            root = os.path.join(self._mods_dir, m.name)
+            try:
+                with os.scandir(root) as entries:
+                    out.extend(e.path for e in entries if e.is_dir())
+            except OSError:
+                continue
+        return sorted(out)
 
     # ---- highlighting ----
     def _write_scheme(self):
@@ -283,7 +355,7 @@ class RuleEditPane(Gtk.Box):
         mods = event.state & Gtk.accelerator_get_default_mod_mask()
         if mods == Gdk.ModifierType.CONTROL_MASK and self._ghost_matches:
             self._ghost_idx = (self._ghost_idx + 1) % len(self._ghost_matches)
-            self._ghost = self._ghost_matches[self._ghost_idx][len(self._typed()):]
+            self._ghost = self._ghost_matches[self._ghost_idx][0]
             view.queue_draw()
             return True
         if not mods and self._ghost:
@@ -291,8 +363,9 @@ class RuleEditPane(Gtk.Box):
             it = buf.get_iter_at_mark(buf.get_insert())
             start, _word, _is_dir = _token_at(it)
             # Replace the typed prefix whole: the candidate keeps its real
-            # case even when the owner typed lower/upper (owner 12-17).
-            candidate = self._ghost_matches[self._ghost_idx]
+            # case and, for a relative data match, gains the mods-dir prefix
+            # (owner 12-17).
+            candidate = self._ghost_matches[self._ghost_idx][1]
             buf.begin_user_action()
             buf.delete(start, it)
             buf.insert(it, candidate)
@@ -317,18 +390,30 @@ class RuleEditPane(Gtk.Box):
             buf = self.view.get_buffer()
             it = buf.get_iter_at_mark(buf.get_insert())
             typed = self._typed()
-            if typed and it.ends_line() and not buf.get_has_selection():
+            key_typed = typed
+            if self.is_data:
+                # An absolute path already on the line keeps matching from its
+                # tail: strip the pack root (own pack) or the mods dir plus
+                # the custom container (rest).
+                if self._pack_prefix and typed.startswith(self._pack_prefix):
+                    key_typed = typed[len(self._pack_prefix):]
+                elif self._mods_prefix and typed.startswith(self._mods_prefix):
+                    key_typed = self._custom_strip(
+                        typed[len(self._mods_prefix):])
+            if key_typed and it.ends_line() and not buf.get_has_selection():
                 pool = (
-                    ["[%s]" % d for d in
+                    [("[%s]" % d, "[%s]" % d) for d in
                      (_DATA_DIRECTIVES if self.is_data else _PLUGIN_DIRECTIVES)]
                     if typed.startswith("[") else self._candidates
                 )
-                low = typed.lower()
-                self._ghost_matches = sorted(
-                    (c for c in pool if c.lower().startswith(low)), key=str.lower
-                )
+                low = key_typed.lower()
+                hit = [(k, v) for k, v in pool if k.lower().startswith(low)]
+                # Paths under a category come before the bare category dir,
+                # so typing a category prefix offers its mods first.
+                hit.sort(key=lambda kv: (os.sep not in kv[0], kv[0].lower()))
+                self._ghost_matches = [(k[len(key_typed):], v) for k, v in hit]
                 if self._ghost_matches:
-                    self._ghost = self._ghost_matches[0][len(typed):]
+                    self._ghost = self._ghost_matches[0][0]
         self.view.queue_draw()
 
     def _draw_ghost(self, view, cr):

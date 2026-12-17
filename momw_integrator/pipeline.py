@@ -311,6 +311,10 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     custom_data_set = set(custom_data_list) - replaced_dests
 
     report(0.40, "Parsing rules")
+    # Measured 12-17 (expanded-vanilla: 1121 paths, 2844 yml entries): seed
+    # parse + index ~54 ms, matching ~58 ms per run -- ~0.1 s against the mlox
+    # subprocess's seconds. No seed cache, no umo-index fast path: umo carries
+    # names, not order, and a second matching semantics buys a few percent.
     yml_index = plugin_index(parse_plugin_order_yml(rule_paths.plugin_order_file(order)))
     yaml_order = parse_data_rules_yaml(rule_paths.data_rules_file(order))
 

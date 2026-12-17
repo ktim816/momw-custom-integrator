@@ -549,6 +549,7 @@ class UmoFlagsDialog(_SwitchDialog):
         superseded dialog (generation bumped) ignores the answer."""
         app = self.app
         gen = app._flags_gen
+        reason = None
 
         def start():
             if gen != app._flags_gen:
@@ -559,10 +560,12 @@ class UmoFlagsDialog(_SwitchDialog):
             cache = app.custom_lists.cache
 
             def work():
+                nonlocal reason
                 try:
                     result = custom_scan.scan_incremental(mods_dir, cache)
-                except Exception:
+                except Exception as exc:
                     result = None
+                    reason = str(exc)
                 GLib.idle_add(finish, result)
 
             threading.Thread(target=work, daemon=True).start()
@@ -571,6 +574,8 @@ class UmoFlagsDialog(_SwitchDialog):
         def finish(result):
             if result is not None:
                 custom_scan.apply_scan(app.custom_lists, result)
+            elif reason is not None:
+                app.say("Custom scan failed: " + reason)
             if gen == app._flags_gen:
                 self._await_folder_index(done)
             return False

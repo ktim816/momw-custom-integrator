@@ -84,7 +84,7 @@ def _reindent_arrays(text, indent):
 
 def build_toml(
     grouped_data, grouped_plugins, unresolved,
-    *, list_name, indent="  "
+    *, list_name, indent="  ", text=None
 ):
     """Rewrite one pack's insert section; every other pack's text is untouched.
 
@@ -97,14 +97,18 @@ def build_toml(
     whitespace-only normalization). Content edits stay inside the active span;
     insertBlock bodies are never indented: there the whitespace would become
     part of paths.
+
+    text, when given, is the caller's already-read raw TOML (one read per run,
+    brief 09); without it the file is read here.
     """
     if not list_name:
         raise ValueError("build_toml needs a pack name; refusing to guess a block")
-    if TOML_PATH.exists():
-        with open(TOML_PATH, "r", encoding="utf-8") as f:
-            text = f.read()
-    else:
-        text = ""
+    if text is None:
+        if TOML_PATH.exists():
+            with open(TOML_PATH, "r", encoding="utf-8") as f:
+                text = f.read()
+        else:
+            text = ""
 
     blocks = _blocks(text)
     span = next((b for b in blocks if b[0] == list_name), None)

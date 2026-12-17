@@ -16,17 +16,23 @@ from .text import expand_home
 # excludes it, so a rule naming one can never match.
 PLUGIN_EXTS = PLUGIN_EXT - {".omwscripts"}
 
-# Directive census of the live shared rules plus the tail bias. Expression
-# headers ([ALL ...], [DESC /re/ ...]) carry nested conditions; only their
-# bracket balance is checked, never their inner grammar.
-PLUGIN_DIRECTIVES = {
-    "order", "nearend", "nearstart", "conflict", "requires", "patch",
-    "note", "version", "all", "any", "not", "desc", "ver", "size", "official",
-}
-DATA_DIRECTIVES = {"order", "nearend"}
+# Directive census of the live shared rules plus the tail bias, in display
+# case and cycle order; the editor's completion pool aliases these tuples.
+# Expression headers ([ALL ...], [DESC /re/ ...]) carry nested conditions;
+# only their bracket balance is checked, never their inner grammar.
+PLUGIN_DIRECTIVES = (
+    "Order", "NearEnd", "NearStart", "Conflict", "Requires", "Patch",
+    "Note", "Version", "ALL", "ANY", "NOT", "DESC", "VER", "SIZE", "Official",
+)
+DATA_DIRECTIVES = ("Order", "NearEnd")
+_PLUGIN_LOWER = frozenset(d.lower() for d in PLUGIN_DIRECTIVES)
+_DATA_LOWER = frozenset(d.lower() for d in DATA_DIRECTIVES)
 # Directives whose entries are plain names/paths; the rest take free text or
 # expressions and get no entry checks.
 ENTRY_DIRECTIVES = {"order", "nearend", "nearstart", "conflict", "requires", "patch"}
+# Nested expression headers continue the enclosing section instead of opening
+# a new one, so section tracking keeps the outer group under them.
+EXPRESSION_DIRECTIVES = _PLUGIN_LOWER - ENTRY_DIRECTIVES - {"note", "version"}
 
 
 def _diag(line, col, end, severity, message):
@@ -51,7 +57,7 @@ def lint(text, is_data, plugins=None, paths=None):
     lower_p = {p.lower() for p in known_p}
     known_d = [os.path.normpath(p) for p in (paths or [])]
     set_d = set(known_d)
-    allowed = DATA_DIRECTIVES if is_data else PLUGIN_DIRECTIVES
+    allowed = _DATA_LOWER if is_data else _PLUGIN_LOWER
     directive = None
 
     for i, raw in enumerate(text.splitlines()):

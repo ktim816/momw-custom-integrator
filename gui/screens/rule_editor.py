@@ -11,6 +11,10 @@ name (custom/ and custom/umo/ print only on accept); accepting inserts the
 full path (owner 12-17). An absolute path already on the line is stripped to
 its tail and keeps matching, so appending to a full path still suggests; an
 absolute prefix outside the mods dir offers nothing.
+Ghosts follow the owning section: entry groups only (data: [Order]/[NearEnd];
+plugin: those plus [NearStart]/[Conflict]/[Requires]/[Patch]); expression
+headers keep the outer section, prose groups and lines outside any section
+offer nothing (owner 12-17).
 Colours come from the sanctioned syntax_schemes palette
 through a generated style scheme (same family logic as the TOML preview).
 Shared mlox_base.txt / mlox_user.txt open read only (owner 12-17). Suggestions
@@ -47,11 +51,6 @@ from momw_integrator.state import CustomState
 from momw_integrator.theme import C
 
 _LANG_DIR = str(Path(__file__).resolve().parents[1] / "data")
-_PLUGIN_DIRECTIVES = (
-    "Order", "NearEnd", "NearStart", "Conflict", "Requires", "Patch",
-    "Note", "Version", "ALL", "ANY", "NOT", "DESC", "VER", "SIZE", "Official",
-)
-_DATA_DIRECTIVES = ("Order", "NearEnd")
 # lang style -> palette role; directives carry bold for scanability.
 _STYLE_ROLES = {
     "comment": "comment", "section": "heading", "directive": "heading",
@@ -157,14 +156,17 @@ class RuleEditPane(Gtk.Box):
                     "or another pack's category from the pack name. An "
                     "absolute path on the line keeps matching from its tail. "
                     "Tab accepts the full path, Ctrl+Tab cycles alternatives. "
-                    "[Order] takes full paths and wildcards, [NearEnd] biases "
-                    "matching paths to the end.")
+                    "Only [Order] and [NearEnd] offer paths; other groups "
+                    "offer nothing. [Order] takes full paths and wildcards, "
+                    "[NearEnd] biases matching paths to the end.")
         else:
             hint = ("Plugin load-order rules, applied by the MLOX CLI. A "
                     "translucent ghost line continues the whole typed line "
                     "with a plugin name from the formed caches; Tab accepts "
-                    "it, Ctrl+Tab cycles alternatives. Saving writes the file "
-                    "and returns to the list.")
+                    "it, Ctrl+Tab cycles alternatives. Only entry groups "
+                    "([Order], [NearEnd], [NearStart], [Conflict], [Requires], "
+                    "[Patch]) offer names; [Note] and [Version] prose offers "
+                    "nothing. Saving writes the file and returns to the list.")
         self.pack_start(dim(hint, wrap=True), False, False, 0)
 
         self._collect_candidates()
@@ -276,6 +278,10 @@ class RuleEditPane(Gtk.Box):
             self._candidates = pairs
         else:
             self._candidates = [(p, p) for p in plugins]
+        self._entry_sections = (
+            frozenset(d.lower() for d in rule_lint.DATA_DIRECTIVES)
+            if self.is_data else rule_lint.ENTRY_DIRECTIVES
+        )
         has_b, has_c = bool(base_content or base_paths), bool(
             custom_plugins or custom_paths
         )
@@ -382,6 +388,29 @@ class RuleEditPane(Gtk.Box):
         if mark == buf.get_insert():
             self._refresh_ghost()
 
+    def _section_at(self, it):
+        """Lowercase directive of the section owning the cursor line.
+
+        Expression headers ([ANY ...], [DESC /re/ ...]) continue the outer
+        section in plugin files; in data files every bracket line resets it,
+        since the data engine reads only [Order]/[NearEnd].
+        """
+        buf = self.view.get_buffer()
+        section = None
+        for i in range(it.get_line() + 1):
+            start = buf.get_iter_at_line(i)
+            end = start.copy()
+            end.forward_to_line_end()
+            line = start.get_text(end).split(";", 1)[0].strip()
+            if not line.startswith("["):
+                continue
+            words = line[1:].split(None, 1)
+            name = words[0].rstrip("]").lower() if words else ""
+            if not self.is_data and name in rule_lint.EXPRESSION_DIRECTIVES:
+                continue
+            section = name or None
+        return section
+
     def _refresh_ghost(self):
         self._ghost = ""
         self._ghost_matches = []
@@ -401,11 +430,14 @@ class RuleEditPane(Gtk.Box):
                     key_typed = self._custom_strip(
                         typed[len(self._mods_prefix):])
             if key_typed and it.ends_line() and not buf.get_has_selection():
-                pool = (
-                    [("[%s]" % d, "[%s]" % d) for d in
-                     (_DATA_DIRECTIVES if self.is_data else _PLUGIN_DIRECTIVES)]
-                    if typed.startswith("[") else self._candidates
-                )
+                if typed.startswith("["):
+                    pool = [("[%s]" % d, "[%s]" % d) for d in
+                            (rule_lint.DATA_DIRECTIVES if self.is_data
+                             else rule_lint.PLUGIN_DIRECTIVES)]
+                else:
+                    pool = (self._candidates
+                            if self._section_at(it) in self._entry_sections
+                            else [])
                 low = key_typed.lower()
                 hit = [(k, v) for k, v in pool if k.lower().startswith(low)]
                 # Paths under a category come before the bare category dir,

@@ -192,8 +192,7 @@ def _configurator_usage():
     names = set(DEFAULT_FLAGS)
     names |= {value[2:] for value in EXE_FLAGS.values()}
     names |= {
-        "beta", "no-customizations", "mod-basedir", "openmw-cfg-out",
-        "customization-files",
+        "beta", "mod-basedir", "openmw-cfg-out", "customization-files",
     }
     return names
 

@@ -257,12 +257,14 @@ class _SwitchDialog(Gtk.Dialog):
     # ---------- rows ----------
 
     def _switch_grid(self, tool, command, current, on_change, order, locked=None,
-                     exclusive=()):
+                     exclusive=(), exclude=()):
         """Switch rows from the once-per-process --help result (self._flags).
 
         Membership is the app's usage whitelist (tool_flags.shown_flags, settings
-        owns the constants). A shown flag with no upstream help stays VISIBLE but
-        disabled with a "no upstream help" tooltip (never hidden, never cut).
+        owns the constants) plus the locked keys; exclude drops names the caller
+        represents elsewhere (the baseline pins --no-customizations). A shown
+        flag with no upstream help stays VISIBLE but disabled with a "no upstream
+        help" tooltip (never hidden, never cut).
         Long options only. Order from the UI usefulness list (locked first,
         unknown upstream keys last). Mutually exclusive pairs turn the partner off.
 
@@ -274,7 +276,9 @@ class _SwitchDialog(Gtk.Dialog):
         locked = locked or {}
         live = (self._flags or {}).get(command) or {}
         show = tool_flags.shown_flags(tool)
-        names = [f for f, info in live.items() if info.get("switch") and f in show]
+        names = [f for f, info in live.items()
+                 if info.get("switch") and (f in show or f in locked)
+                 and f not in exclude]
         names = _order_flags(names, order, locked)
         grid = Gtk.Grid(row_spacing=8, column_spacing=12)
         switches = {}
@@ -681,6 +685,8 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
             CONFIGURATOR_FLAG_ORDER,
             locked=self._locked,
             exclusive=tool_flags.CONFIGURATOR_EXCLUSIVE,
+            # The baseline pins --no-customizations above; no second toggle.
+            exclude=("no-customizations",) if self._baseline else (),
         )
         self.body.pack_start(grid, False, False, 0)
         self._pack_preview()

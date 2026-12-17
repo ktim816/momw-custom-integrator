@@ -32,18 +32,42 @@ def find_mod_component(parts, mod_norm):
     return best_i, best_q
 
 
-def get_data_path_yaml_index(path_str, yaml_order, replace_map):
-    """Most specific match among ALL candidate entries."""
+def build_data_path_index(yaml_order):
+    """mod_norm -> [(idx, extra_norms)]; an empty component never matches."""
+    index = {}
+    for idx, (mod_norm, extra_norms) in enumerate(yaml_order):
+        if mod_norm:
+            index.setdefault(mod_norm, []).append((idx, extra_norms))
+    return index
+
+
+def _candidates(parts, index):
+    """Entries whose mod component prefixes some path part, in yaml order.
+
+    find_mod_component accepts a part equal to mod_norm or starting with it,
+    so enumerating every part prefix finds exactly the entries a full scan
+    would keep; ascending idx preserves the strict > tie-break (brief 08).
+    """
+    found = {}
+    for part in parts:
+        for k in range(1, len(part) + 1):
+            mod_norm = part[:k]
+            for idx, extra_norms in index.get(mod_norm, ()):
+                found[idx] = (mod_norm, extra_norms)
+    return [(idx, *found[idx]) for idx in sorted(found)]
+
+
+def get_data_path_yaml_index(path_str, index, replace_map):
+    """Most specific match among the candidate entries of a prebuilt index."""
     path_clean = os.path.normpath(path_str)
 
     def find_in_yaml(target_path):
         parts = [normalize_path_part(p) for p in Path(target_path).parts]
+        candidates = _candidates(parts, index)
         best_score = None
         best_key = None
-        for idx, (mod_norm, extra_norms) in enumerate(yaml_order):
+        for idx, mod_norm, extra_norms in candidates:
             mi, mod_q = find_mod_component(parts, mod_norm)
-            if mi == -1:
-                continue
             if not extra_norms:
                 score = (mod_q, 0, mi, idx)
                 key = (idx, -1)
@@ -81,10 +105,8 @@ def get_data_path_yaml_index(path_str, yaml_order, replace_map):
             return best_key
 
         # Fallback by numeric prefix ("00 Core Files" ~ "00 Epic Plants")
-        for idx, (mod_norm, extra_norms) in enumerate(yaml_order):
+        for idx, mod_norm, extra_norms in candidates:
             mi, _ = find_mod_component(parts, mod_norm)
-            if mi == -1:
-                continue
             for i in range(mi + 1, len(parts)):
                 cp = get_prefix(parts[i])
                 if cp:

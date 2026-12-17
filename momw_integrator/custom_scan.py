@@ -1,7 +1,7 @@
 """Discover custom data paths and plugins under custom/ and custom/umo/.
 
 Scanning is incremental: each top-level mod folder gets a cheap change
-signature (its own mtime plus the mtimes of its immediate subdirectories).
+signature (its own mtime plus subdirectory mtimes down to depth 2).
 Folders whose signature matches the cached one are not walked at all - their
 previous result is reused. First run walks everything; later runs walk only
 what changed, and nothing when nothing changed.
@@ -102,22 +102,42 @@ def roots_status(mods_dir):
     return missing, errors
 
 
+def _newest_subdirs(directory, newest):
+    """Raise newest to the max mtime of the directory's real subdirs."""
+    try:
+        with os.scandir(directory) as it:
+            for entry in _subdirs(it):
+                try:
+                    newest = max(newest, entry.stat(follow_symlinks=False).st_mtime)
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return newest
+
+
 def fingerprint(mod_root):
-    """Cheap change signature: the mod dir plus its immediate subdirectories."""
+    """Cheap change signature: the mod dir plus subdirs down to depth 2.
+
+    Depth 1 missed a plugin added inside an existing Mod/Sub/Data/: only
+    Data's mtime moves. Depth 2 catches it with one extra scandir per
+    first-level subdir - no hashing, no full walk (brief 03).
+    """
     try:
         newest = os.stat(mod_root).st_mtime
     except OSError:
         return 0.0
     try:
         with os.scandir(mod_root) as it:
-            for entry in it:
-                try:
-                    if entry.is_dir(follow_symlinks=False):
-                        newest = max(newest, entry.stat(follow_symlinks=False).st_mtime)
-                except OSError:
-                    continue
+            first = list(_subdirs(it))
     except OSError:
-        pass
+        return newest
+    for entry in first:
+        try:
+            newest = max(newest, entry.stat(follow_symlinks=False).st_mtime)
+        except OSError:
+            continue
+        newest = _newest_subdirs(entry.path, newest)
     return newest
 
 

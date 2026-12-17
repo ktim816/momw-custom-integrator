@@ -352,8 +352,6 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
                 base_plugins_list, custom_plugins_list, yml_index)
             if mlox_sort.map_plugin_name(p) is not None
         ]
-    # Popped after the plugin sort so mlox stderr warnings ride along too.
-    data_warnings = run_log.pop_warnings()
     plugin_forced = {}
     data_forced = build_data_before_anchors(
         data_rules_blocks, custom_data_set, base_data_set
@@ -464,6 +462,10 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         "unresolved": len(unresolved),
         "nearend_paths": len(near_end_set),
     }
+
+    # Drained after the simulation so seed-parse, data-sort, mlox stderr and
+    # missing-anchor warnings all ride along in this run's Problems tab.
+    data_warnings = run_log.pop_warnings()
 
     report(1.0, "Dry-run complete")
     return SortResult(

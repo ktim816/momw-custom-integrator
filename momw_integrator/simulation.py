@@ -2,6 +2,7 @@
 
 import os
 
+from . import run_log
 from .text import expand_home
 
 
@@ -22,7 +23,7 @@ def apply_inserts_to_base(base_list, grouped):
     for (kind, target), items in grouped.items():
         idx = find_anchor_index(result, target)
         if idx < 0:
-            print(f"⚠️ Симуляция: якорь не найден: {target}")
+            run_log.warn("Simulation: anchor not found: %s" % target)
             continue
         at = idx + 1 if kind == "after" else idx
         result[at:at] = items

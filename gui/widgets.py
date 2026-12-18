@@ -359,6 +359,9 @@ class PathRow(Gtk.Box):
 
         self.status = dim("")
         self.pack_start(self.status, False, False, 0)
+        # set_value("") on an already-empty entry fires no "changed"; the
+        # initial placeholder state must be composed here as well.
+        self._refresh_icon()
 
     def set_note(self, text):
         self._note = text or ""
@@ -374,7 +377,9 @@ class PathRow(Gtk.Box):
         value = self.entry.get_text().strip()
         pos = Gtk.EntryIconPosition.SECONDARY
         if not value:
-            self._state = ""
+            # An empty field keeps a status line: a placeholder, not a blank
+            # row that shifts the layout once a path lands (owner 12-18).
+            self._state = "Not set"
             self.entry.set_icon_from_icon_name(pos, None)
             self.entry.set_icon_tooltip_text(pos, None)
             self.status.set_text(self._compose())

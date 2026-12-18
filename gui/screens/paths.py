@@ -218,8 +218,10 @@ class PathsScreen(Gtk.Box):
             sibling = Path(cfg).parent / "momw-customizations.toml"
             if sibling.is_file():
                 self.r_toml.set_value(str(sibling))
-        if not self.r_toml.value() and config.TOML_PATH.is_file():
-            self.r_toml.set_value(str(config.TOML_PATH))
+        if not self.r_toml.value():
+            toml = discovery.find_file(discovery.TOML_CANDIDATES)
+            if toml:
+                self.r_toml.set_value(toml)
         tp = discovery.find_tools_pack()
         if tp:
             self.r_tools.set_value(tp)

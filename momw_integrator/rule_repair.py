@@ -5,45 +5,33 @@ Split out of rule_migration.py.
 import os
 
 from .baseline import norm_rel
+from .custom_scan import PLUGIN_EXT
 from .text import expand_home
 from .text import normalize_path_part
 
 from .rule_fields import INSERT_FIELD, PATH_FIELD, SEARCH_MAX_DEPTH, SEARCH_MAX_SCANDIRS
 
 
-def _repair_candidate(path):
-    """A single renamed level is safe to guess; anything deeper is not.
+def _plugin_names(path):
+    """Actual plugin file names at the top level of one data directory.
 
-    Walks up to the nearest existing ancestor and looks for a sibling whose
-    normalized name matches the vanished component, which catches case and
-    spacing changes such as 'Data Files' -> 'Data files'.
+    One scandir, no recursion: plugins sit at the top level. Shared by
+    plugin_index and the moved detectors' content evidence (brief 69).
     """
-    missing = []
-    current = path
-    while current and not os.path.isdir(current):
-        parent = os.path.dirname(current)
-        if parent == current:
-            return ""
-        missing.append(os.path.basename(current))
-        current = parent
-    if not missing:
-        return path
-    if len(missing) != 1:
-        return ""
-    want = normalize_path_part(missing[0])
+    out = []
     try:
-        with os.scandir(current) as it:
+        with os.scandir(path) as it:
             for entry in it:
-                if normalize_path_part(entry.name) != want:
-                    continue
                 try:
-                    if entry.is_dir(follow_symlinks=False):
-                        return entry.path
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
                 except OSError:
                     continue
+                if os.path.splitext(entry.name)[1].lower() in PLUGIN_EXT:
+                    out.append(entry.name)
     except OSError:
         pass
-    return ""
+    return out
 
 
 def _walk_dirs(root, cache):
@@ -122,17 +110,38 @@ def _custom_mod_root(path):
 
 
 def _moved_path_candidates(path, cache):
-    """Same-basename folders under the custom mod root (brief 55).
+    """Normalized-leaf folders under the custom mod root (briefs 55, 69).
 
-    The sibling repair (_repair_candidate) only sees a renamed level next to
-    the vanished one; this catches a leaf that moved deeper inside its mod.
-    A vanished mod root leaves the legacy missing verdict untouched.
+    One predicate covers the deep move and the single-level sibling repair:
+    a renamed level next to the vanished one is a depth-1 hit of the same
+    walk, so case and spacing changes ('Data Files' -> 'Data files') match
+    too. At/above the mod root only the depth-1 sibling scan applies; a
+    vanished mod root otherwise keeps the legacy missing verdict.
     """
+    leaf = normalize_path_part(os.path.basename(path))
     root = _custom_mod_root(path)
-    if not root or not os.path.isdir(root):
-        return []
-    leaf = os.path.basename(path)
-    out = [p for p in _walk_dirs(root, cache) if os.path.basename(p) == leaf]
+    if root and os.path.isdir(root):
+        out = [
+            p for p in _walk_dirs(root, cache)
+            if normalize_path_part(os.path.basename(p)) == leaf
+        ]
+    else:
+        parent = os.path.dirname(path)
+        if not os.path.isdir(parent):
+            return []
+        out = []
+        try:
+            with os.scandir(parent) as it:
+                for entry in it:
+                    if normalize_path_part(entry.name) != leaf:
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            out.append(entry.path)
+                    except OSError:
+                        continue
+        except OSError:
+            pass
     return sorted(out, key=lambda c: (len(c.split(os.sep)), c))
 
 
@@ -172,7 +181,7 @@ def analyze_paths(custom_paths, walk_cache=None):
     unused folders itself, so base entries are its business. Folders under
     custom/ and custom/umo/ are unmanaged, and their records live in state.json,
     which we may re-point or prune. A missing path whose leaf moved inside its
-    mod root gets the moved verdict with the same-basename candidates.
+    mod root gets the moved verdict with the normalized-leaf candidates.
     """
     if walk_cache is None:
         walk_cache = {}
@@ -185,12 +194,8 @@ def analyze_paths(custom_paths, walk_cache=None):
         exists = os.path.isdir(path)
         if exists and not _dir_is_empty(path):
             continue
-        repair = "" if exists else _repair_candidate(path)
-        candidates = [repair] if repair else []
-        if not exists and not repair:
-            moved = _moved_path_candidates(path, walk_cache)
-            if moved:
-                repair, candidates = moved[0], moved
+        candidates = [] if exists else _moved_path_candidates(path, walk_cache)
+        repair = candidates[0] if candidates else ""
         if exists:
             status = "empty"
         else:

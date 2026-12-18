@@ -4,21 +4,56 @@ import re
 from pathlib import Path
 
 from .atomic import atomic_write_text
+from .settings import Settings
+from .syntax_schemes import INDENTS
 
 
 def toml_str(value):
     return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _array_span(text, key):
+    """(start, end) offsets of the WHOLE lines carrying `key = [ ... ]`.
+
+    Quote-aware scan: a ']' inside a quoted path never closes the array, so
+    an inline or indented closing bracket is found without truncating values
+    (the old first-']' regex cut arrays like ["Old]Path"] mid-string).
+    None when the key has no array or the array never closes.
+    """
+    m = re.search(rf"^{re.escape(key)}\s*=\s*\[", text, re.MULTILINE)
+    if m is None:
+        return None
+    start = text.rfind("\n", 0, m.start()) + 1
+    quote = ""
+    depth = 1
+    i = m.end()
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 2
+                continue
+            if c == quote:
+                quote = ""
+        elif c in "\"'":
+            quote = c
+        elif c == "[":
+            depth += 1
+        elif c == "]":
+            depth -= 1
+            if depth == 0:
+                end = text.find("\n", i)
+                return start, len(text) if end == -1 else end
+        i += 1
+    return None
+
+
 def write_array(text, key, values):
     body = key + " = [\n" + "".join(f"    {toml_str(v)},\n" for v in values) + "]"
-    for pattern in (
-        rf"^{key}\s*=\s*\[[\s\S]*?^\]",
-        rf"^{key}\s*=\s*\[[\s\S]*?\]",
-    ):
-        rx = re.compile(pattern, re.MULTILINE)
-        if rx.search(text):
-            return rx.sub(lambda _m: body, text, count=1)
+    span = _array_span(text, key)
+    if span is not None:
+        start, end = span
+        return text[:start] + body + text[end:]
     m = re.search(r"^listName\s*=.*$", text, re.MULTILINE)
     if m:
         return text[: m.end()] + "\n\n" + body + text[m.end() :]
@@ -32,8 +67,12 @@ def set_removes(path, remove_data, remove_content, list_name):
     appended when absent. An unnamed write used to fall back to the first block
     (or to bare arrays over the whole text), guessing a pack the caller never
     chose; it is refused instead.
+
+    Brief 66: the result is normalized with the PERSISTED indent select, the
+    same file-wide whitespace policy build_toml applies, so direct writes and
+    the preview stop diverging on indent.
     """
-    from .toml_writer import _blocks, _find_span
+    from .toml_writer import _blocks, _find_span, _normalize_whitespace
 
     if not list_name:
         raise ValueError("set_removes needs a pack name; refusing to guess a block")
@@ -56,6 +95,8 @@ def set_removes(path, remove_data, remove_content, list_name):
         chunk = write_array(chunk, "removeData", data)
         chunk = write_array(chunk, "removeContent", content)
         text = prefix + chunk
+    indent = INDENTS[Settings().toml_preview()["indent"]]
+    text = _normalize_whitespace(text, indent)
     commit_toml(path, text)
     return text
 

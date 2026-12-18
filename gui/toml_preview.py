@@ -1,7 +1,11 @@
 """WYSIWYG TOML preview page for the Sort result dialog (brief 43).
 
 One text source: the indent select regenerates result.toml through the SAME
-build_toml the pipeline ran, and Apply writes result.toml verbatim. Owner
+build_toml the pipeline ran, and Apply writes result.toml verbatim. Both the
+regeneration and the diff base ride the run's single TOML snapshot
+(SortResult.base_text, brief 65), never a fresh disk read: an external edit
+between run and Apply changes neither the preview nor the applied bytes -
+the Apply guard refuses the write instead. Owner
 decisions (12-08, replace the brief's hunk-only unified diff): render in .diff
 format but with FULL context - the entire result file is visible, every line
 prefixed (" " untouched, "+" generated, "-" removed base line), and no --- /
@@ -41,7 +45,6 @@ from gi.repository import GLib, Gtk, GtkSource, PangoCairo
 from gui.icons import gtk_settings  # noqa: E402
 from gui.widgets import dim, scheme_family, scrolled  # noqa: E402
 from momw_integrator import syntax_schemes as syn  # noqa: E402
-from momw_integrator.config import TOML_PATH  # noqa: E402
 from momw_integrator.toml_writer import AUTO_MARKER, build_toml  # noqa: E402
 
 _INDENT_LABELS = (("2", "2 spaces"), ("4", "4 spaces"), ("8", "8 spaces"),
@@ -227,6 +230,7 @@ class TomlPreview(TomlPreviewTags, TomlPreviewFold, Gtk.Box):
             self.result.grouped_data, self.result.grouped_plugins,
             list_name=self.result.list_name,
             indent=syn.INDENTS[self.indent_key],
+            text=self.result.base_text,
         )
 
     # ---- rendering ----
@@ -251,7 +255,9 @@ class TomlPreview(TomlPreviewTags, TomlPreviewFold, Gtk.Box):
         return marked
 
     def _render(self):
-        base = TOML_PATH.read_text("utf-8") if TOML_PATH.exists() else ""
+        # Brief 65: the diff base is the run's snapshot, never a fresh disk
+        # read - the preview shows exactly what Apply will write or refuse.
+        base = self.result.base_text
         result = self.result.toml
         generated = self._generated_lines()
         base_lines = base.splitlines(keepends=True)

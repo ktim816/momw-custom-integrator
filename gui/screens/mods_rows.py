@@ -3,7 +3,6 @@ import os
 
 from gui.widgets import short_path
 
-from momw_integrator import base_remap
 from momw_integrator import baseline as baseline_store
 from momw_integrator.blacklist import prepare
 from momw_integrator.blacklist import state_pre
@@ -190,15 +189,8 @@ class ModsRows:
             prepared = prepare(m["remove_data"])
         staged = self._staged_keys(key)
         dates = self._custom_dates() if custom else {}
-        # Display-only remap overlay (brief 56): the tree shows the new folder
-        # for a re-pointed base path. validate_rules above stays on the clean
-        # paths so the removeData old rule keeps resolving against the base.
-        display_paths = (
-            paths if custom
-            else base_remap.overlay(paths, m.get("name"), remap=m.get("base_remap"))
-        )
         tree = build_display_tree(
-            display_paths, self.app.root_dir, custom=custom, extra_rules=extra_rules
+            paths, self.app.root_dir, custom=custom, extra_rules=extra_rules
         )
         by_key = {}
         for node in flatten(tree):

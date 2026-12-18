@@ -275,3 +275,30 @@ class PendingEdits:
                     target = value
             out.append((target, label, before, after, value, kind, action))
         return out
+
+
+def replace_paths(pack, pairs):
+    """Staged edits follow a point replacement old->new (brief 68 addendum).
+
+    remove_data and custom_paths values name data folders and ride the move;
+    plugin kinds never name a folder. Returns the number of values rewritten.
+    """
+    from .text import remap_ref
+
+    edits = PendingEdits(pack)
+    if edits.is_empty():
+        return 0
+    changed = 0
+    for kind in PATH_KINDS:
+        for action in ACTIONS:
+            values = edits.edits[kind][action]
+            for i, v in enumerate(values):
+                for old, new in pairs:
+                    mapped = remap_ref(v, old, new)
+                    if mapped is not None and mapped != v:
+                        values[i] = mapped
+                        changed += 1
+                        break
+    if changed:
+        edits.flush()
+    return changed

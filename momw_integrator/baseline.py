@@ -120,6 +120,37 @@ def invalidate(pack):
             pass
 
 
+def replace_paths(pack, pairs):
+    """Point-edit every existing site snapshot's data list old->new (brief 68).
+
+    Schema and stamps are preserved; content names never change on a folder
+    move. An absent site baseline is not created: its next capture reads the
+    edited cfg. A target already present drops the old entry, never duplicates.
+    Returns the number of site files edited.
+    """
+    mapping = {str(old): str(new) for old, new in pairs}
+    edited = 0
+    for site in SITES:
+        path = _file(pack, site)
+        raw = _read(path)
+        if raw is None:
+            continue
+        out, seen, changed = [], set(), False
+        for p in raw.get("data") or []:
+            q = mapping.get(p, p)
+            if q != p:
+                changed = True
+            if q not in seen:
+                seen.add(q)
+                out.append(q)
+        if not changed:
+            continue
+        raw["data"] = out
+        atomic_write_text(path, json.dumps(raw, indent=2))
+        edited += 1
+    return edited
+
+
 def base_lists(baseline, mods_dir):
     """Split a snapshot into base paths and base content names."""
     if not baseline:

@@ -149,7 +149,8 @@ def rule_report(model, root, caches, force=False):
             removed=read_removed(config.TOML_PATH, m.get("name")),
         )
         report += rule_migration.analyze_base(
-            base, root, m["disk_remove_data"], walk_cache=walks
+            base, root, m["disk_remove_data"], walk_cache=walks,
+            applied=m.get("base_remap"),
         )
     caches.rule_report = (key, report)
     return report

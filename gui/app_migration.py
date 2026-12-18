@@ -120,14 +120,13 @@ class AppMigration:
                 self.settings["customizations"], inserts, self.current_list()
             )
         if paths:
-            rule_migration.apply_paths(self.custom_lists, paths)
+            rule_migration.apply_paths(
+                self.custom_lists, paths, self.current_list()
+            )
         if base:
             rule_migration.apply_base_remap(
-                self.settings["customizations"],
                 [(d[1], d[2]) for d in base],
                 self.current_list(),
-                self.model["base_paths"],
-                self.root_dir,
             )
         self.say("Adapted " + plural(len(decisions), "entry", "entries") + ".")
         # Stay quiet about whatever is left until the pack itself changes again.

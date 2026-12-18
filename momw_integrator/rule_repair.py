@@ -265,13 +265,14 @@ def analyze_inserts(inserts, index, base_content=(), removed=None):
     return out
 
 
-def apply_paths(custom_lists, decisions):
+def apply_paths(custom_lists, decisions, list_name):
     """Re-point or forget custom data paths in the scan cache. Base paths untouched.
 
     Discovery lives in custom_cache.mods (paths relative to the cache root, plugins
     keyed by raw name), so the re-point reconstructs absolute, edits, and stores
     relative again; the off flag (user intent) moves with the path. The next rescan
-    reconciles the mod roots themselves.
+    reconciles the mod roots themselves. Existing TOML references and staged
+    pending edits naming a re-pointed path follow the move (brief 68 addendum).
     """
     from .text import abs_from_root, rel_to_root
 
@@ -315,6 +316,12 @@ def apply_paths(custom_lists, decisions):
         if target and was_off:
             off.add(target)
         touched += 1
+    pairs = [(old, new) for _field, old, new in decisions if new]
+    if pairs:
+        from . import config, pending, toml_edit
+
+        toml_edit.rewrite_refs(config.TOML_PATH, list_name, pairs)
+        pending.replace_paths(list_name, pairs)
     if touched:
         custom_lists.flush()
     return touched

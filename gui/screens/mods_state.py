@@ -233,9 +233,9 @@ class ModsState:
         cache = getattr(cl, "cache", None) or {}
         root = cache.get("root") or ""
         return {
-            abs_from_root(key, root): entry["fp"]
+            abs_from_root(key, root): entry["mtime"]
             for key, entry in (cache.get("mods") or {}).items()
-            if entry.get("fp")
+            if entry.get("mtime")
         }
 
     @staticmethod

@@ -1,17 +1,18 @@
 """Discover custom data paths and plugins under custom/ and custom/umo/.
 
 Scanning is incremental: each top-level mod folder gets a cheap change
-signature (its own mtime plus subdirectory mtimes down to depth 2).
-Folders whose signature matches the cached one are not walked at all - their
-previous result is reused. First run walks everything; later runs walk only
-what changed, and nothing when nothing changed.
+signature (sha1 over its own and its subdirs' (relpath, mtime_ns) down to
+depth 3). Folders whose signature matches the cached one are not walked at
+all - their previous result is reused. First run walks everything; later runs
+walk only what changed, and nothing when nothing changed.
 
 RULES_VERSION must be bumped whenever detection rules change (new resource
-folder names, new plugin extensions). A mismatch invalidates the whole cache,
-otherwise unchanged folders would keep returning results produced by the old
-rules.
+folder names, new plugin extensions, a new signature scheme). A mismatch
+invalidates the whole cache, otherwise unchanged folders would keep returning
+results produced by the old rules.
 """
 
+import hashlib
 import os
 import time
 from collections import defaultdict
@@ -20,7 +21,7 @@ from pathlib import Path
 from . import fresh
 from .text import abs_from_root, plural, rel_to_root
 
-RULES_VERSION = 3
+RULES_VERSION = 4
 
 RESOURCE_DIRS = {
     "meshes",
@@ -47,6 +48,9 @@ RESOURCE_DIRS = {
 PLUGIN_EXT = {".esp", ".esm", ".omwaddon", ".omwgame", ".omwscripts"}
 IGNORE_DIRS = {"__macosx", ".git", ".svn", ".hg", "dump", "ww"}
 MAX_DEPTH = 7
+# Signature coverage: dirs at relative depth 1..3 enter the digest (brief 70
+# Step-0 adopted depth 3: 1.87x scandirs, 1.45x wall vs depth 2).
+FINGERPRINT_DEPTH = 3
 
 
 def _subdirs(it):
@@ -82,11 +86,12 @@ def mod_dirs(mods_dir):
 
 
 def roots_status(mods_dir):
-    """Classify the custom roots for the empty-state dialog (brief 14).
+    """Classify the custom roots and mod folders for the empty-state dialog.
 
     Returns (missing, errors): missing lists absent root paths, errors lists
-    "path: reason" lines for roots that exist but cannot be opened. The
-    scanner tolerates unreadable folders; the dialog must report them.
+    "path: reason" lines for roots AND mod folders that exist but cannot be
+    opened (brief 70). The scanner tolerates unreadable folders; the dialog
+    must report them instead of letting them vanish silently.
     """
     base = Path(mods_dir) / "custom"
     missing, errors = [], []
@@ -99,78 +104,100 @@ def roots_status(mods_dir):
                 pass
         except OSError as exc:
             errors.append("%s: %s" % (root, exc))
+    for mod in mod_dirs(mods_dir):
+        try:
+            with os.scandir(mod):
+                pass
+        except OSError as exc:
+            errors.append("%s: %s" % (mod, exc))
     return missing, errors
 
 
-def _newest_subdirs(directory, newest):
-    """Raise newest to the max mtime of the directory's real subdirs."""
+def _signature(mod_root):
+    """(digest, newest mtime) from one walk; ("", 0.0) when the root is unreadable.
+
+    The digest is sha1 over sorted (relpath, mtime_ns) of the mod dir and its
+    real subdirs down to FINGERPRINT_DEPTH (brief 70). A max-mtime signature
+    missed a plugin added while directory mtimes were restored (archive
+    extraction puts them back): the new subdir's relpath changes the digest
+    even when every stamp is old. Depth 3 catches a plugin landing three
+    levels down; Step-0 measured 1.87x scandirs / 1.45x wall versus depth 2
+    on the live tree. An unreadable mod root returns a falsy digest so the
+    folder is rescanned every time instead of caching a blind result. The
+    newest mtime rides along for the Custom tab's newest-first display sort
+    (the digest itself is not a date).
+    """
     try:
-        with os.scandir(directory) as it:
-            for entry in _subdirs(it):
-                try:
-                    newest = max(newest, entry.stat(follow_symlinks=False).st_mtime)
-                except OSError:
-                    continue
+        root_stamp = os.stat(mod_root).st_mtime_ns
     except OSError:
-        pass
-    return newest
+        return "", 0.0
+    rows = [(".", root_stamp)]
+    stack = [(mod_root, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth >= FINGERPRINT_DEPTH:
+            continue
+        try:
+            with os.scandir(current) as it:
+                entries = list(_subdirs(it))
+        except OSError:
+            if current == mod_root:
+                return "", 0.0
+            continue
+        for entry in entries:
+            try:
+                stamp = entry.stat(follow_symlinks=False).st_mtime_ns
+            except OSError:
+                continue
+            rows.append((os.path.relpath(entry.path, mod_root), stamp))
+            stack.append((entry.path, depth + 1))
+    digest = hashlib.sha1()
+    for rel, stamp in sorted(rows):
+        digest.update(("%s|%d\n" % (rel, stamp)).encode("utf-8"))
+    return digest.hexdigest(), max(stamp for _rel, stamp in rows) / 1e9
 
 
 def fingerprint(mod_root):
-    """Cheap change signature: the mod dir plus subdirs down to depth 2.
-
-    Depth 1 missed a plugin added inside an existing Mod/Sub/Data/: only
-    Data's mtime moves. Depth 2 catches it with one extra scandir per
-    first-level subdir - no hashing, no full walk (brief 03).
-    """
-    try:
-        newest = os.stat(mod_root).st_mtime
-    except OSError:
-        return 0.0
-    try:
-        with os.scandir(mod_root) as it:
-            first = list(_subdirs(it))
-    except OSError:
-        return newest
-    for entry in first:
-        try:
-            newest = max(newest, entry.stat(follow_symlinks=False).st_mtime)
-        except OSError:
-            continue
-        newest = _newest_subdirs(entry.path, newest)
-    return newest
-
-
-def _inspect(directory):
-    """Return (plugin_names, has_resource_dir) for one directory."""
-    plugins, resource = [], False
-    try:
-        with os.scandir(directory) as it:
-            for entry in it:
-                name = entry.name
-                try:
-                    if entry.is_dir(follow_symlinks=False):
-                        if name.lower() in RESOURCE_DIRS:
-                            resource = True
-                    elif entry.is_file(follow_symlinks=False):
-                        if os.path.splitext(name)[1].lower() in PLUGIN_EXT:
-                            plugins.append(name)
-                except OSError:
-                    continue
-    except OSError:
-        pass
-    return plugins, resource
+    """Change signature alone; falsy when the mod root cannot be read."""
+    return _signature(mod_root)[0]
 
 
 def scan_mod(mod_root):
-    """Walk one mod folder. Returns (paths, names_by_lower, homes)."""
+    """Walk one mod folder. Returns (paths, names_by_lower, homes).
+
+    One scandir per directory feeds both the plugin/resource inspection and
+    the descent (brief 70); the two-pass walk read every directory twice.
+    """
     paths = set()
     homes = defaultdict(list)
     names = {}
     stack = [(mod_root, 0)]
     while stack:
         current, depth = stack.pop()
-        plugins, resource = _inspect(current)
+        plugins, resource, subdirs = [], False, []
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            low = name.lower()
+                            if low in RESOURCE_DIRS:
+                                resource = True
+                            if (
+                                depth < MAX_DEPTH
+                                and low not in IGNORE_DIRS
+                                and low not in RESOURCE_DIRS
+                                and not name.startswith("._")
+                            ):
+                                subdirs.append((entry.path, depth + 1))
+                        elif entry.is_file(follow_symlinks=False):
+                            if os.path.splitext(name)[1].lower() in PLUGIN_EXT:
+                                plugins.append(name)
+                    except OSError:
+                        continue
+        except OSError:
+            pass
         if plugins or resource:
             norm = os.path.normpath(current)
             paths.add(norm)
@@ -178,19 +205,7 @@ def scan_mod(mod_root):
                 low = name.lower()
                 homes[low].append(norm)
                 names[low] = name
-        if depth >= MAX_DEPTH:
-            continue
-        try:
-            with os.scandir(current) as it:
-                for entry in _subdirs(it):
-                    low = entry.name.lower()
-                    if low in IGNORE_DIRS or low in RESOURCE_DIRS:
-                        continue
-                    if entry.name.startswith("._"):
-                        continue
-                    stack.append((entry.path, depth + 1))
-        except OSError:
-            continue
+        stack.extend(subdirs)
     return sorted(paths), names, dict(homes)
 
 
@@ -215,7 +230,7 @@ def scan_incremental(mods_dir, cache=None, progress=None):
     for index, root in enumerate(roots):
         key = rel_to_root(os.path.normpath(root), mods_dir)
         live.add(key)
-        fp = fingerprint(root)
+        fp, mtime = _signature(root)
         entry = mods.get(key)
         if entry and fp and entry.get("fp") == fp:
             paths = [abs_from_root(p, mods_dir) for p in entry.get("paths") or []]
@@ -233,6 +248,7 @@ def scan_incremental(mods_dir, cache=None, progress=None):
             }
             mods[key] = {
                 "fp": fp,
+                "mtime": mtime,
                 "paths": [rel_to_root(p, mods_dir) for p in paths],
                 "plugins": plugins,
             }

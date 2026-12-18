@@ -165,7 +165,9 @@ class AppJobs:
         def runner():
             try:
                 result = work()
-            except (OSError, ValueError) as exc:
+            except Exception as exc:
+                # Any worker exception must release busy/nav: a dead thread
+                # with a narrow catch leaves the UI gated forever (brief 71).
                 GLib.idle_add(self._task_failed, str(exc))
                 return
             GLib.idle_add(self._task_done, result, on_done, label)

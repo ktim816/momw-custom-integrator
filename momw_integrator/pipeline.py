@@ -63,6 +63,10 @@ class SortResult:
     # regenerates result.toml with the selected indent through the SAME
     # build_toml call, so it needs exactly what the first call received.
     list_name: str = ""
+    # The run's single TOML read (brief 65): the preview diffs against this
+    # snapshot and Apply compares live disk against it before commit_toml,
+    # so an external edit between run and Apply is refused, never overwritten.
+    base_text: str = ""
 
 
 def active_pack(cfg_data, settings=None, doc=None):
@@ -461,15 +465,15 @@ def _simulate_preview(base_data_raw, base_content_raw, grouped_data,
     """Removed entries stay visible so MergeDialog can label them OFF."""
     sim_base_data = list(base_data_raw)
     sim_base_plugins = list(base_content_raw)
-    sim_data = apply_inserts_to_base(
+    sim_data, data_misses = apply_inserts_to_base(
         sim_base_data, _sim_tail_grouped(grouped_data, last_base, sim_base_data)
     )
     sim_data, _ = apply_replacements(sim_data, replace_map)
-    sim_plugins = apply_inserts_to_base(
+    sim_plugins, plugin_misses = apply_inserts_to_base(
         sim_base_plugins,
         _sim_tail_grouped(grouped_plugins, last_plugin, sim_base_plugins),
     )
-    return sim_data, sim_plugins
+    return sim_data, sim_plugins, data_misses + plugin_misses
 
 
 def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
@@ -574,9 +578,15 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
                       text=toml_text if text_err is None else None)
 
     report(0.93, "Simulating result")
-    sim_data, sim_plugins = _simulate_preview(
+    sim_data, sim_plugins, anchor_misses = _simulate_preview(
         base_data_raw, base_content_raw, grouped_data, grouped_plugins,
         last_base, last_plugin, replace_map)
+    # Brief 65 (owner-confirmed narrowing): an absent insert anchor aborts the
+    # configurator, so the prediction is a blocking error, not a warning.
+    for target in dict.fromkeys(anchor_misses):
+        errors.append(
+            "Insert anchor not found: %s - the configurator aborts on a "
+            "missing anchor" % target)
 
     total = sum(len(v) for v in grouped_data.values()) + sum(
         len(v) for v in grouped_plugins.values()
@@ -589,8 +599,8 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         "nearend_paths": len(near_end_set),
     }
 
-    # Drained after the simulation so seed-parse, data-sort, mlox stderr and
-    # missing-anchor warnings all ride along in this run's Problems tab.
+    # Drained after the simulation so seed-parse, data-sort and mlox stderr
+    # warnings all ride along in this run's Problems tab.
     data_warnings = run_log.pop_warnings()
 
     report(1.0, "Dry-run complete")
@@ -610,6 +620,7 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         warnings=data_warnings,
         errors=errors,
         list_name=pack_name,
+        base_text=toml_text,
     )
 
 

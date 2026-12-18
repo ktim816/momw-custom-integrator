@@ -1,6 +1,7 @@
 """ModsScreen actions mixin: row clicks, context menu, clipboard/browser, sort."""
 from functools import partial
 import os
+from pathlib import Path
 import subprocess
 import threading
 
@@ -13,6 +14,7 @@ from gi.repository import GLib, Gdk, Gio, Gtk
 from gui.app_status import BUSY_MSG
 from gui.screens.mods_dialogs import MergeDialog
 from gui.screens.mods_dialogs import RebuildPromptDialog
+from gui.screens.mods_dialogs import TomlConflictDialog
 from gui.screens.mods_state import T_HEADER
 
 from momw_integrator import sandbox
@@ -447,6 +449,25 @@ class ModsActions:
         dlg.destroy()
         if answer == Gtk.ResponseType.OK and not getattr(result, "errors", None):
             if not self.app._require_sync("Apply"):
+                return
+            # Brief 65: the preview rides the run's TOML snapshot; an external
+            # edit between run and Apply is refused with a reason, never a
+            # silent lost-update. Content comparison, not mtime alone.
+            path = Path(self.app.settings["customizations"])
+            try:
+                live = path.read_text("utf-8") if path.is_file() else ""
+            except (OSError, UnicodeDecodeError):
+                live = None
+            if live != result.base_text:
+                conflict = TomlConflictDialog(self.app)
+                choice = conflict.run()
+                conflict.destroy()
+                if choice == Gtk.ResponseType.OK:
+                    self.app.run_sort_async(self._show_merge)
+                else:
+                    self.app.say(
+                        "Apply cancelled - the file changed on disk; "
+                        "nothing was written.")
                 return
             # Owner decision (brief 10): prompt even when the sort is idempotent -
             # openmw.cfg may still be stale, so an unchanged TOML is not a reason

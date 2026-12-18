@@ -2,7 +2,6 @@
 
 import os
 
-from . import run_log
 from .text import expand_home
 
 
@@ -19,12 +18,19 @@ def find_anchor_index(base_list, target):
 
 
 def apply_inserts_to_base(base_list, grouped):
+    """(result, misses): inserts applied, absent anchors collected.
+
+    A miss is a blocking prediction (brief 65): the configurator aborts on an
+    absent anchor, so the pipeline turns misses into SortResult.errors and
+    Apply stays disabled. The simulation still continues to preview the rest.
+    """
     result = list(base_list)
+    misses = []
     for (kind, target), items in grouped.items():
         idx = find_anchor_index(result, target)
         if idx < 0:
-            run_log.warn("Simulation: anchor not found: %s" % target)
+            misses.append(target)
             continue
         at = idx + 1 if kind == "after" else idx
         result[at:at] = items
-    return result
+    return result, misses

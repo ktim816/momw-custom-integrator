@@ -82,6 +82,19 @@ def _problem_lines(_column, cell, model, it, _data):
     cell.set_property("text", cell.lines[0])
 
 
+def _prompt_body(dialog, text):
+    """Shared tail of the fixed-footprint prompts: brief-11 footprint, wrapped
+    dim body, decoration, show_all, and Cancel as the default response so
+    Escape and the window close button never accept."""
+    area = fixed_dialog(dialog)
+    pack_dialog_body(area, dim(text, wrap=True))
+    decorate_dialog(dialog)
+    # add_action_widget and the content row are not shown by run(); without
+    # show_all the modal opens as an empty title bar (buttons and body hidden).
+    dialog.show_all()
+    dialog.set_default_response(Gtk.ResponseType.CANCEL)
+
+
 class RebuildPromptDialog(Gtk.Dialog):
     """After a successful Apply, offer to run Rebuild Config now or postpone."""
 
@@ -115,22 +128,51 @@ class RebuildPromptDialog(Gtk.Dialog):
 
         # Tight padding keeps the content min-height under the 260 px default;
         # a taller default would be clamped up to the wrapped body's minimum.
-        area = fixed_dialog(self)
-        body = dim(
+        _prompt_body(
+            self,
             "Apply rewrote momw-customizations.toml, but openmw.cfg still "
             "describes the previous order. Rebuild Config regenerates "
             "openmw.cfg and the merged plugin for %s with your customizations "
             "applied. This can take several minutes. Later postpones the "
             "rebuild; run Rebuild Config on step 3 when ready." % pack,
-            wrap=True,
         )
-        pack_dialog_body(area, body)
-        decorate_dialog(self)
-        # add_action_widget and the content row are not shown by run(); without
-        # show_all the modal opens as an empty title bar (buttons and body hidden).
-        self.show_all()
-        # Escape and the window close button both mean postpone.
-        self.set_default_response(Gtk.ResponseType.CANCEL)
+
+
+class TomlConflictDialog(Gtk.Dialog):
+    """Apply guard (brief 65): the TOML changed on disk after the sort ran.
+
+    Applying the preview would overwrite the external edit, so the write is
+    refused with a reason: Reload re-runs the sort on the current file,
+    Cancel keeps the file untouched. Same fixed footprint as RebuildPromptDialog.
+    """
+
+    def __init__(self, app):
+        super().__init__(
+            title="File changed on disk", transient_for=app.win, modal=True,
+            destroy_with_parent=True,
+        )
+        cancel = button(
+            "Cancel",
+            tip="Keep the file as it is now; nothing is written",
+            icon="window-close-symbolic",
+        )
+        reload_btn = button(
+            "Reload",
+            tip="Re-run the sort on the current file and preview again",
+            style="suggested-action",
+            icon="view-refresh-symbolic",
+        )
+        cancel.set_can_default(True)
+        reload_btn.set_can_default(True)
+        self.add_action_widget(cancel, Gtk.ResponseType.CANCEL)
+        self.add_action_widget(reload_btn, Gtk.ResponseType.OK)
+        _prompt_body(
+            self,
+            "momw-customizations.toml was modified after this sort ran. "
+            "Apply would overwrite those changes with the preview, so "
+            "nothing was written. Reload runs the sort again on the "
+            "current file; Cancel keeps the file as it is.",
+        )
 
 
 class UmoRemoveDialog(Gtk.Dialog):

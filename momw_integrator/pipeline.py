@@ -227,13 +227,14 @@ def data_path_bias_rules(rule_pack, all_data, mlox=None, order=None):
 
 
 def absent_predicates(removed, pack_root):
-    """Presence filters for anchors: what inserts will no longer find in place.
+    """Presence filters for anchors: lines the removals will later delete.
 
     Entries listed in removeData/removeContent are part of the clean snapshot,
-    so they sit in base_*_set, yet they are gone when inserts are applied.
-    Anchors must be filtered by presence as well as by uniqueness; base_*_set
-    itself stays complete so the walk still knows where the vanished entries
-    were and can pick the closest surviving neighbour.
+    so they sit in base_*_set. The configurator removes them AFTER applying
+    inserts, so they are still present at insert time; we skip them as anchors
+    anyway (a conservative choice) so each insert anchors on a line that
+    survives. base_*_set itself stays complete so the walk still knows where
+    the to-be-removed entries were and can pick the closest surviving neighbour.
     """
 
     def data_absent(entry):
@@ -473,6 +474,8 @@ def _simulate_preview(base_data_raw, base_content_raw, grouped_data,
         sim_base_plugins,
         _sim_tail_grouped(grouped_plugins, last_plugin, sim_base_plugins),
     )
+    # Same insert -> replace order as the data leg and the configurator.
+    sim_plugins, _ = apply_replacements(sim_plugins, replace_map)
     return sim_data, sim_plugins, data_misses + plugin_misses
 
 

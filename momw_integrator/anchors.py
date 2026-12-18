@@ -30,11 +30,12 @@ def get_anchor(
     """Choose the after/before anchor for a custom item.
 
     unavailable: callable(entry) -> True when removeData/removeContent will delete
-    that line. Such an entry is still in base_set, because the clean capture sees
-    it, but it is gone by the time inserts are applied - anchoring to it makes the
-    configurator abort with "target line is not present". Candidates are therefore
-    filtered by presence as well as by uniqueness, and the walk moves on to the
-    next neighbour instead of failing.
+    that line. The configurator applies inserts BEFORE removals, so such a line is
+    still present at insert time and anchoring on it would succeed; we skip it
+    anyway and anchor on a surviving neighbour, so the generated anchor stays
+    valid after the removal and the insert keeps a stable position. Candidates
+    are therefore filtered by presence as well as by uniqueness, and the walk
+    moves on to the next neighbour.
 
     non_unique: the run's precomputed non_unique_paths(sorted_list). Computed
     here when absent, so a lone caller pays one pass instead of one scan per

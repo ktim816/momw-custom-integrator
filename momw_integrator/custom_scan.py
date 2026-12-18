@@ -3,8 +3,8 @@
 Scanning is incremental: each top-level mod folder gets a cheap change
 signature (its own mtime plus subdirectory mtimes down to depth 2).
 Folders whose signature matches the cached one are not walked at all - their
-previous result is reused. First run walks everything; later runs walk only
-what changed, and nothing when nothing changed.
+previous result is reused. First run walks everything; later runs
+walk only what changed, and nothing when nothing changed.
 
 RULES_VERSION must be bumped whenever detection rules change (new resource
 folder names, new plugin extensions). A mismatch invalidates the whole cache,
@@ -141,36 +141,42 @@ def fingerprint(mod_root):
     return newest
 
 
-def _inspect(directory):
-    """Return (plugin_names, has_resource_dir) for one directory."""
-    plugins, resource = [], False
-    try:
-        with os.scandir(directory) as it:
-            for entry in it:
-                name = entry.name
-                try:
-                    if entry.is_dir(follow_symlinks=False):
-                        if name.lower() in RESOURCE_DIRS:
-                            resource = True
-                    elif entry.is_file(follow_symlinks=False):
-                        if os.path.splitext(name)[1].lower() in PLUGIN_EXT:
-                            plugins.append(name)
-                except OSError:
-                    continue
-    except OSError:
-        pass
-    return plugins, resource
-
-
 def scan_mod(mod_root):
-    """Walk one mod folder. Returns (paths, names_by_lower, homes)."""
+    """Walk one mod folder. Returns (paths, names_by_lower, homes).
+
+    One scandir per directory feeds both the plugin/resource inspection and
+    the descent (brief 70); the two-pass walk read every directory twice.
+    """
     paths = set()
     homes = defaultdict(list)
     names = {}
     stack = [(mod_root, 0)]
     while stack:
         current, depth = stack.pop()
-        plugins, resource = _inspect(current)
+        plugins, resource, subdirs = [], False, []
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            low = name.lower()
+                            if low in RESOURCE_DIRS:
+                                resource = True
+                            if (
+                                depth < MAX_DEPTH
+                                and low not in IGNORE_DIRS
+                                and low not in RESOURCE_DIRS
+                                and not name.startswith("._")
+                            ):
+                                subdirs.append((entry.path, depth + 1))
+                        elif entry.is_file(follow_symlinks=False):
+                            if os.path.splitext(name)[1].lower() in PLUGIN_EXT:
+                                plugins.append(name)
+                    except OSError:
+                        continue
+        except OSError:
+            pass
         if plugins or resource:
             norm = os.path.normpath(current)
             paths.add(norm)
@@ -178,19 +184,7 @@ def scan_mod(mod_root):
                 low = name.lower()
                 homes[low].append(norm)
                 names[low] = name
-        if depth >= MAX_DEPTH:
-            continue
-        try:
-            with os.scandir(current) as it:
-                for entry in _subdirs(it):
-                    low = entry.name.lower()
-                    if low in IGNORE_DIRS or low in RESOURCE_DIRS:
-                        continue
-                    if entry.name.startswith("._"):
-                        continue
-                    stack.append((entry.path, depth + 1))
-        except OSError:
-            continue
+        stack.extend(subdirs)
     return sorted(paths), names, dict(homes)
 
 

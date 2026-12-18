@@ -68,30 +68,25 @@ def _row(base, path):
     return (str(path.relative_to(base)), kind, stamp)
 
 
-def fingerprint(root):
-    """Stable signature of a pack tree; empty when it cannot be read."""
+def _signature(root):
+    """(digest, folder set) from ONE _walk pass (brief 70).
+
+    poll and mark used to walk the tree twice - once for the fingerprint,
+    once for the folders; the rows carry both answers.
+    """
     base = Path(root) if root else None
     if base is None or not base.is_dir():
-        return ""
+        return "", set()
     rows = _walk(base)
     if not rows:
-        return ""
+        return "", set()
     digest = hashlib.sha1()
+    dirs = set()
     for rel, kind, stamp in rows:
         digest.update(("%s|%s|%d\n" % (rel, kind, stamp)).encode("utf-8"))
-    return digest.hexdigest()
-
-
-def folders(root):
-    """Directory paths two levels deep, for counting what an update changed."""
-    base = Path(root) if root else None
-    out = set()
-    if base is None or not base.is_dir():
-        return out
-    for rel, kind, _stamp in _walk(base):
         if kind == "d":
-            out.add(rel)
-    return out
+            dirs.add(rel)
+    return digest.hexdigest(), dirs
 
 
 class Freshness:
@@ -192,7 +187,7 @@ class Freshness:
         A fresh change resets the attempt flag: a new update means a new obligation
         to run the configurator, regardless of what was attempted before.
         """
-        current = fingerprint(root)
+        current, current_folders = _signature(root)
         if not current:
             return False
         if name not in self._marks:
@@ -200,7 +195,7 @@ class Freshness:
             return False
         if current == self._marks[name]:
             return False
-        now = folders(root)
+        now = current_folders
         before = self._folders.get(name, set())
         record = {
             "added": sorted(now - before),
@@ -308,8 +303,7 @@ class Freshness:
         Taking a baseline before an update must not settle anything: if the run
         changes nothing, an outstanding rebuild is still owed.
         """
-        self._marks[name] = fingerprint(root)
-        self._folders[name] = folders(root)
+        self._marks[name], self._folders[name] = _signature(root)
 
     def acknowledge(self, name, root):
         """The configurator ran: tree and openmw.cfg agree again, debt settled.

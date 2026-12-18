@@ -320,6 +320,8 @@ class AppPack:
         self.invalidate_mods()
 
     def remove_pack(self, pack):
+        """Trash the pack folder headless, like Remove with umo (owner 12-19):
+        gio trash needs no terminal review, the exit code alone verdicts it."""
         ml = next((m for m in self.packs if m.name == pack), None)
         if not ml or not ml.root:
             self.say("Pack folder not found.")
@@ -327,18 +329,24 @@ class AppPack:
         dlg = RemoveDialog(self, pack, ml.root)
         answer = dlg.run()
         dlg.destroy()
-        if answer == RemoveDialog.TRASH:
-            mode = "trash"
-        elif answer == RemoveDialog.DELETE:
-            mode = "delete"
-        else:
+        if answer != RemoveDialog.TRASH:
             return
-        command, title = commands.remove_command(ml.root, pack, mode)
-        if self.session.active_list == pack:
-            self.session.clear()
-            self.model = None
+        root = ml.root
 
-        def done():
+        def work():
+            try:
+                _path, status, reason = self._delete_one(root)
+            except Exception as exc:
+                return {"status": "failed", "reason": str(exc)}
+            return {"status": status, "reason": reason}
+
+        def done(result):
+            if result["status"] == "failed":
+                self.say("Trash failed: " + (result["reason"] or "unknown error"))
+                return
+            if self.session.active_list == pack:
+                self.session.clear()
+                self.model = None
             # The pack folder is gone: drop its baseline and debt on every site.
             from momw_integrator import freshness
             from momw_integrator import umo_mods
@@ -347,10 +355,9 @@ class AppPack:
             baseline_store.invalidate(pack)
             umo_mods.invalidate(pack)
             self.refresh_all(then="packs")
+            if result["status"] == "trashed":
+                self.say("Moved to trash: " + root)
+            else:
+                self.say("Pack folder already gone: " + root)
 
-        self._run_terminal(
-            title,
-            command,
-            done,
-            note="Folder: %s. Accept the result when the command finishes." % ml.root,
-        )
+        self.run_task("Trash " + pack, work, done, fraction=None)

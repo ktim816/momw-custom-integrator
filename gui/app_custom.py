@@ -190,9 +190,7 @@ class AppCustom:
         """
         if not os.path.exists(path):
             return path, "not found", ""
-        command, _title = commands.remove_command(
-            path, os.path.basename(path), "trash"
-        )
+        command, _title = commands.remove_command(path, os.path.basename(path))
         argv = sandbox.host_command(["bash", "-c", command])
         try:
             proc = subprocess.run(

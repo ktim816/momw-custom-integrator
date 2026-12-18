@@ -22,20 +22,6 @@ class AppPack:
             self.say("Install cancelled.")
             return
         self.session.select(pack)
-        if not self.settings["umo_ready"]:
-            self._run_terminal(
-                "umo setup",
-                self.umo_command("setup"),
-                lambda: self._after_setup(pack),
-                note="First run: authorise umo in the browser, then set the "
-                "mods and cache folders. Install starts afterwards.",
-            )
-        else:
-            self._umo_install(pack)
-
-    def _after_setup(self, pack):
-        self.settings["umo_ready"] = True
-        self.settings.save()
         self._umo_install(pack)
 
     def _pack_root(self, pack):
@@ -78,24 +64,34 @@ class AppPack:
         if callable(hook):
             hook()
 
-    def _umo_job(self, pack, title, note=""):
+    def _umo_job(self, pack, title, note="", setup=False):
         """Stamp pair + baseline mark BEFORE umo runs, then the terminal job.
 
         The stamp pair is captured before the run: a successful Update records
         the version it started from, not whatever the site shows when the job
         finishes (brief 27). The baseline is taken before umo touches anything,
         so the delta afterwards is exactly what this update brought in.
+
+        setup=True chains `umo setup` ahead of the install in the SAME terminal
+        window (owner 12-18): first-run authorisation and folders, then install
+        with the flags-dialog choices, one Accept at the end. && skips the
+        install when setup exits non-zero.
         """
         from momw_integrator import freshness, momw_api
 
         pair = momw_api.current_pair(pack)
         freshness.tracker().mark(pack, self._pack_root(pack))
-        self._run_terminal(
-            title + " " + pack,
-            self.umo_command("install", pack),
-            lambda: self._after_umo(pack, pair),
-            note=note,
-        )
+        command = self.umo_command("install", pack)
+        if setup:
+            command = self.umo_command("setup") + " && " + command
+
+        def done():
+            if setup:
+                self.settings["umo_ready"] = True
+                self.settings.save()
+            self._after_umo(pack, pair)
+
+        self._run_terminal(title + " " + pack, command, done, note=note)
 
     def update_pack(self, pack):
         if not pack or not self._require("umo", "umo"):
@@ -107,12 +103,14 @@ class AppPack:
         self._umo_job(pack, "Update")
 
     def _umo_install(self, pack):
-        self._umo_job(
-            pack,
-            "Install",
-            note="Without Nexus Premium, click Slow Download in every "
-            "browser tab that opens.",
-        )
+        note = ("Without Nexus Premium, click Slow Download in every "
+                "browser tab that opens.")
+        first_run = not self.settings["umo_ready"]
+        if first_run:
+            note = ("First run: authorise umo in the browser, then set the "
+                    "mods and cache folders. Install continues in this window "
+                    "afterwards. " + note)
+        self._umo_job(pack, "Install", note=note, setup=first_run)
 
     def _preflight_ok(self, pack, allow_missing=False):
         """Block a configurator job whose TOML would duplicate a content entry.

@@ -39,9 +39,9 @@ def replace_data(path, old, new):
 
     Matches the expanded, unquoted path; every other byte of the file is
     preserved. The replacement keeps the replaced line's quoting and ~ style.
-    Returns the number of data lines rewritten. The configurator owns the file
-    at Rebuild Config, which reproduces this remap from the TOML, so the edit is
-    immediate consistency, not the durable record.
+    Returns the number of data lines rewritten. Together with the baseline
+    point edit this IS the durable record (brief 68): no NEW TOML rule is
+    created; existing TOML references follow the move (toml_edit.rewrite_refs).
     """
     p = Path(path)
     if not p.is_file():

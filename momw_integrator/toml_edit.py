@@ -1,11 +1,13 @@
 """Edit remove* arrays in momw-customizations.toml, preserving everything else."""
 
+import os
 import re
 from pathlib import Path
 
 from .atomic import atomic_write_text
 from .settings import Settings
 from .syntax_schemes import INDENTS
+from .text import expand_home, remap_ref
 
 
 def toml_str(value):
@@ -174,6 +176,119 @@ def edit_inserts(text, list_name, tables, removals):
         chunk = chunk[:s] + repl + chunk[e:]
         prev_start = s
     return text[:start] + chunk + text[end:]
+
+
+def rewrite_refs(path, list_name, pairs):
+    """Point-replace references to moved folders inside one pack's span.
+
+    Brief 68 addendum: every record naming the old path follows the replacement
+    old->new - removeData/removeContent values, insert lines, insertBlock body
+    lines, after/before anchors and replace source/dest. No entry is added or
+    removed; insertBlock bodies keep their indentation and every other byte is
+    preserved. removeData/removeContent rewrites ride the canonical set_removes
+    policy (sorted, deduped, persisted indent). Returns the number of references
+    rewritten; 0 leaves the file byte-identical.
+    """
+    from . import customizations
+    from .openmw_cfg import _format_like
+    from .toml_writer import _blocks, _find_span, _normalize_whitespace
+
+    p = Path(path)
+    if not p.is_file() or not pairs:
+        return 0
+    text = p.read_text("utf-8", errors="replace")
+    doc, err = customizations.read_toml(text)
+    if err:
+        return 0
+    span = _find_span(_blocks(text), list_name)
+    if span is None:
+        return 0
+    _name, start, end = span
+    changed = 0
+
+    def map_token(token):
+        nonlocal changed
+        quote = token[:1] if token[:1] in ('"', "'") else ""
+        inner = token[1:-1] if quote and token[-1:] == quote else token
+        for old, new in pairs:
+            mapped = remap_ref(inner, old, new)
+            if mapped is None or mapped == inner:
+                continue
+            changed += 1
+            expanded = os.path.normpath(os.path.expanduser(expand_home(inner)))
+            if os.path.isabs(expanded):
+                mapped = _format_like(inner, mapped)
+            return quote + mapped + quote
+        return token
+
+    def map_line(token):
+        if token.startswith("data="):
+            return "data=" + map_token(token[5:].strip())
+        return map_token(token)
+
+    out = []
+    sub = None
+    in_body = False
+    for raw in text[start:end].splitlines(keepends=True):
+        body = raw.rstrip("\r\n")
+        newline = raw[len(body):]
+        stripped = body.strip()
+        head = re.match(
+            r"^\[\[Customizations\.(insert|replace|append)\]\]$", stripped
+        )
+        if head:
+            sub, in_body = head.group(1), False
+            out.append(raw)
+            continue
+        if stripped.startswith("[["):
+            sub, in_body = None, False
+            out.append(raw)
+            continue
+        if sub == "insert" and in_body:
+            if stripped.startswith('"""'):
+                in_body = False
+                out.append(raw)
+                continue
+            indent = body[: len(body) - len(body.lstrip())]
+            out.append(indent + map_line(stripped) + newline)
+            continue
+        if sub == "insert" and re.match(r'^insertBlock\s*=\s*"""', stripped):
+            in_body = True
+            out.append(raw)
+            continue
+        if sub == "insert":
+            m = re.match(r"^(\s*(?:insert|after|before)\s*=\s*)(.*)$", body)
+            if m:
+                out.append(m.group(1) + map_line(m.group(2).strip()) + newline)
+                continue
+        elif sub == "replace":
+            m = re.match(r"^(\s*(?:source|dest)\s*=\s*)(.*)$", body)
+            if m:
+                out.append(m.group(1) + map_token(m.group(2).strip()) + newline)
+                continue
+        out.append(raw)
+    new_chunk = "".join(out)
+
+    rd, rc, _rg, _rf = customizations.collect_removes(doc, list_name)
+    new_rd = [map_token(v) for v in rd]
+    new_rc = [map_token(v) for v in rc]
+    removes_changed = new_rd != rd or new_rc != rc
+    if removes_changed:
+        new_chunk = write_array(
+            new_chunk, "removeData", sorted(set(new_rd), key=str.lower)
+        )
+        new_chunk = write_array(
+            new_chunk, "removeContent", sorted(set(new_rc), key=str.lower)
+        )
+    if not changed:
+        return 0
+    text = text[:start] + new_chunk + text[end:]
+    if removes_changed:
+        text = _normalize_whitespace(
+            text, INDENTS[Settings().toml_preview()["indent"]]
+        )
+    commit_toml(path, text)
+    return changed
 
 
 def commit_toml(path, new_text):

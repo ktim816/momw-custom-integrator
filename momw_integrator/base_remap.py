@@ -1,12 +1,10 @@
-"""Per-pack base-path remap decisions (brief 56, owner decision 12-12).
+"""Per-pack applied-replacement registry (brief 56; brief 68 rework).
 
-A missing base path whose leaf moved inside its mod root is re-pointed old->new.
-The durable expression is the TOML removeData old + insert new, which Rebuild
-Config reproduces from the list data. This registry is the immediate-consistency
-layer: the live openmw.cfg is point-edited old->new and the Base Paths tree
-overlays the new folder for display. The baseline snapshot stays the clean
-configurator capture; the overlay is display-only and never feeds rule
-validation, so the removeData old rule keeps resolving against the clean base.
+A missing base path whose leaf moved inside its mod root is point-replaced
+old->new in openmw.cfg AND the pack's baseline snapshots; nothing is written
+to the TOML. This registry is the applied-marker: analyze_base skips recorded
+paths, so an applied replacement is never re-proposed. The Base Paths tree
+reads the edited baseline directly - there is no display overlay.
 """
 
 import json
@@ -39,41 +37,3 @@ def record(pack, pairs):
     path = _file(pack)
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(path, json.dumps(cur, indent=2))
-
-
-def forget(pack, olds):
-    cur = load(pack)
-    for old in olds:
-        cur.pop(str(old), None)
-    path = _file(pack)
-    if cur:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(path, json.dumps(cur, indent=2))
-    else:
-        try:
-            path.unlink()
-        except OSError:
-            pass
-
-
-def overlay(paths, pack, remap=None):
-    """Display-only old->new substitution for the Base Paths tree.
-
-    A remapped target already present in the list is not duplicated: the old
-    entry drops out instead. Rule validation never sees this mapping.
-    A caller that already holds the registry (the model build) passes it in
-    so the render path stays disk-free.
-    """
-    if remap is None:
-        if not pack:
-            return list(paths)
-        remap = load(pack)
-    if not remap:
-        return list(paths)
-    out, seen = [], set()
-    for p in paths:
-        q = remap.get(p, p)
-        if q not in seen:
-            seen.add(q)
-            out.append(q)
-    return out

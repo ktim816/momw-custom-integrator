@@ -170,8 +170,8 @@ def build_model(name, packs, mods_dir, settings_data, cfg_data, cfg_content,
         "disk_off_paths": disk_off_paths,
         "disk_off_plugins": disk_off_plugins,
         "plugin_homes": homes,
-        # Display-only remap registry, loaded here so the step-3 render stays
-        # disk-free (check_custom_sort counters); writers refresh the model.
+        # Applied-replacement registry (brief 68): analyze_base skips recorded
+        # paths; loaded here so the report path stays disk-free.
         "base_remap": base_remap.load(name),
     }
     return root_dir, replace_index, model

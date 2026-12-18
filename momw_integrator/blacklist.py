@@ -182,6 +182,53 @@ def read_base_cache(pack):
     return {}
 
 
+def rename_base_dirs(pack, pairs):
+    """Base-cache dir keys follow a point replacement old->new (brief 68).
+
+    Every existing per-(pack, site) store mirrors the move: the cached mtime
+    and plugin names ride along under the new key (descendant keys too), so the
+    next scan stays warm. A key already present under the new path wins; an
+    absent store is not created. Returns the number of stores edited.
+    """
+    import json
+
+    from . import baseline
+    from .text import rel_to_root
+
+    edited = 0
+    for site in baseline.SITES:
+        store = _base_cache_file(pack, site)
+        try:
+            raw = json.loads(store.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(raw, dict) or raw.get("schema") != BASE_CACHE_SCHEMA:
+            continue
+        root = raw.get("root") or ""
+        dirs = raw.get("dirs") or {}
+        changed = False
+        for old, new in pairs:
+            old_key = rel_to_root(os.path.normpath(str(old)), root)
+            new_key = rel_to_root(os.path.normpath(str(new)), root)
+            if old_key == new_key:
+                continue
+            for key in list(dirs):
+                if key == old_key:
+                    nk = new_key
+                elif key.startswith(old_key + os.sep):
+                    nk = new_key + key[len(old_key):]
+                else:
+                    continue
+                dirs.setdefault(nk, dirs.pop(key))
+                changed = True
+        if not changed:
+            continue
+        raw["dirs"] = dirs
+        atomic_write_text(store, json.dumps(raw, sort_keys=True))
+        edited += 1
+    return edited
+
+
 BASE_CACHE_SCHEMA = 1
 
 

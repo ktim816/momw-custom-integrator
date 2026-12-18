@@ -1,4 +1,4 @@
-"""One small confirmation before Customizations rules and data paths are adapted."""
+"""One small confirmation before rules, custom data paths and base paths adapt."""
 
 import os
 
@@ -63,6 +63,17 @@ STRIKE_REMOVED = True
 VALUE_KEYS = ("value", "rule", "path", "name", "entry", "old")
 TARGET_KEYS = ("proposal", "new", "target", "to", "replacement")
 STRUCTURAL_MARKERS = ("custom", "umo")
+
+OK_TOOLTIP = (
+    "Rewrite the rules and custom data paths from what is on disk; "
+    "point-replace moved base folders in openmw.cfg, the baseline snapshots "
+    "and every existing record naming them. A .bak copy of the TOML is "
+    "written first."
+)
+OK_BLOCKED_TOOLTIP = (
+    "Confirm the choice for every row with several matches first: "
+    "right-click the row and pick a target via Choose target."
+)
 
 
 def root_markers():
@@ -239,7 +250,7 @@ class RuleAdaptDialog(Gtk.Dialog):
 
     def __init__(self, app, problems):
         super().__init__(
-            title="Adapt Customizations rules", transient_for=app.win, modal=True
+            title="Adapt Customizations", transient_for=app.win, modal=True
         )
         self.set_default_size(DIALOG_WIDTH, -1)
         self.set_resizable(False)
@@ -258,13 +269,9 @@ class RuleAdaptDialog(Gtk.Dialog):
         _set_button_icon(skip, SKIP_ICONS)
         ok = self.add_button("Adapt rules", Gtk.ResponseType.OK)
         ok.get_style_context().add_class("suggested-action")
-        ok.set_tooltip_text(
-            "Rewrite the rules and custom data paths from what is on disk. "
-            "A .bak copy of the TOML is written first. Rows with several "
-            "matches apply only after you choose a target."
-        )
         _set_button_icon(ok, APPLY_ICONS)
-        ok.set_sensitive(bool(records))
+        self._ok_button = ok
+        self._refresh_ok()
 
         self.markers = root_markers()
         self.groups = {}
@@ -295,9 +302,11 @@ class RuleAdaptDialog(Gtk.Dialog):
 
         note = dim(
             "Rules and custom data paths are rewritten from what is on disk; "
-            "a .bak copy of the TOML is written first. Hover for full paths, "
-            "right-click to copy or choose a target, click an arrow to collapse "
-            "a group.",
+            "a moved base folder is point-replaced in openmw.cfg and the "
+            "baseline snapshots, and every existing record naming it follows "
+            "- TOML entries included, no new ones created. A .bak copy of the "
+            "TOML is written first. Hover for full paths, right-click to copy "
+            "or choose a target, click an arrow to collapse a group.",
             wrap=True,
         )
         note.set_max_width_chars(LABEL_CHARS)
@@ -471,6 +480,18 @@ class RuleAdaptDialog(Gtk.Dialog):
     def _choose(self, _item, record, cand):
         record["proposal"] = cand
         self._rebuild()
+        self._refresh_ok()
+
+    def _refresh_ok(self):
+        """OK stays blocked until every multi-candidate row has a chosen target."""
+        unchosen = any(
+            len(r.get("candidates") or []) > 1 and not r.get("proposal")
+            for r in self.records
+        )
+        self._ok_button.set_sensitive(bool(self.records) and not unchosen)
+        self._ok_button.set_tooltip_text(
+            OK_BLOCKED_TOOLTIP if unchosen else OK_TOOLTIP
+        )
 
     def _on_key(self, tree, event):
         if event.keyval not in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):

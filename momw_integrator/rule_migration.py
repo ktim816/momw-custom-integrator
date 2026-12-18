@@ -17,7 +17,6 @@ import os
 from pathlib import Path
 
 from .baseline import covering_keys, norm_rel, rel_keys
-from .custom_scan import PLUGIN_EXT
 from .customizations import collect_removes, insert_tables, read_toml
 from .text import norm_key, plural
 from .toml_edit import commit_toml, edit_inserts, set_removes
@@ -35,6 +34,7 @@ from .rule_fields import (
     SEARCH_MAX_SCANDIRS as SEARCH_MAX_SCANDIRS,
 )
 from .rule_repair import _moved_data_candidates, _moved_path_candidates as _moved_path_candidates
+from .rule_repair import _plugin_names
 from .rule_repair import (
     analyze_inserts as analyze_inserts,
     analyze_paths as analyze_paths,
@@ -51,20 +51,8 @@ def plugin_index(paths):
     """
     index = {}
     for folder in paths:
-        try:
-            with os.scandir(folder) as it:
-                for entry in it:
-                    try:
-                        if not entry.is_file(follow_symlinks=False):
-                            continue
-                    except OSError:
-                        continue
-                    if os.path.splitext(entry.name)[1].lower() in PLUGIN_EXT:
-                        index.setdefault(entry.name.lower(), []).append(
-                            (entry.name, folder)
-                        )
-        except OSError:
-            continue
+        for name in _plugin_names(folder):
+            index.setdefault(name.lower(), []).append((name, folder))
     return index
 
 

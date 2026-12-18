@@ -115,15 +115,14 @@ def build_model(name, packs, mods_dir, settings_data, cfg_data, cfg_content,
             custom_paths.append(p)
     custom_paths.extend(sorted(custom_lists.all(True) - seen_custom))
 
+    base_cache = blacklist.read_base_cache(name)
     homes = (
         old_model["plugin_homes"]
         if old_model and old_model.get("name") == name
         else {}
     )
     if not homes:
-        homes = homes_from_cache(
-            custom_lists.cache, blacklist.read_base_cache(name), base_paths
-        )
+        homes = homes_from_cache(custom_lists.cache, base_cache, base_paths)
     custom_names = {n.lower() for n in custom_lists.all(False)}
     for plugin, dirs in homes.items():
         # plugin_homes covers base folders as well now, the vanilla Data Files
@@ -173,5 +172,9 @@ def build_model(name, packs, mods_dir, settings_data, cfg_data, cfg_content,
         # Applied-replacement registry (brief 68): analyze_base skips recorded
         # paths; loaded here so the report path stays disk-free.
         "base_remap": base_remap.load(name),
+        # Scan caches for the moved detectors' content evidence (brief 69);
+        # loaded here so the report path stays disk-free.
+        "base_cache": base_cache,
+        "custom_cache": custom_lists.cache,
     }
     return root_dir, replace_index, model

@@ -5,45 +5,33 @@ Split out of rule_migration.py.
 import os
 
 from .baseline import norm_rel
-from .text import expand_home
+from .custom_scan import PLUGIN_EXT
+from .text import abs_from_root, expand_home
 from .text import normalize_path_part
 
 from .rule_fields import INSERT_FIELD, PATH_FIELD, SEARCH_MAX_DEPTH, SEARCH_MAX_SCANDIRS
 
 
-def _repair_candidate(path):
-    """A single renamed level is safe to guess; anything deeper is not.
+def _plugin_names(path):
+    """Actual plugin file names at the top level of one data directory.
 
-    Walks up to the nearest existing ancestor and looks for a sibling whose
-    normalized name matches the vanished component, which catches case and
-    spacing changes such as 'Data Files' -> 'Data files'.
+    One scandir, no recursion: plugins sit at the top level. Shared by
+    plugin_index and the moved detectors' content evidence (brief 69).
     """
-    missing = []
-    current = path
-    while current and not os.path.isdir(current):
-        parent = os.path.dirname(current)
-        if parent == current:
-            return ""
-        missing.append(os.path.basename(current))
-        current = parent
-    if not missing:
-        return path
-    if len(missing) != 1:
-        return ""
-    want = normalize_path_part(missing[0])
+    out = []
     try:
-        with os.scandir(current) as it:
+        with os.scandir(path) as it:
             for entry in it:
-                if normalize_path_part(entry.name) != want:
-                    continue
                 try:
-                    if entry.is_dir(follow_symlinks=False):
-                        return entry.path
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
                 except OSError:
                     continue
+                if os.path.splitext(entry.name)[1].lower() in PLUGIN_EXT:
+                    out.append(entry.name)
     except OSError:
         pass
-    return ""
+    return out
 
 
 def _walk_dirs(root, cache):
@@ -122,17 +110,38 @@ def _custom_mod_root(path):
 
 
 def _moved_path_candidates(path, cache):
-    """Same-basename folders under the custom mod root (brief 55).
+    """Normalized-leaf folders under the custom mod root (briefs 55, 69).
 
-    The sibling repair (_repair_candidate) only sees a renamed level next to
-    the vanished one; this catches a leaf that moved deeper inside its mod.
-    A vanished mod root leaves the legacy missing verdict untouched.
+    One predicate covers the deep move and the single-level sibling repair:
+    a renamed level next to the vanished one is a depth-1 hit of the same
+    walk, so case and spacing changes ('Data Files' -> 'Data files') match
+    too. At/above the mod root only the depth-1 sibling scan applies; a
+    vanished mod root otherwise keeps the legacy missing verdict.
     """
+    leaf = normalize_path_part(os.path.basename(path))
     root = _custom_mod_root(path)
-    if not root or not os.path.isdir(root):
-        return []
-    leaf = os.path.basename(path)
-    out = [p for p in _walk_dirs(root, cache) if os.path.basename(p) == leaf]
+    if root and os.path.isdir(root):
+        out = [
+            p for p in _walk_dirs(root, cache)
+            if normalize_path_part(os.path.basename(p)) == leaf
+        ]
+    else:
+        parent = os.path.dirname(path)
+        if not os.path.isdir(parent):
+            return []
+        out = []
+        try:
+            with os.scandir(parent) as it:
+                for entry in it:
+                    if normalize_path_part(entry.name) != leaf:
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            out.append(entry.path)
+                    except OSError:
+                        continue
+        except OSError:
+            pass
     return sorted(out, key=lambda c: (len(c.split(os.sep)), c))
 
 
@@ -152,6 +161,42 @@ def _dir_is_empty(path):
     return True
 
 
+def _evidence_choice(old_names, candidates):
+    """Content evidence for a moved verdict (brief 69).
+
+    old_names is the vanished folder's cached plugin set (lowercase). With
+    evidence, only a candidate sharing plugin names earns the auto-proposal;
+    zero overlap everywhere keeps the candidates but demands an explicit
+    choice. A cold/absent cache (empty old_names) keeps the name-only
+    shallowest proposal and never blocks. Candidates arrive sorted, so ties
+    keep the shallowest.
+    """
+    if not candidates:
+        return "", False
+    if not old_names:
+        return candidates[0], False
+    best, best_n = "", 0
+    for cand in candidates:
+        n = len(old_names & {name.lower() for name in _plugin_names(cand)})
+        if n > best_n:
+            best, best_n = cand, n
+    return (best, False) if best_n else ("", True)
+
+
+def _cached_custom_plugins(custom_cache, path):
+    """The old path's plugin names from the custom scan cache, lowercase."""
+    if not custom_cache:
+        return set()
+    root = custom_cache.get("root") or ""
+    key = os.path.normpath(path)
+    names = set()
+    for entry in (custom_cache.get("mods") or {}).values():
+        for raw, dirs in (entry.get("plugins") or {}).items():
+            if any(os.path.normpath(abs_from_root(d, root)) == key for d in dirs):
+                names.add(str(raw).lower())
+    return names
+
+
 def _display_path(text):
     """Trim a rule path to the part under umo/ or custom/ for display."""
     parts = [p for p in str(text).split(os.sep) if p]
@@ -165,19 +210,24 @@ def _display_path(text):
     return display
 
 
-def analyze_paths(custom_paths, walk_cache=None):
+def analyze_paths(custom_paths, walk_cache=None, custom_cache=None):
     """Validate custom data= directories: existence and non-emptiness.
 
     Only custom paths are checked. momw-configurator owns the pack tree and prunes
     unused folders itself, so base entries are its business. Folders under
     custom/ and custom/umo/ are unmanaged, and their records live in state.json,
     which we may re-point or prune. A missing path whose leaf moved inside its
-    mod root gets the moved verdict with the same-basename candidates.
+    mod root gets the moved verdict with the normalized-leaf candidates.
+    Empty candidates are excluded, one candidate feeds at most one decision
+    per run, and the auto-proposal owes plugin-name overlap with the old
+    path's cached set (brief 69); without overlap the row demands an explicit
+    choice, a cold cache keeps the name-only verdict.
     """
     if walk_cache is None:
         walk_cache = {}
     out = []
     seen = set()
+    consumed = set()
     for path in custom_paths:
         if not path or path in seen:
             continue
@@ -185,29 +235,33 @@ def analyze_paths(custom_paths, walk_cache=None):
         exists = os.path.isdir(path)
         if exists and not _dir_is_empty(path):
             continue
-        repair = "" if exists else _repair_candidate(path)
-        candidates = [repair] if repair else []
-        if not exists and not repair:
-            moved = _moved_path_candidates(path, walk_cache)
-            if moved:
-                repair, candidates = moved[0], moved
+        candidates = [] if exists else [
+            c for c in _moved_path_candidates(path, walk_cache)
+            if c not in consumed and not _dir_is_empty(c)
+        ]
+        repair, needs_choice = _evidence_choice(
+            _cached_custom_plugins(custom_cache, path), candidates
+        )
+        if repair:
+            consumed.add(repair)
         if exists:
             status = "empty"
         else:
-            status = "moved" if repair else "missing"
+            status = "moved" if candidates else "missing"
         display = _display_path(path)
-        out.append(
-            {
-                "field": PATH_FIELD,
-                "rule": str(path),
-                "display": display,
-                "status": status,
-                "proposal": repair,
-                "candidates": candidates,
-                "counts": {c: 1 for c in candidates},
-                "matches": list(candidates),
-            }
-        )
+        record = {
+            "field": PATH_FIELD,
+            "rule": str(path),
+            "display": display,
+            "status": status,
+            "proposal": repair,
+            "candidates": candidates,
+            "counts": {c: 1 for c in candidates},
+            "matches": list(candidates),
+        }
+        if needs_choice:
+            record["needs_choice"] = True
+        out.append(record)
     return out
 
 

@@ -52,6 +52,18 @@ The app looks for the binary in `~/.local/bin` and on `PATH`. Without a working
 MLOX the Sort button stays blocked and tells you why. Sorting data paths does
 not need the CLI.
 
+The MOMW tools pack itself is fetched from step 1 too: the **Download Tools
+Pack** button downloads the newest release tag from the upstream GitLab
+package registry (about 281 MB) into the folder named in the field (default
+`~/Modding/momw-tools-pack-linux`). When a newer tag appears the button becomes
+**Update Tools Pack**: the pack contents are replaced, while your `.json` and
+`.toml` settings are carried into `backup/` inside the new pack and kept across
+updates. The `umo` AppImage is re-extracted automatically after an update.
+Both download buttons stay in place: while the upstream check runs they read
+**Checking version...** and are blocked, and once the installed version is the
+newest one they become **Reinstall MLOX** / **Reinstall Tools Pack** - a repair
+path for a damaged install.
+
 Developed and tested on Linux Mint (Cinnamon, X11). Other setups are untested.
 
 ## Install

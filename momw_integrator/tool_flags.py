@@ -304,6 +304,14 @@ def cached(tool, binary=""):
     return grouped
 
 
+def invalidate():
+    """Drop the session flags after an in-app Tools Pack update: the next
+    dialog open re-reads the NEW binaries' --help. The disk cache needs no
+    clearing: it is keyed by binary path+mtime+size, so a replaced binary
+    misses it on its own."""
+    _SESSION.clear()
+
+
 def read(tool, binary=""):
     """Flags of one tool, grouped under the subcommand the app calls.
 

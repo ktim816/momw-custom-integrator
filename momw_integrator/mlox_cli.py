@@ -26,7 +26,7 @@ import urllib.request
 import zlib
 from pathlib import Path
 
-from . import momw_api, sandbox
+from . import momw_api, sandbox, upstream
 
 RELEASE_URL = (
     "https://github.com/rfuzzo/mlox/releases/download/1.1.5/mlox_linux"
@@ -86,15 +86,7 @@ def update_available(version):
     No installed version means nothing to update (False); an unknown upstream
     answer never claims an update (None).
     """
-    if not version:
-        return False
-    if not _LATEST:
-        return None
-    try:
-        installed = tuple(int(part) for part in version.split("."))
-    except ValueError:
-        return None
-    return _LATEST > installed
+    return upstream.update_available(version, _LATEST)
 
 
 def detect():
@@ -247,18 +239,7 @@ def download(dest_dir=None, progress=None):
             RELEASE_URL, headers={"User-Agent": "momw-custom-integrator"}
         )
         digest = hashlib.sha256()
-        done = 0
-        with momw_api.open_url(req, timeout=60) as resp, open(tmp, "wb") as out:
-            total = int(resp.headers.get("Content-Length") or 0)
-            while True:
-                chunk = resp.read(1 << 20)
-                if not chunk:
-                    break
-                digest.update(chunk)
-                out.write(chunk)
-                done += len(chunk)
-                if progress:
-                    progress(done, total)
+        upstream.fetch_to(req, tmp, progress, sink=digest.update)
         if digest.hexdigest() != RELEASE_SHA256:
             raise ValueError(
                 "sha256 mismatch: expected %s..., got %s..."

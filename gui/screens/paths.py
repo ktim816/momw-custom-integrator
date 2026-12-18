@@ -5,22 +5,25 @@ from pathlib import Path
 from gi.repository import GLib, Gtk
 
 from gui.fields import FIELDS, TIPS
+from gui.icons import ICON_BY_LABEL, decorate
 from gui.netwatch import OFF_TIP
 from gui.widgets import (
     PathRow,
     SEPARATOR_GAP_NONE,
     button,
+    button_label,
     dim,
     frame,
     hbox,
     nav_pair,
     scrolled,
+    set_button_checking,
     set_button_label,
     spacer,
     step_tip,
     vbox,
 )
-from momw_integrator import config, discovery, mlox_cli, rule_paths
+from momw_integrator import config, discovery, mlox_cli, rule_paths, tools_pack
 from momw_integrator.text import plural
 from momw_integrator.tools import ToolSet
 
@@ -36,6 +39,12 @@ DOWNLOAD_MLOX_TIP = (
     "Download MLOX 1.1.5 (~97 MB) from the upstream GitHub release, verify its "
     "sha256 and install it into ~/.local/bin. The binary is not bundled with "
     "the app; Sort needs it to order plugins."
+)
+DOWNLOAD_TOOLS_TIP = (
+    "Download the MOMW Tools Pack (~281 MB) from the upstream GitLab package "
+    "registry. Updating replaces the pack contents; your .json and .toml "
+    "settings are kept in backup/ inside the new pack and ride along on "
+    "every later update."
 )
 
 
@@ -75,6 +84,8 @@ class PathsScreen(Gtk.Box):
                 fields.pack_start(self._mlox_bar(app), False, False, 0)
             elif f.bar == "seeds":
                 fields.pack_start(self._seed_bar(app), False, False, 0)
+            elif f.bar == "tools":
+                fields.pack_start(self._tools_bar(app), False, False, 0)
 
         body = vbox(spacing=10)
         body.pack_start(scrolled(fields), True, True, 0)
@@ -140,6 +151,18 @@ class PathsScreen(Gtk.Box):
         bar.pack_start(spacer(), True, True, 0)
         return bar
 
+    def _tools_bar(self, app):
+        bar = hbox(spacing=6)
+        self.download_tools_btn = button(
+            "Download Tools Pack",
+            lambda *_: app.download_tools_pack(),
+            tip=DOWNLOAD_TOOLS_TIP,
+            style="suggested-action",
+        )
+        bar.pack_start(self.download_tools_btn, False, False, 0)
+        bar.pack_start(spacer(), True, True, 0)
+        return bar
+
     def set_nav_enabled(self, enabled):
         # Every step-1 action is enumerated here; the busy allowlist is empty.
         self._nav_enabled = enabled
@@ -147,6 +170,7 @@ class PathsScreen(Gtk.Box):
         self.reload_btn.set_sensitive(enabled)
         self.pull_mlox_btn.set_sensitive(enabled and self._net_enabled)
         self.pull_seeds_btn.set_sensitive(enabled and self._net_enabled)
+        self.download_tools_btn.set_sensitive(enabled and self._net_enabled)
         self.order_btn.set_sensitive(enabled)
         for row in self.rows.values():
             row.entry.set_sensitive(enabled)
@@ -161,6 +185,7 @@ class PathsScreen(Gtk.Box):
             (self.pull_mlox_btn, PULL_MLOX_TIP),
             (self.pull_seeds_btn, PULL_SEEDS_TIP),
             (self.download_mlox_btn, DOWNLOAD_MLOX_TIP),
+            (self.download_tools_btn, DOWNLOAD_TOOLS_TIP),
         ):
             btn.set_sensitive(enabled and self._nav_enabled)
             btn.set_tooltip_text(tip if enabled else OFF_TIP)
@@ -274,6 +299,30 @@ class PathsScreen(Gtk.Box):
         self._validate()
         self.app.refresh_rules_status()
 
+    def _download_button(self, btn, label, checking, tip, accent):
+        """One visual state machine for both download buttons (owner 12-18):
+        always visible - Checking version... with a spinner while the upstream
+        check is in flight, Update when a newer version exists, Reinstall when
+        current (a repair path), Download otherwise. The accent marks a
+        first/newer acquisition only; no state hides the button, so the bar
+        never shifts."""
+        if button_label(btn) != label:
+            # decorate's set_image rebuilds the label from the button's label
+            # property, discarding an in-place rename; the rename must land
+            # after it (set_label itself stays out, owner 12-13 blank button).
+            icon = ICON_BY_LABEL.get(label)
+            if icon:
+                decorate(btn, icon)
+            set_button_label(btn, label)
+        set_button_checking(btn, checking)
+        btn.set_sensitive(self._nav_enabled and self._net_enabled and not checking)
+        ctx = btn.get_style_context()
+        if accent:
+            ctx.add_class("suggested-action")
+        else:
+            ctx.remove_class("suggested-action")
+        btn.set_tooltip_text(tip)
+
     def _validate(self):
         files_ok = bool(
             self.r_cfg.value()
@@ -284,6 +333,13 @@ class PathsScreen(Gtk.Box):
         tp = self.r_tools.value()
         tools = ToolSet(tp)
         has_cfg = bool(tools.get("configurator"))
+        tp_version = tools_pack.installed_version(tp)
+        if tp and Path(tp).is_dir():
+            self.r_tools.set_note(
+                "version %s" % tp_version if tp_version else "version unknown"
+            )
+        else:
+            self.r_tools.set_note("")
         mlox = self.r_mlox.value()
         order = self.r_order.value()
         st = rule_paths.status(mlox or None, order or None,
@@ -300,12 +356,13 @@ class PathsScreen(Gtk.Box):
                 else []
             )
             plugin_total, data_total = rule_paths.totals(mlox, packs)
-            self.r_mlox.set_note(
-                "%s, %s" % (
-                    plural(plugin_total, "plugin rule"),
-                    plural(data_total, "data rule"),
-                )
+            census = "%s, %s" % (
+                plural(plugin_total, "plugin rule"),
+                plural(data_total, "data rule"),
             )
+            if st["mlox"]["version"]:
+                census = "MLOX %s, %s" % (st["mlox"]["version"], census)
+            self.r_mlox.set_note(census)
         if order:
             missing = [
                 n for n in rule_paths.SEED_NAMES if not (Path(order) / n).is_file()
@@ -314,11 +371,19 @@ class PathsScreen(Gtk.Box):
                 "both seeds present" if not missing else "missing " + ", ".join(missing)
             )
         mx = st["mlox"]
-        # The detection state rides in the Download MLOX tooltip; there is no
+        # The detection state rides in the button tooltip; there is no
         # status line under the bar (owner 12-13).
+        update = mlox_cli.update_available(mx.get("version", ""))
+        checking = mx["state"] == "pending" or (
+            mx["state"] == "ok"
+            and getattr(self.app, "_mlox_checking", False)
+            and update is None
+        )
         state_note = ""
         if mx["state"] == "ok":
             state_note = "MLOX %s found" % mx["version"]
+            if update is False:
+                state_note += " - latest upstream release"
         elif mx["state"] == "not_executable":
             state_note = "MLOX found but not executable - run chmod +x on it"
         elif mx["state"] == "old":
@@ -326,22 +391,52 @@ class PathsScreen(Gtk.Box):
         elif mx["state"] == "error":
             state_note = "MLOX probe failed: " + mx["detail"]
         elif mx["state"] == "pending":
-            state_note = "checking MLOX version…"
-        tip = DOWNLOAD_MLOX_TIP
+            state_note = "checking MLOX version..."
+        tip = DOWNLOAD_MLOX_TIP if self._net_enabled else OFF_TIP
         if state_note:
             tip += "\n" + state_note
-        self.download_mlox_btn.set_tooltip_text(tip)
-        update = mlox_cli.update_available(mx.get("version", ""))
-        set_button_label(
-            self.download_mlox_btn, "Update MLOX" if update else "Download MLOX"
+        if checking:
+            label = "Checking version..."
+        elif update:
+            label = "Update MLOX"
+        elif mx["state"] == "ok":
+            label = "Reinstall MLOX"
+        else:
+            label = "Download MLOX"
+        self._download_button(
+            self.download_mlox_btn, label, checking, tip,
+            accent=label in ("Download MLOX", "Update MLOX"),
         )
-        self.download_mlox_btn.set_sensitive(
-            self._nav_enabled and self._net_enabled
+        # Tools Pack button: the same state machine as Download MLOX.
+        tp_update = tools_pack.update_available(tp_version)
+        tp_checking = (
+            bool(tp_version)
+            and getattr(self.app, "_tools_checking", False)
+            and tp_update is None
         )
-        # Installed and current: no download/update needed, hide the button
-        # (owner 12-13) rather than leave a blocked button in the bar.
-        self.download_mlox_btn.set_visible(
-            mx["state"] != "ok" or bool(update)
+        tp_note = ""
+        if has_cfg:
+            tp_note = (
+                "Tools Pack %s found" % tp_version
+                if tp_version
+                else "Tools Pack found, version unknown"
+            )
+            if tp_version and tp_update is False:
+                tp_note += " - latest upstream release"
+        tip = DOWNLOAD_TOOLS_TIP if self._net_enabled else OFF_TIP
+        if tp_note:
+            tip += "\n" + tp_note
+        if tp_checking:
+            tp_label = "Checking version..."
+        elif tp_version and tp_update:
+            tp_label = "Update Tools Pack"
+        elif has_cfg and tp_version:
+            tp_label = "Reinstall Tools Pack"
+        else:
+            tp_label = "Download Tools Pack"
+        self._download_button(
+            self.download_tools_btn, tp_label, tp_checking, tip,
+            accent=tp_label in ("Download Tools Pack", "Update Tools Pack"),
         )
         problems = []
         if not files_ok:

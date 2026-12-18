@@ -8,39 +8,37 @@ from gui.widgets import SEPARATOR_GAP_NONE, bold, button, dim, frame, hbox, nav_
 
 class RemoveDialog(Gtk.Dialog):
     TRASH = 1
-    DELETE = 2
 
     def __init__(self, app, pack, root):
-        super().__init__(title="Remove " + pack, transient_for=app.win, modal=True)
-        self.set_default_size(500, 260)
+        super().__init__(
+            title="Remove " + pack,
+            transient_for=app.win,
+            modal=True,
+            destroy_with_parent=True,
+        )
+        # Trash-only confirm (owner 12-19): permanent delete is gone, so the
+        # type-the-name unlock went with it. Same pinning as fixed_dialog.
+        self.set_default_size(460, 180)
+        self.set_resizable(False)
+        self.set_size_request(460, 180)
+        self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         cancel = self.add_button("Cancel", Gtk.ResponseType.CANCEL)
         cancel.set_tooltip_text("Leave the pack folder untouched")
         trash = self.add_button("Move to Trash", self.TRASH)
         trash.get_style_context().add_class("suggested-action")
         trash.set_tooltip_text("Reversible: the folder goes to the desktop trash")
-        delete = self.add_button("Delete Permanently", self.DELETE)
-        delete.get_style_context().add_class("destructive-action")
-        delete.set_tooltip_text("Irreversible: type the pack name to unlock")
-        delete.set_sensitive(False)
 
         area = self.get_content_area()
         area.set_spacing(10)
         area.set_border_width(16)
-        area.pack_start(bold("Remove mod pack folder"), False, False, 0)
+        area.pack_start(bold("Move mod pack folder to Trash"), False, False, 0)
         area.pack_start(dim(root, wrap=True), False, False, 0)
         area.pack_start(
-            dim("Trash is reversible; permanent delete is not."), False, False, 0
+            dim("Reversible: the folder can be restored from the desktop trash."),
+            False,
+            False,
+            0,
         )
-        area.pack_start(
-            bold("Type the pack name to enable permanent delete"), False, False, 0
-        )
-        self.entry = Gtk.Entry()
-        self.entry.set_placeholder_text(pack)
-        self.entry.connect(
-            "changed",
-            lambda *_: delete.set_sensitive(self.entry.get_text().strip() == pack),
-        )
-        area.pack_start(self.entry, False, False, 0)
         from gui.icons import decorate_dialog
 
         decorate_dialog(self)

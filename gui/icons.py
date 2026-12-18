@@ -68,7 +68,6 @@ ICON_BY_LABEL = {
     "Close": "window-close-symbolic",
     "Cancel": "window-close-symbolic",
     "Move to Trash": "user-trash-symbolic",
-    "Delete Permanently": "edit-delete-symbolic",
     # navigation
     "Previous": "go-previous-symbolic",
     "Next": "go-next-symbolic",

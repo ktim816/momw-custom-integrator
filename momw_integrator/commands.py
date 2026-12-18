@@ -99,10 +99,8 @@ def has_tool(tools, key):
     return bool(tools.get(key))
 
 
-def remove_command(root, pack, mode):
-    if mode == "trash":
-        return "gio trash %s" % shlex.quote(root), "Trash " + pack
-    return "rm -rf -- %s" % shlex.quote(root), "Delete " + pack
+def remove_command(root, pack):
+    return "gio trash %s" % shlex.quote(root), "Trash " + pack
 
 
 def _delete_guard(path, root, mods_dir, home):

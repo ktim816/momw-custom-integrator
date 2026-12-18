@@ -6,7 +6,7 @@ import os
 
 from .baseline import norm_rel
 from .custom_scan import PLUGIN_EXT
-from .text import expand_home
+from .text import abs_from_root, expand_home
 from .text import normalize_path_part
 
 from .rule_fields import INSERT_FIELD, PATH_FIELD, SEARCH_MAX_DEPTH, SEARCH_MAX_SCANDIRS
@@ -161,6 +161,42 @@ def _dir_is_empty(path):
     return True
 
 
+def _evidence_choice(old_names, candidates):
+    """Content evidence for a moved verdict (brief 69).
+
+    old_names is the vanished folder's cached plugin set (lowercase). With
+    evidence, only a candidate sharing plugin names earns the auto-proposal;
+    zero overlap everywhere keeps the candidates but demands an explicit
+    choice. A cold/absent cache (empty old_names) keeps the name-only
+    shallowest proposal and never blocks. Candidates arrive sorted, so ties
+    keep the shallowest.
+    """
+    if not candidates:
+        return "", False
+    if not old_names:
+        return candidates[0], False
+    best, best_n = "", 0
+    for cand in candidates:
+        n = len(old_names & {name.lower() for name in _plugin_names(cand)})
+        if n > best_n:
+            best, best_n = cand, n
+    return (best, False) if best_n else ("", True)
+
+
+def _cached_custom_plugins(custom_cache, path):
+    """The old path's plugin names from the custom scan cache, lowercase."""
+    if not custom_cache:
+        return set()
+    root = custom_cache.get("root") or ""
+    key = os.path.normpath(path)
+    names = set()
+    for entry in (custom_cache.get("mods") or {}).values():
+        for raw, dirs in (entry.get("plugins") or {}).items():
+            if any(os.path.normpath(abs_from_root(d, root)) == key for d in dirs):
+                names.add(str(raw).lower())
+    return names
+
+
 def _display_path(text):
     """Trim a rule path to the part under umo/ or custom/ for display."""
     parts = [p for p in str(text).split(os.sep) if p]
@@ -174,7 +210,7 @@ def _display_path(text):
     return display
 
 
-def analyze_paths(custom_paths, walk_cache=None):
+def analyze_paths(custom_paths, walk_cache=None, custom_cache=None):
     """Validate custom data= directories: existence and non-emptiness.
 
     Only custom paths are checked. momw-configurator owns the pack tree and prunes
@@ -182,11 +218,16 @@ def analyze_paths(custom_paths, walk_cache=None):
     custom/ and custom/umo/ are unmanaged, and their records live in state.json,
     which we may re-point or prune. A missing path whose leaf moved inside its
     mod root gets the moved verdict with the normalized-leaf candidates.
+    Empty candidates are excluded, one candidate feeds at most one decision
+    per run, and the auto-proposal owes plugin-name overlap with the old
+    path's cached set (brief 69); without overlap the row demands an explicit
+    choice, a cold cache keeps the name-only verdict.
     """
     if walk_cache is None:
         walk_cache = {}
     out = []
     seen = set()
+    consumed = set()
     for path in custom_paths:
         if not path or path in seen:
             continue
@@ -194,25 +235,33 @@ def analyze_paths(custom_paths, walk_cache=None):
         exists = os.path.isdir(path)
         if exists and not _dir_is_empty(path):
             continue
-        candidates = [] if exists else _moved_path_candidates(path, walk_cache)
-        repair = candidates[0] if candidates else ""
+        candidates = [] if exists else [
+            c for c in _moved_path_candidates(path, walk_cache)
+            if c not in consumed and not _dir_is_empty(c)
+        ]
+        repair, needs_choice = _evidence_choice(
+            _cached_custom_plugins(custom_cache, path), candidates
+        )
+        if repair:
+            consumed.add(repair)
         if exists:
             status = "empty"
         else:
-            status = "moved" if repair else "missing"
+            status = "moved" if candidates else "missing"
         display = _display_path(path)
-        out.append(
-            {
-                "field": PATH_FIELD,
-                "rule": str(path),
-                "display": display,
-                "status": status,
-                "proposal": repair,
-                "candidates": candidates,
-                "counts": {c: 1 for c in candidates},
-                "matches": list(candidates),
-            }
-        )
+        record = {
+            "field": PATH_FIELD,
+            "rule": str(path),
+            "display": display,
+            "status": status,
+            "proposal": repair,
+            "candidates": candidates,
+            "counts": {c: 1 for c in candidates},
+            "matches": list(candidates),
+        }
+        if needs_choice:
+            record["needs_choice"] = True
+        out.append(record)
     return out
 
 

@@ -140,7 +140,9 @@ def rule_report(model, root, caches, force=False):
     plugin_locations(model, root, caches)
     index = caches.plugin_raw or {}
     report += rule_migration.analyze_content(m["disk_remove_content"], index)
-    report += rule_migration.analyze_paths(custom, walk_cache=walks)
+    report += rule_migration.analyze_paths(
+        custom, walk_cache=walks, custom_cache=m.get("custom_cache")
+    )
     if base:
         report += rule_migration.analyze_inserts(
             inserts,
@@ -150,7 +152,7 @@ def rule_report(model, root, caches, force=False):
         )
         report += rule_migration.analyze_base(
             base, root, m["disk_remove_data"], walk_cache=walks,
-            applied=m.get("base_remap"),
+            applied=m.get("base_remap"), base_cache=m.get("base_cache"),
         )
     caches.rule_report = (key, report)
     return report

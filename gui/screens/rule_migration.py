@@ -71,8 +71,9 @@ OK_TOOLTIP = (
     "written first."
 )
 OK_BLOCKED_TOOLTIP = (
-    "Confirm the choice for every row with several matches first: "
-    "right-click the row and pick a target via Choose target."
+    "Confirm the choice for every row that demands one (several matches, or "
+    "no plugin evidence for the move) first: right-click the row and pick a "
+    "target via Choose target."
 )
 
 
@@ -210,13 +211,18 @@ def _is_removal(record):
     return ACTIONS.get((record.get("field"), record.get("status")), ("", False))[1]
 
 
+def _needs_choice(record):
+    """An explicit target is owed: several matches, or no plugin evidence."""
+    return len(record.get("candidates") or []) > 1 or bool(record.get("needs_choice"))
+
+
 def _outcome(record, markers=None):
     verb, destructive = ACTIONS.get(
         (record.get("field"), record.get("status")), ("rewrite", False)
     )
     old = _pick(record, VALUE_KEYS)
     new = _pick(record, TARGET_KEYS)
-    if len(record.get("candidates") or []) > 1 and not new:
+    if _needs_choice(record) and not new:
         return "<i>choose target</i>"
     if new and new != old:
         return GLib.markup_escape_text(_short(new, BECOMES_LIMIT, markers))
@@ -239,8 +245,10 @@ def _tooltip(record):
     if new and new != old:
         lines.append("Becomes: " + str(new))
     candidates = record.get("candidates") or []
-    if len(candidates) > 1:
-        lines.append("Matches: %d folders - right-click to choose" % len(candidates))
+    if _needs_choice(record):
+        lines.append(
+            "Matches: %s - right-click to choose" % plural(len(candidates), "folder")
+        )
         lines.extend(str(c) for c in candidates)
     return "\n".join(lines)
 
@@ -256,12 +264,13 @@ class RuleAdaptDialog(Gtk.Dialog):
         self.set_resizable(False)
 
         # Own copies: a per-row choice must not mutate the cached rule_report
-        # records the dismiss signature is built from. Multi-candidate rows
-        # start UNCHOSEN: the silent shallowest default is gone (brief 55),
-        # an unchosen row is skipped by Apply, never auto-applied.
+        # records the dismiss signature is built from. Rows owing an explicit
+        # choice (several matches, or no plugin evidence) start UNCHOSEN: the
+        # silent shallowest default is gone (brief 55), an unchosen row is
+        # skipped by Apply, never auto-applied.
         records = [dict(r) for r in problems]
         for record in records:
-            if len(record.get("candidates") or []) > 1:
+            if _needs_choice(record):
                 record["proposal"] = ""
         self.records = records
         skip = self.add_button("Skip", Gtk.ResponseType.CANCEL)
@@ -483,9 +492,9 @@ class RuleAdaptDialog(Gtk.Dialog):
         self._refresh_ok()
 
     def _refresh_ok(self):
-        """OK stays blocked until every multi-candidate row has a chosen target."""
+        """OK stays blocked until every choice-owing row has a chosen target."""
         unchosen = any(
-            len(r.get("candidates") or []) > 1 and not r.get("proposal")
+            _needs_choice(r) and not r.get("proposal")
             for r in self.records
         )
         self._ok_button.set_sensitive(bool(self.records) and not unchosen)
@@ -506,7 +515,7 @@ class RuleAdaptDialog(Gtk.Dialog):
             self._toggle(self.rows[index]["key"])
             return True
         record = self.rows[index]["record"]
-        if record is not None and len(record.get("candidates") or []) > 1:
+        if record is not None and _needs_choice(record):
             menu = self._candidate_menu(record)
             menu.show_all()
             menu.popup_at_pointer(event)
@@ -531,7 +540,7 @@ class RuleAdaptDialog(Gtk.Dialog):
             record = row["record"]
             if (
                 record is not None
-                and len(record.get("candidates") or []) > 1
+                and _needs_choice(record)
                 and event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS
             ):
                 menu = self._candidate_menu(record)
@@ -568,7 +577,7 @@ class RuleAdaptDialog(Gtk.Dialog):
             add("Copy entry", _pick(record, VALUE_KEYS))
             add("Copy target", _pick(record, TARGET_KEYS))
             add("Copy details", _tooltip(record))
-            if len(record.get("candidates") or []) > 1:
+            if _needs_choice(record):
                 item = menu_item("Choose target")
                 item.set_submenu(self._candidate_menu(record))
                 menu.append(item)

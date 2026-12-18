@@ -17,7 +17,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from . import discovery, model, mlox_sort, momw_api, rule_paths, run_log
-from .anchors import get_anchor
+from .anchors import get_anchor, non_unique_paths
 from .config import OPENMW_CFG_PATH
 from .custom_scan import scan_incremental
 from .customizations import (
@@ -251,27 +251,35 @@ def absent_predicates(removed, pack_root):
     return data_absent, plugin_absent
 
 
-def tail_anchor(base_list, base_set, absent, lower=False):
+def tail_anchor(base_list, base_set, absent, lower=False, non_unique=frozenset()):
     """The last base entry as it stands in openmw.cfg, skipping absent ones.
 
     The only anchor that guarantees a tail position; taking it from sorted_*
     would pick a relocated entry that sits mid-file in the real config.
+    Data candidates also pass the uniqueness predicate (brief 67): a parent
+    directory of other entries matches multiple cfg lines, and the
+    configurator refuses an ambiguous after/before value. Plugins (lower)
+    have no directory structure, exactly like get_anchor(is_plugin=True).
     """
     last = None
     for p in base_list:
-        if (p.lower() if lower else p) in base_set and not absent(p):
-            last = p
+        if (p.lower() if lower else p) not in base_set or absent(p):
+            continue
+        if not lower and os.path.normpath(p) in non_unique:
+            continue
+        last = p
     return last
 
 
-def head_anchor(base_list, base_set, absent):
+def head_anchor(base_list, base_set, absent, non_unique=frozenset()):
     """The first base entry as it stands in openmw.cfg, skipping absent ones.
 
     The head counterpart of tail_anchor: the only anchor that guarantees a
-    start position for custom [NearStart] inserts.
+    start position for custom [NearStart] inserts. Same usability predicate
+    as tail_anchor (base AND unique AND not absent).
     """
     for p in base_list:
-        if p in base_set and not absent(p):
+        if p in base_set and not absent(p) and os.path.normpath(p) not in non_unique:
             return p
     return None
 
@@ -362,7 +370,8 @@ def _absence_filters(cfg_data, settings, doc):
 
 def _group_data_inserts(sorted_data, custom_data_set, near_end_set, last_base,
                         base_data_set, data_forced, data_absent, replace_map,
-                        near_start_set=frozenset(), first_base=None):
+                        near_start_set=frozenset(), first_base=None,
+                        non_unique=frozenset()):
     """Anchor custom data paths; the biases ride the surviving base ends."""
     grouped = defaultdict(list)
     tail = []
@@ -377,6 +386,7 @@ def _group_data_inserts(sorted_data, custom_data_set, near_end_set, last_base,
             anchor = get_anchor(
                 path, sorted_data, base_data_set, is_plugin=False,
                 forced=data_forced, unavailable=data_absent,
+                non_unique=non_unique,
             )
         if anchor:
             kind, target = anchor
@@ -530,9 +540,13 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
 
     # Tail anchors come from the base order as it stands in openmw.cfg, skipping
     # everything that will be absent. Taking them from sorted_* would pick a
-    # relocated entry that sits mid-file in the real config.
-    last_base = tail_anchor(base_data_list, base_data_set, data_absent)
-    first_base = head_anchor(base_data_list, base_data_set, data_absent)
+    # relocated entry that sits mid-file in the real config. Uniqueness is one
+    # precomputed pass per run (brief 67), shared by the walks and the ends.
+    non_unique = non_unique_paths(sorted_data)
+    last_base = tail_anchor(base_data_list, base_data_set, data_absent,
+                            non_unique=non_unique)
+    first_base = head_anchor(base_data_list, base_data_set, data_absent,
+                             non_unique=non_unique)
     last_plugin = tail_anchor(
         base_plugins_list, base_plugins_set, plugin_absent, lower=True
     )
@@ -540,7 +554,7 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     grouped_data, tail_data = _group_data_inserts(
         sorted_data, custom_data_set, near_end_set, last_base,
         base_data_set, data_forced, data_absent, replace_map,
-        near_start_set, first_base)
+        near_start_set, first_base, non_unique=non_unique)
     grouped_plugins, tail_plugins = _group_plugin_inserts(
         sorted_plugins, custom_plugins_set, base_content_lower,
         base_plugins_set, plugin_forced, plugin_absent, replace_map)

@@ -395,10 +395,11 @@ class MergeDialog(Gtk.Dialog):
         s = result.stats
         area.pack_start(
             dim(
-                "Path blocks: %d, plugin blocks: %d, unresolved: %d. Only the insert "
+                "Path blocks: %d, plugin blocks: %d. The insert "
                 "section is replaced; removeData, removeContent, replace and append are "
-                "preserved. A .bak copy is written first."
-                % (s["data_blocks"], s["plugin_blocks"], s["unresolved"]),
+                "preserved. Whitespace (array indent, blank lines before headings) is "
+                "normalized file-wide. A .bak copy is written first."
+                % (s["data_blocks"], s["plugin_blocks"]),
                 wrap=True,
             ),
             False,

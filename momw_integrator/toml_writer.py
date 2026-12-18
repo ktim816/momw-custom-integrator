@@ -3,6 +3,7 @@
 import re
 
 from .config import TOML_PATH
+from .toml_edit import toml_str
 
 AUTO_MARKER = "# --- AUTO-GENERATED INSERTS ---"
 UNRESOLVED_MARKER = "# --- UNRESOLVED INSERTS (MANUAL REVIEW REQUIRED) ---"
@@ -11,12 +12,17 @@ UNRESOLVED_MARKER = "# --- UNRESOLVED INSERTS (MANUAL REVIEW REQUIRED) ---"
 def format_insert_block(items, kind, target):
     if len(items) == 1:
         return (
-            f'[[Customizations.insert]]\ninsert = "{items[0]}"\n{kind} = "{target}"\n'
+            f'[[Customizations.insert]]\ninsert = {toml_str(items[0])}\n'
+            f'{kind} = {toml_str(target)}\n'
         )
+    for path in items:
+        if '"""' in path:
+            raise ValueError(
+                f"insertBlock body cannot carry triple quotes: {path}")
     body = "\n".join(items)
     return (
         f'[[Customizations.insert]]\ninsertBlock = """\n{body}\n"""\n'
-        f'{kind} = "{target}"\n'
+        f'{kind} = {toml_str(target)}\n'
     )
 
 
@@ -38,11 +44,21 @@ def _blocks(text):
 
 
 def _strip_chunk(chunk):
-    chunk = re.sub(r"\[\[Customizations\.insert\]\][\s\S]*?(?=\[\[|$)", "", chunk)
-    chunk = re.sub(r"# --- AUTO-GENERATED INSERTS ---[\s\S]*?$", "", chunk)
-    chunk = re.sub(
-        r"# --- UNRESOLVED INSERTS \(MANUAL REVIEW REQUIRED\) ---[\s\S]*?$", "", chunk)
+    # Line-anchored lookahead: a "[[" inside a quoted path must not end the
+    # strip mid-body; \Z, not $, so re.M does not stop at every line end.
+    chunk = re.sub(r"\[\[Customizations\.insert\]\][\s\S]*?(?=^\[\[|\Z)", "",
+                   chunk, flags=re.M)
+    chunk = re.sub(re.escape(AUTO_MARKER) + r"[\s\S]*?\Z", "", chunk)
+    chunk = re.sub(re.escape(UNRESOLVED_MARKER) + r"[\s\S]*?\Z", "", chunk)
     return chunk.rstrip() + "\n"
+
+
+def _find_span(blocks, list_name):
+    hits = [b for b in blocks if b[0] == list_name]
+    if len(hits) > 1:
+        raise ValueError(
+            f"duplicate [[Customizations]] blocks for {list_name}")
+    return hits[0] if hits else None
 
 
 _ARRAY_OPEN = re.compile(r"^[A-Za-z0-9_.-]+\s*=\s*\[")
@@ -57,9 +73,10 @@ def _normalize_whitespace(text, indent):
     structure stay untouched; insertBlock bodies are skipped because there
     whitespace would become part of the paths.
 
-    Owner 12-18: every [[...]] heading gets a blank line before it, file-wide.
-    The 12-13 fix separated only the active pack's boundaries, so a stuck
-    heading between two preserved packs survived it.
+    Owner 12-18: every [[...]] heading is preceded by exactly one blank line,
+    file-wide (inserted when missing, collapsed when doubled). The 12-13 fix
+    separated only the active pack's boundaries, so a stuck heading between
+    two preserved packs survived it.
     """
     out = []
     in_array = False
@@ -75,10 +92,13 @@ def _normalize_whitespace(text, indent):
             in_block = True
             out.append(line)
             continue
-        if stripped.startswith("[[") and out and out[-1].strip():
-            out.append("")
+        if stripped.startswith("[["):
+            while out and not out[-1].strip():
+                out.pop()
+            if out:
+                out.append("")
         if in_array:
-            if stripped.startswith("]"):
+            if stripped.startswith("]") or stripped.endswith("]"):
                 in_array = False
             elif stripped.startswith(('"', "'")):
                 line = indent + stripped
@@ -89,7 +109,7 @@ def _normalize_whitespace(text, indent):
 
 
 def build_toml(
-    grouped_data, grouped_plugins, unresolved,
+    grouped_data, grouped_plugins,
     *, list_name, indent="  ", text=None
 ):
     """Rewrite one pack's insert section; every other pack's text is untouched.
@@ -118,7 +138,7 @@ def build_toml(
             text = ""
 
     blocks = _blocks(text)
-    span = next((b for b in blocks if b[0] == list_name), None)
+    span = _find_span(blocks, list_name)
 
     if span is None:
         prefix = text.rstrip() + "\n\n" if text.strip() else ""
@@ -139,11 +159,6 @@ def build_toml(
     # together ("слиплись").
     for block in blocks:
         chunk += "\n" + block.rstrip("\n") + "\n"
-    if unresolved:
-        chunk += "\n" + UNRESOLVED_MARKER + "\n"
-        for block in unresolved:
-            for line in block.strip().split("\n"):
-                chunk += f"# {line}\n"
     chunk = chunk.rstrip() + "\n\n"
     # Owner 12-13: also separate the PREVIOUS pack's last insert block from this
     # pack's heading. That boundary lives in the preserved prefix text[:start],

@@ -225,7 +225,6 @@ class TomlPreview(TomlPreviewTags, TomlPreviewFold, Gtk.Box):
     def _regenerate(self):
         self.result.toml = build_toml(
             self.result.grouped_data, self.result.grouped_plugins,
-            self.result.unresolved,
             list_name=self.result.list_name,
             indent=syn.INDENTS[self.indent_key],
         )

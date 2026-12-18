@@ -35,6 +35,7 @@ ICON_BY_LABEL = {
     "List Source: Release": "network-server-symbolic",
     "Check for updates": "view-refresh-symbolic",
     "Update": "momw-update-symbolic",
+    "Up to date": "emblem-ok-symbolic",
     "Open Config Folder": "folder-symbolic",
     "About": "help-about-symbolic",
     "Download & Install": "folder-download-symbolic",

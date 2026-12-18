@@ -361,7 +361,10 @@ class PacksCards:
                 and not info.get("error")
             )
             if known and not info.get("available"):
-                done = dim("Up to date")
+                # A disabled button, not a label (owner 12-18): the action row
+                # reads uniformly; native tooltips fire on insensitive widgets.
+                done = button("Up to date")
+                done.set_sensitive(False)
                 local = momw_api.recorded_version(ml.name)
                 if local and momw_api.version_key(info["remote"]) < momw_api.version_key(
                     local

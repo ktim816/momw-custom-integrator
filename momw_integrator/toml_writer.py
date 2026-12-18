@@ -48,14 +48,18 @@ def _strip_chunk(chunk):
 _ARRAY_OPEN = re.compile(r"^[A-Za-z0-9_.-]+\s*=\s*\[")
 
 
-def _reindent_arrays(text, indent):
-    """Normalize every multi-line array item's leading whitespace to indent.
+def _normalize_whitespace(text, indent):
+    """File-wide whitespace pass: array-item indent and heading separation.
 
     Owner decision (12-08, lifts the pack-scope invariant for whitespace only):
     the indent select formats the WHOLE file like an editor would - every
     pack's array items, double- or single-quoted. Values, quotes and block
     structure stay untouched; insertBlock bodies are skipped because there
     whitespace would become part of the paths.
+
+    Owner 12-18: every [[...]] heading gets a blank line before it, file-wide.
+    The 12-13 fix separated only the active pack's boundaries, so a stuck
+    heading between two preserved packs survived it.
     """
     out = []
     in_array = False
@@ -71,6 +75,8 @@ def _reindent_arrays(text, indent):
             in_block = True
             out.append(line)
             continue
+        if stripped.startswith("[[") and out and out[-1].strip():
+            out.append("")
         if in_array:
             if stripped.startswith("]"):
                 in_array = False
@@ -96,7 +102,8 @@ def build_toml(
     (brief 43 WYSIWYG preview; owner 12-08 lifted the pack-scope invariant for
     whitespace-only normalization). Content edits stay inside the active span;
     insertBlock bodies are never indented: there the whitespace would become
-    part of paths.
+    part of paths. A blank line before every [[...]] heading is likewise
+    normalized file-wide (owner 12-18), not only at the active pack's edges.
 
     text, when given, is the caller's already-read raw TOML (one read per run,
     brief 09); without it the file is read here.
@@ -144,4 +151,4 @@ def build_toml(
     head = text[:start]
     if head.strip():
         head = head.rstrip() + "\n\n"
-    return _reindent_arrays(head + chunk + text[end:], indent)
+    return _normalize_whitespace(head + chunk + text[end:], indent)

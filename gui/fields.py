@@ -13,7 +13,8 @@ from collections import namedtuple
 # tip     - key into TIPS
 # folder  - True when the entry names a directory, so Browse picks a folder
 # default - config attribute used when the setting is empty, or None
-# bar     - action bar packed right after this field: "mlox", "seeds" or None
+# bar     - action bar packed right after this field: "mlox", "seeds",
+#           "tools" or None
 Field = namedtuple("Field", "attr key caption example tip folder default bar")
 
 FIELDS = (
@@ -45,7 +46,7 @@ FIELDS = (
         "tools",
         True,
         None,
-        None,
+        "tools",
     ),
     Field(
         "r_mods",

@@ -9,7 +9,14 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
-from gui.icons import ICON_PIXELS, button_image, decorate, decorate_menu_item
+from gui.icons import (
+    ICON_GAP,
+    ICON_PIXELS,
+    button_image,
+    decorate,
+    decorate_menu_item,
+    enabled,
+)
 from momw_integrator import syntax_schemes as syn
 from momw_integrator.text import expand_home, normalize_path_part
 
@@ -209,6 +216,48 @@ def set_button_label(btn, text):
         btn.set_label(text)
     elif label.get_text() != text:
         label.set_text(text)
+
+
+def set_button_checking(btn, checking):
+    """Swap the button icon for a running spinner while a version check is
+    in flight (owner 12-18): the button stays in the layout, blocked, instead
+    of vanishing until the upstream answer lands. The spinner is an activity
+    indicator, not a decorative icon, so it shows regardless of
+    gtk-button-images; label and sensitivity belong to the caller."""
+    spinner = getattr(btn, "_check_spinner", None)
+    if checking:
+        # A decorate/set_image rebuild destroys the box the spinner rode in;
+        # a parentless spinner is gone, so start a fresh one.
+        if spinner is None or spinner.get_parent() is None:
+            spinner = Gtk.Spinner()
+            spinner.set_size_request(ICON_PIXELS, ICON_PIXELS)
+            spinner.set_margin_end(ICON_GAP)
+            btn._check_spinner = spinner
+            box = btn.get_child()
+            while isinstance(box, Gtk.Bin) and not isinstance(box, Gtk.Box):
+                box = box.get_child()
+            if isinstance(box, Gtk.Box):
+                box.pack_start(spinner, False, False, 0)
+                box.reorder_child(spinner, 0)
+            else:
+                btn.set_image(spinner)
+        image = btn.get_image()
+        if image is not None and image is not spinner:
+            image.hide()
+        spinner.show()
+        spinner.start()
+    elif spinner is not None:
+        spinner.stop()
+        spinner.hide()
+        image = btn.get_image()
+        if image is spinner:
+            # set_image/decorate rebuild the label from the stale property.
+            text = button_label(btn)
+            btn.set_image(None)
+            decorate(btn)
+            set_button_label(btn, text)
+        elif image is not None and enabled():
+            image.show()
 
 
 def menu_button(tip=None, icon=None, fallback=None):

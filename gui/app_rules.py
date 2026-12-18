@@ -4,10 +4,15 @@ import threading
 from gi.repository import GLib
 
 from gui.app_status import BUSY_MSG
+from momw_integrator import discovery
 from momw_integrator import mlox_cli
 from momw_integrator import pipeline
 from momw_integrator import rule_paths
 from momw_integrator import rules_updater
+from momw_integrator import tool_flags
+from momw_integrator import tools_pack
+from momw_integrator import umo_mods
+from momw_integrator.tools import ToolSet
 
 
 class AppRules:
@@ -48,6 +53,8 @@ class AppRules:
         if not getattr(self, "_net_available", True):
             return
         self._mlox_update_checked = True
+        self._mlox_checking = True
+        self.screens["paths"].refresh_rule_state()
 
         def work():
             mlox_cli.fetch_latest()
@@ -56,6 +63,36 @@ class AppRules:
         threading.Thread(target=work, daemon=True).start()
 
     def _mlox_update_ready(self):
+        self._mlox_checking = False
+        self.screens["paths"].refresh_rule_state()
+        return False
+
+    def check_tools_update(self):
+        """Once per process: ask GitLab whether a newer Tools Pack tag exists.
+
+        Same trigger as check_mlox_update: Paths opened AFTER startup, online;
+        the boot navigation stays offline. The answer only renames/re-arms
+        the Download Tools Pack button; an offline or drifted response claims
+        nothing (update_available stays None).
+        """
+        if not getattr(self, "_startup_done", False):
+            return
+        if getattr(self, "_tools_update_checked", False):
+            return
+        if not getattr(self, "_net_available", True):
+            return
+        self._tools_update_checked = True
+        self._tools_checking = True
+        self.screens["paths"].refresh_rule_state()
+
+        def work():
+            tools_pack.fetch_latest()
+            GLib.idle_add(self._tools_update_ready)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _tools_update_ready(self):
+        self._tools_checking = False
         self.screens["paths"].refresh_rule_state()
         return False
 
@@ -137,6 +174,93 @@ class AppRules:
         else:
             # The Download button stays active: clicking it again is the Retry.
             self._finish_progress("MLOX download failed: " + error)
+        self.screens["paths"].refresh_rule_state()
+        self.refresh_rules_status()
+        return False
+
+    def download_tools_pack(self):
+        """Download/update the Tools Pack in a worker thread.
+
+        The folder keeps the field's path (~/Modding/momw-tools-pack-linux
+        when the field is empty); the content is replaced, the user's
+        .json/.toml settings ride into backup/. After the swap the umo
+        AppImage is re-extracted in the same worker (owner 12-18), so the
+        next query answers from the fresh tree instead of paying extraction.
+        """
+        if not self._net_idle_guard():
+            return
+        paths = self.screens["paths"]
+        dest = paths.r_tools.value()
+        if not dest:
+            dest = str(discovery.SEARCH_ROOTS[0] / discovery.TOOLS_NAMES[0])
+            paths.r_tools.set_value(dest)
+        self.settings["tools_pack"] = dest
+        self.settings.save()
+        self._pulling = True
+        self._gate_nav(False)
+        self.busy(True)
+        self._job_note("Downloading Tools Pack", 0.0)
+
+        def report(done, total):
+            # A queued progress note must not outlive the download (the same
+            # guard as download_mlox, owner 12-13 hang).
+            if not getattr(self, "_pulling", False):
+                return False
+            if total:
+                GLib.idle_add(
+                    self._job_note,
+                    "Downloading Tools Pack (%d/%d MB)" % (done >> 20, total >> 20),
+                    done / total,
+                )
+            else:
+                GLib.idle_add(
+                    self._job_note,
+                    "Downloading Tools Pack (%d MB)" % (done >> 20),
+                    None,
+                )
+
+        def note(text):
+            if not getattr(self, "_pulling", False):
+                return False
+            GLib.idle_add(self._job_note, text, None)
+
+        def work():
+            path, error = "", "download did not complete"
+            try:
+                latest = tools_pack.fetch_latest()
+                if not latest:
+                    error = "latest version unknown (GitLab tags unreachable)"
+                else:
+                    tag = ".".join(map(str, latest))
+                    path, error = tools_pack.download(
+                        dest, tag, progress=report, stage=note
+                    )
+                if path:
+                    note("Extracting umo AppImage")
+                    umo = ToolSet(path).get("umo")
+                    if umo:
+                        umo_mods.extracted_binary(umo)
+            finally:
+                GLib.idle_add(self._download_tools_done, path, error, dest)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _download_tools_done(self, path, error, dest):
+        self._pulling = False
+        self._gate_nav(True)
+        self.busy(False)
+        if path:
+            self.tools = ToolSet(dest)
+            # The flag session cache belongs to the OLD binaries; the next
+            # dialog open re-reads the new ones (disk cache is stat-keyed).
+            tool_flags.invalidate()
+            self._finish_progress(
+                "Tools Pack %s installed: %s"
+                % (tools_pack.installed_version(dest), path)
+            )
+        else:
+            # The button stays active: clicking it again is the Retry.
+            self._finish_progress("Tools Pack download failed: " + error)
         self.screens["paths"].refresh_rule_state()
         self.refresh_rules_status()
         return False

@@ -23,6 +23,10 @@ ICON_BY_LABEL = {
     "Pull MOMW seeds": "folder-download-symbolic",
     "Download MLOX": "folder-download-symbolic",
     "Update MLOX": "folder-download-symbolic",
+    "Download Tools Pack": "folder-download-symbolic",
+    "Update Tools Pack": "folder-download-symbolic",
+    "Reinstall MLOX": "view-refresh-symbolic",
+    "Reinstall Tools Pack": "view-refresh-symbolic",
     "Rule order": "view-list-symbolic",
     # step 2 - packs
     "Add pack": "list-add-symbolic",

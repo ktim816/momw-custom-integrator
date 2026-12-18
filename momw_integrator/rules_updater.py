@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 
 from . import momw_api
-from .atomic import atomic_write_text, tmp_path
+from .atomic import atomic_write_text
 from .momw_api import GITLAB_DATA
 
 MLOX_SOURCES = (
@@ -48,7 +48,7 @@ def _fetch(name, url, dest):
         atomic_write_text(target, text, newline="\n")
         return (name, True, "%d bytes" % len(raw))
     except (OSError, ValueError, urllib.error.URLError) as exc:
-        momw_api.discard_partial(tmp_path(target))
+        # atomic_write_text unlinks its own staging file on failure.
         return (name, False, momw_api.brief_error(exc))
 
 

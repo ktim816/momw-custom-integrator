@@ -4,7 +4,7 @@ import os
 import re
 from pathlib import Path
 
-from .atomic import atomic_write_text
+from .atomic import atomic_write_bytes, atomic_write_text
 from .settings import Settings
 from .syntax_schemes import INDENTS
 from .text import expand_home, remap_ref
@@ -292,10 +292,12 @@ def rewrite_refs(path, list_name, pairs):
 
 
 def commit_toml(path, new_text):
-    """Back up the live file, then write the generated content."""
+    """Back up the live file byte-faithfully, then write the generated content.
+
+    The backup copies raw bytes: an errors="replace" text read would silently
+    corrupt invalid UTF-8 in the .bak (brief 71). The generated write is text.
+    """
     p = Path(path)
     if p.is_file():
-        atomic_write_text(
-            Path(str(p) + ".bak"), p.read_text("utf-8", errors="replace")
-        )
+        atomic_write_bytes(Path(str(p) + ".bak"), p.read_bytes())
     atomic_write_text(p, new_text)

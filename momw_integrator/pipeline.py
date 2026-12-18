@@ -45,7 +45,6 @@ from .toml_writer import build_toml
 class SortResult:
     grouped_data: dict = field(default_factory=dict)
     grouped_plugins: dict = field(default_factory=dict)
-    unresolved: list = field(default_factory=list)
     toml: str = ""
     sorted_data: list = field(default_factory=list)
     sorted_plugins: list = field(default_factory=list)
@@ -366,7 +365,7 @@ def _group_data_inserts(sorted_data, custom_data_set, near_end_set, last_base,
                         near_start_set=frozenset(), first_base=None):
     """Anchor custom data paths; the biases ride the surviving base ends."""
     grouped = defaultdict(list)
-    unresolved = []
+    tail = []
     for path in sorted_data:
         if path not in custom_data_set:
             continue
@@ -386,10 +385,8 @@ def _group_data_inserts(sorted_data, custom_data_set, near_end_set, last_base,
                 target = replace_map[target_norm]
             grouped[(kind, target)].append(path)
         else:
-            unresolved.append(
-                f'[[Customizations.insert]]\ninsert = "{path}"\n# after/before = "?"\n'
-            )
-    return grouped, unresolved
+            tail.append(path)
+    return grouped, tail
 
 
 def _group_plugin_inserts(sorted_plugins, custom_plugins_set, base_content_lower,
@@ -397,7 +394,7 @@ def _group_plugin_inserts(sorted_plugins, custom_plugins_set, base_content_lower
                           replace_map):
     """Anchor custom plugins; the owner's removeContent disables win."""
     grouped = defaultdict(list)
-    unresolved = []
+    tail = []
     for plugin in sorted_plugins:
         # A custom mod sharing a base plugin's name is resolved by data=
         # priority, not a second content line; an insert here would duplicate
@@ -417,10 +414,36 @@ def _group_plugin_inserts(sorted_plugins, custom_plugins_set, base_content_lower
                 target = replace_map[target]
             grouped[(kind, target)].append(plugin)
         else:
-            unresolved.append(
-                f'[[Customizations.insert]]\ninsert = "{plugin}"\n# after/before = "?"\n'
-            )
-    return grouped, unresolved
+            tail.append(plugin)
+    return grouped, tail
+
+
+def _append_tail(grouped, tail, last_base, replace_map, lower=False):
+    """Owner 12-18: anchor-less inserts ride the tail, never commented out.
+
+    Anchor = the last surviving base line in cfg order; with none surviving,
+    the last line of the pack's preceding insert block (document order makes
+    it present when this block applies). With neither, the inserts cannot be
+    placed at all: a loud Problems warning, never inert comments.
+    """
+    if not tail:
+        return
+    target = last_base
+    if target is None and grouped:
+        target = next(reversed(grouped.values()))[-1]
+    if target is None:
+        run_log.warn(
+            "No surviving anchor for %d insert(s); review the pack's removes"
+            % len(tail))
+        return
+    if not lower:
+        target = replace_map.get(os.path.normpath(target), target)
+    else:
+        target = replace_map.get(target, target)
+    key = ("after", target)
+    while key in grouped:
+        key = ("after", grouped[key][-1])
+    grouped[key] = list(tail)
 
 
 def _simulate_preview(base_data_raw, base_content_raw, grouped_data,
@@ -514,14 +537,16 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         base_plugins_list, base_plugins_set, plugin_absent, lower=True
     )
 
-    grouped_data, unresolved_data = _group_data_inserts(
+    grouped_data, tail_data = _group_data_inserts(
         sorted_data, custom_data_set, near_end_set, last_base,
         base_data_set, data_forced, data_absent, replace_map,
         near_start_set, first_base)
-    grouped_plugins, unresolved_plugins = _group_plugin_inserts(
+    grouped_plugins, tail_plugins = _group_plugin_inserts(
         sorted_plugins, custom_plugins_set, base_content_lower,
         base_plugins_set, plugin_forced, plugin_absent, replace_map)
-    unresolved = unresolved_data + unresolved_plugins
+    _append_tail(grouped_data, tail_data, last_base, replace_map)
+    _append_tail(grouped_plugins, tail_plugins, last_plugin, replace_map,
+                 lower=True)
 
     report(0.85, "Building TOML")
     # Name the target block explicitly: with several lists in the file, guessing
@@ -530,7 +555,7 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         raise ValueError(
             "No pack selected: cannot write customizations without a list name"
         )
-    toml = build_toml(grouped_data, grouped_plugins, unresolved,
+    toml = build_toml(grouped_data, grouped_plugins,
                       list_name=pack_name,
                       text=toml_text if text_err is None else None)
 
@@ -547,7 +572,6 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         "blocks": len(grouped_data) + len(grouped_plugins),
         "data_blocks": len(grouped_data),
         "plugin_blocks": len(grouped_plugins),
-        "unresolved": len(unresolved),
         "nearend_paths": len(near_end_set),
     }
 
@@ -559,7 +583,6 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     return SortResult(
         grouped_data=dict(grouped_data),
         grouped_plugins=dict(grouped_plugins),
-        unresolved=unresolved,
         toml=toml,
         sorted_data=sorted_data,
         sorted_plugins=sorted_plugins,

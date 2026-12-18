@@ -71,9 +71,9 @@ def load_replace_map(list_name, doc=None):
 def insert_tables(doc, list_name):
     """One pack's insert sub-tables in document order, both forms.
 
-    Unlike preflight.content_inserts, anchor-less tables are kept (unresolved
-    inserts carry a commented anchor) and blank/comment body lines keep their
-    ordinals, so text surgery can address the exact physical line.
+    Unlike preflight.content_inserts, anchor-less tables are kept and
+    blank/comment body lines keep their ordinals, so text surgery can address
+    the exact physical line.
     """
     out = []
     for block in customizations(doc):

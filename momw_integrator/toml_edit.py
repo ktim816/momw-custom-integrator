@@ -33,7 +33,7 @@ def set_removes(path, remove_data, remove_content, list_name):
     (or to bare arrays over the whole text), guessing a pack the caller never
     chose; it is refused instead.
     """
-    from .toml_writer import _blocks
+    from .toml_writer import _blocks, _find_span
 
     if not list_name:
         raise ValueError("set_removes needs a pack name; refusing to guess a block")
@@ -43,7 +43,7 @@ def set_removes(path, remove_data, remove_content, list_name):
     content = sorted(set(remove_content), key=str.lower)
 
     blocks = _blocks(text)
-    span = next((b for b in blocks if b[0] == list_name), None)
+    span = _find_span(blocks, list_name)
 
     if span is not None:
         _name, start, end = span

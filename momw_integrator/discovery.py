@@ -5,22 +5,54 @@ or a fetch) plus names the user adds by hand. There is no local list constant.
 A pack counts as installed when its folder exists - the tree is never walked.
 """
 
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import config, sandbox
+
 HOME = Path.home()
 
-CFG_CANDIDATES = [
-    HOME / ".config/openmw/openmw.cfg",
-    HOME / ".var/app/org.openmw.OpenMW/config/openmw/openmw.cfg",
-    HOME / "snap/openmw/current/.config/openmw/openmw.cfg",
-    HOME / ".local/share/openmw/openmw.cfg",
+FLATPAK_OPENMW_CONFIG = HOME / ".var/app/org.openmw.OpenMW/config/openmw"
+PORTABLE_OPENMW_DIRS = (
+    HOME / "games/OpenMW",
+    HOME / "Games/OpenMW",
+    Path("/opt/openmw"),
+)
+
+
+def _cfg_candidates():
+    """openmw.cfg locations, best evidence first.
+
+    XDG_CONFIG_HOME is OpenMW's config root when set, but inside our Flatpak
+    it points at our own app dir, not OpenMW's - skip it there. No snap
+    candidate: the Snap Store carries no openmw snap.
+    """
+    cands = []
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    if xdg and not sandbox.is_flatpak():
+        cands.append(Path(xdg) / "openmw/openmw.cfg")
+    cands += [
+        HOME / ".config/openmw/openmw.cfg",
+        FLATPAK_OPENMW_CONFIG / "openmw.cfg",
+        HOME / ".local/share/openmw/openmw.cfg",
+    ]
+    for d in PORTABLE_OPENMW_DIRS:
+        cands += [d / "openmw.cfg", d / "config/openmw.cfg"]
+    return cands
+
+
+CFG_CANDIDATES = _cfg_candidates()
+TOML_CANDIDATES = [
+    config.TOML_PATH,
+    FLATPAK_OPENMW_CONFIG / "momw-customizations.toml",
 ]
 TOOLS_NAMES = ("momw-tools-pack-linux", "momw-tools-pack", "momw-tools")
 SEARCH_ROOTS = [
     HOME / "Modding",
     HOME / "Games",
+    HOME / "games",
     HOME / "Downloads",
     HOME / "Desktop",
     HOME / ".local/share",
@@ -30,11 +62,14 @@ MODS_CANDIDATES = [
     HOME / "Modding/mwmods",
     HOME / "Games/mwmods",
     HOME / "mwmods",
+    HOME / "games/OpenMWMods",
+    HOME / "OpenMWMods",
 ]
 CACHE_CANDIDATES = [
     HOME / "Modding/mwcache",
     HOME / "Games/mwcache",
     HOME / "mwcache",
+    HOME / ".cache/umomwd",
 ]
 
 @dataclass
@@ -48,6 +83,40 @@ class ModList:
     custom: bool = False
 
 
+def umo_config():
+    """umo's config.json, read-only; UMO_CONF_FILE / UMO_CONF_DIR honored.
+
+    The dict may hold NEXUS_API_KEY: it stays in memory, never logged.
+    """
+    path = os.environ.get("UMO_CONF_FILE")
+    if not path:
+        conf_dir = os.environ.get("UMO_CONF_DIR")
+        if not conf_dir:
+            xdg = os.environ.get("XDG_CONFIG_HOME")
+            conf_dir = str(Path(xdg) / "umomwd") if xdg else str(HOME / ".config/umomwd")
+        path = os.path.join(conf_dir, "config.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _umo_dir(value):
+    """An existing absolute directory named by a umo config value.
+
+    Relative values resolve against umo's own working directory, which the
+    app cannot know - they are not candidates.
+    """
+    if not value:
+        return None
+    p = Path(os.path.expanduser(str(value)))
+    if p.is_absolute() and p.is_dir():
+        return p
+    return None
+
+
 def find_file(candidates):
     for c in candidates:
         if c.is_file():
@@ -56,6 +125,9 @@ def find_file(candidates):
 
 
 def find_mods_dir():
+    base = _umo_dir(umo_config().get("BASEPATH"))
+    if base:
+        return str(base)
     for cand in MODS_CANDIDATES:
         if cand.is_dir():
             return str(cand)
@@ -68,6 +140,9 @@ def find_cache_dir():
     Auto-detect never invents a new cache location: pointing umo at a fresh
     directory would re-download every archive without the owner's consent.
     """
+    cache = _umo_dir(umo_config().get("CACHE_DIR"))
+    if cache:
+        return str(cache)
     for cand in CACHE_CANDIDATES:
         if cand.is_dir():
             return str(cand)
@@ -75,6 +150,11 @@ def find_cache_dir():
 
 
 def find_tools_pack():
+    tes3cmd = umo_config().get("TES3CMD")
+    if tes3cmd:
+        tools = _umo_dir(Path(str(tes3cmd)).parent)
+        if tools:
+            return str(tools)
     for root in SEARCH_ROOTS:
         if not root.is_dir():
             continue
@@ -98,8 +178,12 @@ def find_tools_pack():
 def guess_mwmods(cfg_data):
     for p in cfg_data:
         parts = Path(p).parts
-        if "mwmods" in parts:
-            return Path(*parts[: parts.index("mwmods") + 1])
+        for marker in ("mwmods", "OpenMWMods"):
+            if marker in parts:
+                return Path(*parts[: parts.index(marker) + 1])
+    base = _umo_dir(umo_config().get("BASEPATH"))
+    if base:
+        return base
     for cand in MODS_CANDIDATES:
         if cand.is_dir():
             return cand

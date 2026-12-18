@@ -1,27 +1,28 @@
 """TOML preview pure helpers: pack spans, colour and band math (brief 01 B)."""
-import re
+import bisect
 
 import gi
 
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk
 
+from momw_integrator.toml_writer import _blocks  # noqa: E402
+
 
 def _pack_spans(lines):
     """(listName, lo, hi) per [[Customizations]] block, in file order. hi is
     the next plain heading (or len); a block without a listName yields None.
-    The single span source for the generation marks and the pack selector."""
-    heads = [i for i, line in enumerate(lines)
-             if re.match(r"^\[\[Customizations\]\][ \t]*$", line)]
+    Char spans come from toml_writer._blocks, the single span parser; this
+    adapter only converts them to line indices for marks and the selector."""
+    text = "\n".join(lines)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line) + 1)
     out = []
-    for k, lo in enumerate(heads):
-        hi = heads[k + 1] if k + 1 < len(heads) else len(lines)
-        name = None
-        for j in range(lo + 1, hi):
-            m = re.match(r"\s*listName\s*=\s*[\"']([^\"']+)", lines[j])
-            if m:
-                name = m.group(1)
-                break
+    for name, a, b in _blocks(text):
+        lo = bisect.bisect_right(starts, a) - 1
+        hi = (len(lines) if b >= len(text)
+              else bisect.bisect_right(starts, b) - 1)
         out.append((name, lo, hi))
     return out
 

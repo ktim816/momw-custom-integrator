@@ -86,11 +86,12 @@ def mod_dirs(mods_dir):
 
 
 def roots_status(mods_dir):
-    """Classify the custom roots for the empty-state dialog (brief 14).
+    """Classify the custom roots and mod folders for the empty-state dialog.
 
     Returns (missing, errors): missing lists absent root paths, errors lists
-    "path: reason" lines for roots that exist but cannot be opened. The
-    scanner tolerates unreadable folders; the dialog must report them.
+    "path: reason" lines for roots AND mod folders that exist but cannot be
+    opened (brief 70). The scanner tolerates unreadable folders; the dialog
+    must report them instead of letting them vanish silently.
     """
     base = Path(mods_dir) / "custom"
     missing, errors = [], []
@@ -103,6 +104,12 @@ def roots_status(mods_dir):
                 pass
         except OSError as exc:
             errors.append("%s: %s" % (root, exc))
+    for mod in mod_dirs(mods_dir):
+        try:
+            with os.scandir(mod):
+                pass
+        except OSError as exc:
+            errors.append("%s: %s" % (mod, exc))
     return missing, errors
 
 

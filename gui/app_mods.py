@@ -323,10 +323,15 @@ class AppMods:
         return False
 
     def _custom_scan_outcome(self, kind_done, payload):
-        """Three-case empty-state classification (brief 14); None = nothing to report."""
+        """Three-case empty-state classification (brief 14); None = nothing to report.
+
+        An unreadable mod folder caches an empty entry (brief 70), so entry
+        presence alone must not suppress the offer: only scanned content may.
+        """
         if kind_done == "custom_error":
             return ("error", (payload,))
-        if self.custom_index_ready():
+        mods = self.custom_lists.cache.get("mods") or {}
+        if any(e.get("paths") or e.get("plugins") for e in mods.values()):
             return None
         missing, errors = custom_scan.roots_status(self.mods_dir)
         if errors:

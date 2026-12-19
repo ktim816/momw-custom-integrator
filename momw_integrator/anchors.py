@@ -24,18 +24,14 @@ def non_unique_paths(entries):
 
 
 def get_anchor(
-    item, sorted_list, base_set, is_plugin=False, forced=None, unavailable=None,
-    non_unique=None,
+    item, sorted_list, base_set, is_plugin=False, forced=None, non_unique=None,
 ):
     """Choose the after/before anchor for a custom item.
 
-    unavailable: callable(entry) -> True when removeData/removeContent will delete
-    that line. The configurator applies inserts BEFORE removals, so such a line is
-    still present at insert time and anchoring on it would succeed; we skip it
-    anyway and anchor on a surviving neighbour, so the generated anchor stays
-    valid after the removal and the insert keeps a stable position. Candidates
-    are therefore filtered by presence as well as by uniqueness, and the walk
-    moves on to the next neighbour.
+    Usable anchor = base AND unique. A line that removeData/removeContent will
+    later delete is still a valid anchor: the configurator applies inserts
+    BEFORE removals (cfg/custom.go), so the line is present at insert time and
+    the insert survives its removal (owner 12-19).
 
     non_unique: the run's precomputed non_unique_paths(sorted_list). Computed
     here when absent, so a lone caller pays one pass instead of one scan per
@@ -54,12 +50,9 @@ def get_anchor(
         return os.path.normpath(candidate) not in non_unique
 
     def usable(x):
-        if not is_base(x) or not is_unique(x):
-            return False
-        return not (unavailable(x) if unavailable else False)
+        return is_base(x) and is_unique(x)
 
-    # An explicit "custom BEFORE base" rule takes priority, but a removed target
-    # cannot serve as an anchor either, so it falls through to the walk.
+    # An explicit "custom BEFORE base" rule takes priority over the walk.
     if forced and item in forced:
         kind, target = forced[item]
         if usable(target):

@@ -5,9 +5,9 @@ custom/umo/ plus the persisted enable/disable state. No filters/*.txt is read.
 
 [NearEnd] is a tail bias everywhere (owner 12-16): sort_data_paths boosts those
 paths last among ready nodes and the grouping stage anchors custom [NearEnd]
-paths after the LAST surviving base element. [NearStart] is the symmetric head
+paths after the LAST base element. [NearStart] is the symmetric head
 bias (owner 12-18): first among ready nodes, custom paths anchored before the
-FIRST surviving base element. Rule edges override the bias;
+FIRST base element. Rule edges override the bias;
 base lines are never relocated, and removeData/removeContent stay the owner's
 disables - nothing re-inserts what they name.
 """
@@ -226,38 +226,8 @@ def data_path_bias_rules(rule_pack, all_data, mlox=None, order=None):
     return data_near_end, data_near_start, data_patterns
 
 
-def absent_predicates(removed, pack_root):
-    """Presence filters for anchors: lines the removals will later delete.
-
-    Entries listed in removeData/removeContent are part of the clean snapshot,
-    so they sit in base_*_set. The configurator removes them AFTER applying
-    inserts, so they are still present at insert time; we skip them as anchors
-    anyway (a conservative choice) so each insert anchors on a line that
-    survives. base_*_set itself stays complete so the walk still knows where
-    the to-be-removed entries were and can pick the closest surviving neighbour.
-    """
-
-    def data_absent(entry):
-        if not removed:
-            return False
-        if removed.data_hit(entry):
-            return True
-        # removeData rules are pack-relative fragments while sorted entries are
-        # absolute; relativize against the pack root so the fragment matches.
-        if pack_root:
-            rel = os.path.relpath(entry, pack_root)
-            if not rel.startswith(".."):
-                return removed.data_hit(rel)
-        return False
-
-    def plugin_absent(entry):
-        return bool(removed and removed.plugin_hit(entry))
-
-    return data_absent, plugin_absent
-
-
-def tail_anchor(base_list, base_set, absent, lower=False, non_unique=frozenset()):
-    """The last base entry as it stands in openmw.cfg, skipping absent ones.
+def tail_anchor(base_list, base_set, lower=False, non_unique=frozenset()):
+    """The last base entry as it stands in openmw.cfg.
 
     The only anchor that guarantees a tail position; taking it from sorted_*
     would pick a relocated entry that sits mid-file in the real config.
@@ -265,10 +235,12 @@ def tail_anchor(base_list, base_set, absent, lower=False, non_unique=frozenset()
     directory of other entries matches multiple cfg lines, and the
     configurator refuses an ambiguous after/before value. Plugins (lower)
     have no directory structure, exactly like get_anchor(is_plugin=True).
+    A line the removals will later delete is still a valid anchor: inserts
+    are applied first (owner 12-19).
     """
     last = None
     for p in base_list:
-        if (p.lower() if lower else p) not in base_set or absent(p):
+        if (p.lower() if lower else p) not in base_set:
             continue
         if not lower and os.path.normpath(p) in non_unique:
             continue
@@ -276,15 +248,15 @@ def tail_anchor(base_list, base_set, absent, lower=False, non_unique=frozenset()
     return last
 
 
-def head_anchor(base_list, base_set, absent, non_unique=frozenset()):
-    """The first base entry as it stands in openmw.cfg, skipping absent ones.
+def head_anchor(base_list, base_set, non_unique=frozenset()):
+    """The first base entry as it stands in openmw.cfg.
 
     The head counterpart of tail_anchor: the only anchor that guarantees a
     start position for custom [NearStart] inserts. Same usability predicate
-    as tail_anchor (base AND unique AND not absent).
+    as tail_anchor (base AND unique).
     """
     for p in base_list:
-        if p in base_set and not absent(p) and os.path.normpath(p) not in non_unique:
+        if p in base_set and os.path.normpath(p) not in non_unique:
             return p
     return None
 
@@ -357,27 +329,11 @@ def _plugin_sort_leg(rule_pack, base_plugins_list, custom_plugins_list,
     return sorted_plugins, errors
 
 
-def _absence_filters(cfg_data, settings, doc):
-    """Presence filters relativized against the SELECTED pack, not cfg's."""
-    from . import config
-    from .disabled import read_removed
-
-    toml_path = getattr(config, "TOML_PATH", "") or ""
-    pack_name, mods_dir, pack_root = active_pack(cfg_data, settings, doc)
-    # Same override as collect_lists: the absence filters must relativize
-    # against the SELECTED pack root, not the cfg pack's, when they disagree.
-    pack_name = target_list(settings) or pack_name
-    pack_root = os.path.join(mods_dir, pack_name) if mods_dir else pack_root
-    removed = read_removed(toml_path, pack_name, doc=doc) if toml_path else None
-    data_absent, plugin_absent = absent_predicates(removed, pack_root)
-    return pack_name, data_absent, plugin_absent
-
-
 def _group_data_inserts(sorted_data, custom_data_set, near_end_set, last_base,
-                        base_data_set, data_forced, data_absent, replace_map,
+                        base_data_set, data_forced, replace_map,
                         near_start_set=frozenset(), first_base=None,
                         non_unique=frozenset()):
-    """Anchor custom data paths; the biases ride the surviving base ends."""
+    """Anchor custom data paths; the biases ride the base ends."""
     grouped = defaultdict(list)
     tail = []
     for path in sorted_data:
@@ -390,8 +346,7 @@ def _group_data_inserts(sorted_data, custom_data_set, near_end_set, last_base,
         else:
             anchor = get_anchor(
                 path, sorted_data, base_data_set, is_plugin=False,
-                forced=data_forced, unavailable=data_absent,
-                non_unique=non_unique,
+                forced=data_forced, non_unique=non_unique,
             )
         if anchor:
             kind, target = anchor
@@ -405,8 +360,7 @@ def _group_data_inserts(sorted_data, custom_data_set, near_end_set, last_base,
 
 
 def _group_plugin_inserts(sorted_plugins, custom_plugins_set, base_content_lower,
-                          base_plugins_set, plugin_forced, plugin_absent,
-                          replace_map):
+                          base_plugins_set, plugin_forced, replace_map):
     """Anchor custom plugins; the owner's removeContent disables win."""
     grouped = defaultdict(list)
     tail = []
@@ -421,7 +375,7 @@ def _group_plugin_inserts(sorted_plugins, custom_plugins_set, base_content_lower
             continue
         anchor = get_anchor(
             plugin, sorted_plugins, base_plugins_set, is_plugin=True,
-            forced=plugin_forced, unavailable=plugin_absent,
+            forced=plugin_forced,
         )
         if anchor:
             kind, target = anchor
@@ -436,7 +390,7 @@ def _group_plugin_inserts(sorted_plugins, custom_plugins_set, base_content_lower
 def _append_tail(grouped, tail, last_base, replace_map, lower=False):
     """Owner 12-18: anchor-less inserts ride the tail, never commented out.
 
-    Anchor = the last surviving base line in cfg order; with none surviving,
+    Anchor = the last base line in cfg order; with no base line at all,
     the last line of the pack's preceding insert block (document order makes
     it present when this block applies). With neither, the inserts cannot be
     placed at all: a loud Problems warning, never inert comments.
@@ -448,7 +402,7 @@ def _append_tail(grouped, tail, last_base, replace_map, lower=False):
         target = next(reversed(grouped.values()))[-1]
     if target is None:
         run_log.warn(
-            "No surviving anchor for %d insert(s); review the pack's removes"
+            "No usable anchor for %d insert(s); review the pack's base order"
             % len(tail))
         return
     if not lower:
@@ -542,29 +496,28 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
 
     report(0.70, "Grouping insert blocks")
 
-    pack_name, data_absent, plugin_absent = _absence_filters(
-        cfg_data, settings, doc)
+    # Same override as collect_lists: name the SELECTED pack, not the cfg
+    # pack's, when they disagree.
+    pack_name = target_list(settings) or active_pack(cfg_data, settings, doc)[0]
 
-    # Tail anchors come from the base order as it stands in openmw.cfg, skipping
-    # everything that will be absent. Taking them from sorted_* would pick a
-    # relocated entry that sits mid-file in the real config. Uniqueness is one
-    # precomputed pass per run (brief 67), shared by the walks and the ends.
+    # Tail anchors come from the base order as it stands in openmw.cfg. Taking
+    # them from sorted_* would pick a relocated entry that sits mid-file in the
+    # real config. Uniqueness is one precomputed pass per run (brief 67), shared
+    # by the walks and the ends.
     non_unique = non_unique_paths(sorted_data)
-    last_base = tail_anchor(base_data_list, base_data_set, data_absent,
+    last_base = tail_anchor(base_data_list, base_data_set,
                             non_unique=non_unique)
-    first_base = head_anchor(base_data_list, base_data_set, data_absent,
+    first_base = head_anchor(base_data_list, base_data_set,
                              non_unique=non_unique)
-    last_plugin = tail_anchor(
-        base_plugins_list, base_plugins_set, plugin_absent, lower=True
-    )
+    last_plugin = tail_anchor(base_plugins_list, base_plugins_set, lower=True)
 
     grouped_data, tail_data = _group_data_inserts(
         sorted_data, custom_data_set, near_end_set, last_base,
-        base_data_set, data_forced, data_absent, replace_map,
+        base_data_set, data_forced, replace_map,
         near_start_set, first_base, non_unique=non_unique)
     grouped_plugins, tail_plugins = _group_plugin_inserts(
         sorted_plugins, custom_plugins_set, base_content_lower,
-        base_plugins_set, plugin_forced, plugin_absent, replace_map)
+        base_plugins_set, plugin_forced, replace_map)
     _append_tail(grouped_data, tail_data, last_base, replace_map)
     _append_tail(grouped_plugins, tail_plugins, last_plugin, replace_map,
                  lower=True)

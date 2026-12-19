@@ -29,12 +29,22 @@ from momw_integrator import (
 )
 from momw_integrator.settings import (
     DEFAULT_FLAGS,
+    REFRESH_LOCKED_FLAGS,
     UMO_DEFAULT_FLAGS,
     UMO_DEFAULT_VALUES,
 )
 
 _TOOL_LABELS = {"umo": "umo", "configurator": "momw-configurator"}
 _RETRY_TIP = "Retry reading the tool binary"
+# Lock reasons live in the switch tooltip, never in the description (owner
+# 12-19): the description is always the upstream --help text verbatim.
+_LIST_SOURCE_TIP = "Controlled by List Source"
+_BASELINE_PIN_TIP = (
+    "Always on for Refresh Baseline: the clean capture ignores customizations"
+)
+_BASELINE_LOCK_TIP = (
+    "Always on for Refresh Baseline: the clean capture skips this processing step"
+)
 
 # Presentation only (brief 33, owner-approved usefulness order): these lists
 # rank the known keys; unknown upstream keys follow in upstream order.
@@ -257,32 +267,33 @@ class _SwitchDialog(Gtk.Dialog):
     # ---------- rows ----------
 
     def _switch_grid(self, tool, command, current, on_change, order, locked=None,
-                     exclusive=(), exclude=()):
+                     exclusive=()):
         """Switch rows from the once-per-process --help result (self._flags).
 
         Membership is the app's usage whitelist (tool_flags.shown_flags, settings
-        owns the constants) plus the locked keys; exclude drops names the caller
-        represents elsewhere (the baseline pins --no-customizations). A shown
-        flag with no upstream help stays VISIBLE but disabled with a "no upstream
-        help" tooltip (never hidden, never cut).
-        Long options only. Order from the UI usefulness list (locked first,
-        unknown upstream keys last). Mutually exclusive pairs turn the partner off.
+        owns the constants) plus the locked keys. A shown flag with no upstream
+        help stays VISIBLE but disabled with a "no upstream help" tooltip (never
+        hidden, never cut). Long options only. Order from the UI usefulness list
+        (locked first, unknown upstream keys last). Mutually exclusive pairs turn
+        the partner off.
 
-        Locked flags (owned by a global setting) are ordinary rows at the front:
-        insensitive, "Controlled by List Source" tooltip, value from the global
-        setting. The description label wraps, left-aligned, never ellipsized;
-        the tooltip carries the full help.
+        The description is ALWAYS the upstream --help text verbatim, never a
+        custom rewrite (owner 12-19). Locked flags map to (value, reason): the
+        switch is insensitive, its value comes from the lock, and the reason
+        lives in the switch tooltip. Locked rows group into a collapsed expander
+        at the top so they do not clutter the free toggles below.
         """
         locked = locked or {}
         live = (self._flags or {}).get(command) or {}
         show = tool_flags.shown_flags(tool)
         names = [f for f, info in live.items()
-                 if info.get("switch") and (f in show or f in locked)
-                 and f not in exclude]
+                 if info.get("switch") and (f in show or f in locked)]
         names = _order_flags(names, order, locked)
         grid = Gtk.Grid(row_spacing=8, column_spacing=12)
+        locked_grid = Gtk.Grid(row_spacing=8, column_spacing=12)
         switches = {}
-        for i, flag in enumerate(names):
+        li = fi = 0
+        for flag in names:
             help_text = (live.get(flag) or {}).get("help") or ""
             no_help = not help_text
             shown = help_text or "no upstream help"
@@ -292,12 +303,14 @@ class _SwitchDialog(Gtk.Dialog):
             desc = dim(shown, wrap=True)
             desc.set_xalign(0)
             col.pack_start(desc, False, False, 0)
-            grid.attach(col, 0, i, 1, 1)
             sw = Gtk.Switch()
             if flag in locked:
-                sw.set_active(bool(locked[flag]))
+                value, reason = locked[flag]
+                sw.set_active(bool(value))
                 sw.set_sensitive(False)
-                sw.set_tooltip_text("Controlled by List Source")
+                sw.set_tooltip_text(reason)
+                target, row = locked_grid, li
+                li += 1
             else:
                 sw.set_active(bool(current.get(flag)))
                 sw.set_tooltip_text(
@@ -306,16 +319,44 @@ class _SwitchDialog(Gtk.Dialog):
                 if no_help:
                     sw.set_sensitive(False)
                 switches[flag] = sw
+                target, row = grid, fi
+                fi += 1
             sw.set_halign(Gtk.Align.END)
             sw.set_valign(Gtk.Align.CENTER)
-            grid.attach(sw, 1, i, 1, 1)
+            target.attach(col, 0, row, 1, 1)
+            target.attach(sw, 1, row, 1, 1)
         # Connect after the dict is complete so exclusive partners resolve.
         for flag, sw in switches.items():
             sw.connect(
                 "notify::active",
                 self._switch_handler(flag, on_change, exclusive, switches),
             )
-        return grid, switches
+        container = vbox(spacing=8)
+        if li:
+            exp = Gtk.Expander(label="Locked flags (%d)" % li)
+            # "Fixed for this run" advertises only the locked flags actually ON;
+            # an off lock (beta on the release site) is not part of the run.
+            on = [f for f in names if f in locked and locked[f][0]]
+            exp.set_tooltip_text(
+                ("Fixed for this run: " + ", ".join("--" + f for f in on))
+                if on
+                else "Locked: " + ", ".join("--" + f for f in names if f in locked)
+            )
+            # Breathing room under the expander label (owner 12-19). The divider
+            # below the locked group shows only while the group is expanded.
+            locked_grid.set_margin_top(8)
+            exp.add(locked_grid)
+            container.pack_start(exp, False, False, 0)
+            sep = Gtk.Separator()
+            sep.set_no_show_all(True)
+            container.pack_start(sep, False, False, SEPARATOR_GAP)
+            exp.connect(
+                "notify::expanded",
+                lambda *_: sep.set_visible(exp.get_expanded()),
+            )
+            sep.set_visible(exp.get_expanded())
+        container.pack_start(grid, False, False, 0)
+        return container, switches
 
     def _switch_handler(self, flag, on_change, exclusive, switches):
         """Wrap on_change: turning a flag on turns its exclusive partner off."""
@@ -353,9 +394,9 @@ class UmoFlagsDialog(_SwitchDialog):
         self._folder_pickers = {}
         beta_on = bool(app.settings["use_beta_site"])
         # beta/sync are owned by the global site switch. beta ON forces sync ON.
-        self._locked = {"beta": beta_on}
+        self._locked = {"beta": (beta_on, _LIST_SOURCE_TIP)}
         if beta_on:
-            self._locked["sync"] = True
+            self._locked["sync"] = (True, _LIST_SOURCE_TIP)
         self._resolve("umo")
         from gui.icons import decorate_dialog
 
@@ -363,7 +404,7 @@ class UmoFlagsDialog(_SwitchDialog):
         self.show_all()
 
     def _build_body(self):
-        grid, self.switches = self._switch_grid(
+        container, self.switches = self._switch_grid(
             "umo",
             "install",
             self.app.settings.umo_flags(self.pack),
@@ -371,7 +412,7 @@ class UmoFlagsDialog(_SwitchDialog):
             UMO_FLAG_ORDER,
             locked=self._locked,
         )
-        self.body.pack_start(grid, False, False, 0)
+        self.body.pack_start(container, False, False, 0)
         self.body.pack_start(Gtk.Separator(), False, False, SEPARATOR_GAP)
         self.body.pack_start(bold("Value options"), False, False, 0)
 
@@ -629,8 +670,8 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
         if baseline:
             title = "Refresh flags (momw-configurator)"
             hint = (
-                "Baseline run: --no-customizations is fixed on below. Tool "
-                "paths are filled in from the tools pack automatically. "
+                "Baseline run: locked flags are grouped at the top, always on. "
+                "Tool paths are filled in from the tools pack automatically. "
                 "Press Run to execute."
             )
         else:
@@ -642,7 +683,16 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
             )
         super().__init__(app, pack, title, hint, run_label="Run")
         self.switches = {}
-        self._locked = {"beta": bool(app.settings["use_beta_site"])}
+        self._locked = {
+            "beta": (bool(app.settings["use_beta_site"]), _LIST_SOURCE_TIP)
+        }
+        if self._baseline:
+            # The clean capture pins --no-customizations and skips the delta
+            # plugin, GOCO verify and light fixes; all locked on, reason in the
+            # switch tooltip, description from --help (owner 12-19).
+            self._locked["no-customizations"] = (True, _BASELINE_PIN_TIP)
+            for flag, value in REFRESH_LOCKED_FLAGS.items():
+                self._locked[flag] = (value, _BASELINE_LOCK_TIP)
         self._resolve("configurator")
         from gui.icons import decorate_dialog
 
@@ -650,39 +700,12 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
         self.show_all()
 
     def _build_body(self):
-        if self._baseline:
-            pin = Gtk.Grid(row_spacing=8, column_spacing=12)
-            col = vbox(spacing=0)
-            col.set_hexpand(True)
-            col.pack_start(bold("--no-customizations"), False, False, 0)
-            col.pack_start(
-                dim(
-                    "Fixed on: the baseline run ignores customizations to "
-                    "capture the clean pack order.",
-                    wrap=True,
-                ),
-                False,
-                False,
-                0,
-            )
-            pin.attach(col, 0, 0, 1, 1)
-            fixed = Gtk.Switch()
-            fixed.set_active(True)
-            fixed.set_sensitive(False)
-            fixed.set_halign(Gtk.Align.END)
-            fixed.set_valign(Gtk.Align.CENTER)
-            fixed.set_tooltip_text(
-                "Always on for Refresh Baseline; turning it off would make "
-                "this a full run with customizations"
-            )
-            pin.attach(fixed, 1, 0, 1, 1)
-            self.body.pack_start(pin, False, False, 0)
         current = (
             self.app.settings.refresh_flags(self.pack)
             if self._baseline
             else self.app.settings.flags(self.pack)
         )
-        grid, self.switches = self._switch_grid(
+        container, self.switches = self._switch_grid(
             "configurator",
             "config",
             current,
@@ -690,10 +713,8 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
             CONFIGURATOR_FLAG_ORDER,
             locked=self._locked,
             exclusive=tool_flags.CONFIGURATOR_EXCLUSIVE,
-            # The baseline pins --no-customizations above; no second toggle.
-            exclude=("no-customizations",) if self._baseline else (),
         )
-        self.body.pack_start(grid, False, False, 0)
+        self.body.pack_start(container, False, False, 0)
         self._pack_preview()
 
     def _changed(self, *_):

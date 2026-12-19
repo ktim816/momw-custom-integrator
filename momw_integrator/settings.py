@@ -33,6 +33,14 @@ REFRESH_DEFAULT_FLAGS = {
     "run-validator": True,
     "run-navmeshtool": False,
 }
+# Refresh Baseline locks these processing steps off (the flag on means "skip"):
+# the clean capture needs none of them. Forced on over any saved value, never a
+# user toggle in the Refresh dialog (owner 12-19). Rebuild keeps them free.
+REFRESH_LOCKED_FLAGS = {
+    "no-delta-plugin": True,
+    "no-gocoverify": True,
+    "no-lightfixes": True,
+}
 
 UMO_DEFAULT_FLAGS = {
     "sync": True,
@@ -154,12 +162,15 @@ class Settings:
     def refresh_defaults(self):
         merged = dict(DEFAULT_FLAGS)
         merged.update(REFRESH_DEFAULT_FLAGS)
+        merged.update(REFRESH_LOCKED_FLAGS)
         return merged
 
     def refresh_flags(self, pack):
         merged = self.refresh_defaults()
         saved = self.data.get("refresh_flags", {}).get(pack, {})
         merged.update({k: v for k, v in saved.items() if k in DEFAULT_FLAGS})
+        # Locked flags win over any saved value: the baseline always skips them.
+        merged.update(REFRESH_LOCKED_FLAGS)
         return merged
 
     def set_refresh_flag(self, pack, flag, value):

@@ -453,21 +453,28 @@ class PathsScreen(Gtk.Box):
         )
         # Pull buttons (brief 73): the same state machine as the downloads.
         # Checking rules... while the upstream probe is in flight, Update when
-        # a newer upstream stamp exists (suggested-action), the normal pull
-        # label otherwise. The state note rides in the tooltip.
-        for group, btn, base_tip, pull_label, update_label in (
+        # a newer upstream stamp exists (suggested-action), Re-pull when
+        # confirmed current, plain Pull when unknown. Note rides in the tooltip.
+        for group, btn, base_tip, pull_label, update_label, repull_label in (
             ("mlox", self.pull_mlox_btn, PULL_MLOX_TIP,
-             "Pull MLOX rules", "Update MLOX rules"),
+             "Pull MLOX rules", "Update MLOX rules", "Re-pull MLOX rules"),
             ("seeds", self.pull_seeds_btn, PULL_SEEDS_TIP,
-             "Pull MOMW seeds", "Update MOMW seeds"),
+             "Pull MOMW seeds", "Update MOMW seeds", "Re-pull MOMW seeds"),
         ):
             update = rules_updater.update_available(group)
             checking = (
                 getattr(self.app, "_pull_checking", False) and update is None
             )
-            label = "Checking rules..." if checking else (
-                update_label if update else pull_label
-            )
+            if checking:
+                label = "Checking rules..."
+            elif update is True:
+                label = update_label
+            elif update is False:
+                # Confirmed current: Re-pull reads as "already pulled, click
+                # repeats", never as a call to fetch something new (owner 12-19).
+                label = repull_label
+            else:
+                label = pull_label
             tip = base_tip if self._net_enabled else OFF_TIP
             note = _pull_state_note(update, checking)
             if note:

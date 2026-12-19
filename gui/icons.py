@@ -21,6 +21,9 @@ ICON_BY_LABEL = {
     "Reload saved": "document-revert-symbolic",
     "Pull MLOX rules": "folder-download-symbolic",
     "Pull MOMW seeds": "folder-download-symbolic",
+    "Update MLOX rules": "folder-download-symbolic",
+    "Update MOMW seeds": "folder-download-symbolic",
+    "Checking rules...": "view-refresh-symbolic",
     "Download MLOX": "folder-download-symbolic",
     "Update MLOX": "folder-download-symbolic",
     "Download Tools Pack": "folder-download-symbolic",
@@ -85,6 +88,8 @@ ICON_FALLBACKS = {
     "Reload saved": ("view-refresh-symbolic",),
     "Pull MLOX rules": ("document-save-symbolic",),
     "Pull MOMW seeds": ("document-save-symbolic",),
+    "Update MLOX rules": ("document-save-symbolic",),
+    "Update MOMW seeds": ("document-save-symbolic",),
     "Rule order": ("view-sort-ascending-symbolic",),
     "Check for updates": (
         "emblem-synchronizing-symbolic",

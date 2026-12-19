@@ -23,7 +23,7 @@ from gui.widgets import (
     step_tip,
     vbox,
 )
-from momw_integrator import config, discovery, mlox_cli, rule_paths, tools_pack
+from momw_integrator import config, discovery, mlox_cli, rule_paths, rules_updater, tools_pack
 from momw_integrator.text import plural
 from momw_integrator.tools import ToolSet
 
@@ -46,6 +46,17 @@ DOWNLOAD_TOOLS_TIP = (
     "settings are kept in backup/ inside the new pack and ride along on "
     "every later update."
 )
+
+
+def _pull_state_note(update, checking):
+    """The pull badge's state rides in the tooltip; no new status line."""
+    if checking:
+        return "checking upstream rules..."
+    if update is True:
+        return "newer upstream rules available"
+    if update is False:
+        return "up to date with upstream"
+    return ""
 
 
 class PathsScreen(Gtk.Box):
@@ -440,6 +451,28 @@ class PathsScreen(Gtk.Box):
             self.download_tools_btn, tp_label, tp_checking, tip,
             accent=tp_label in ("Download Tools Pack", "Update Tools Pack"),
         )
+        # Pull buttons (brief 73): the same state machine as the downloads.
+        # Checking rules... while the upstream probe is in flight, Update when
+        # a newer upstream stamp exists (suggested-action), the normal pull
+        # label otherwise. The state note rides in the tooltip.
+        for group, btn, base_tip, pull_label, update_label in (
+            ("mlox", self.pull_mlox_btn, PULL_MLOX_TIP,
+             "Pull MLOX rules", "Update MLOX rules"),
+            ("seeds", self.pull_seeds_btn, PULL_SEEDS_TIP,
+             "Pull MOMW seeds", "Update MOMW seeds"),
+        ):
+            update = rules_updater.update_available(group)
+            checking = (
+                getattr(self.app, "_pull_checking", False) and update is None
+            )
+            label = "Checking rules..." if checking else (
+                update_label if update else pull_label
+            )
+            tip = base_tip if self._net_enabled else OFF_TIP
+            note = _pull_state_note(update, checking)
+            if note:
+                tip += "\n" + note
+            self._download_button(btn, label, checking, tip, accent=update is True)
         problems = []
         if not files_ok:
             problems.append("Both config files must exist.")

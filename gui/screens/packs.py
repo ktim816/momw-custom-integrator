@@ -68,8 +68,8 @@ class PacksScreen(PacksCards, PacksLoad, PacksNav, Gtk.Box):
         self.selected = ""
         self._updating = False
         self._nav_enabled = True
-        # Per-list version badge beside each Update button.
-        self._badges = []
+        # Per-list version verdict button on each installed card.
+        self._ver_buttons = []
         # Per-card configured-state label, refreshed from the live cfg reading.
         self._state_labels = {}
 

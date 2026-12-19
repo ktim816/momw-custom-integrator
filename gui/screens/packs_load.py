@@ -93,8 +93,8 @@ class PacksLoad:
         self._update_nav()
 
     def _version_done(self, info=None):
-        for badge in self._badges:
-            self._apply_badge(badge)
+        for btn in self._ver_buttons:
+            self._apply_ver_button(btn)
         # A landed pair flips the up-to-date verdict: re-gate the forward slot.
         self._update_nav()
         self._sync_next_mode()

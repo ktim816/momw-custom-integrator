@@ -1,15 +1,19 @@
-"""PacksScreen cards mixin: card rendering, theme, badges and populate."""
+"""PacksScreen cards mixin: card rendering, theme, version buttons, populate."""
 import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import GLib, Gdk, Gtk
 
+from gui.icons import ICON_BY_LABEL, decorate
 from gui.widgets import SECTION_GAP
 from gui.widgets import button
+from gui.widgets import button_label
 from gui.widgets import dim
 from gui.widgets import ensure_card_style
 from gui.widgets import hbox
+from gui.widgets import set_button_checking
+from gui.widgets import set_button_label
 from gui.widgets import spacer
 from gui.widgets import vbox
 
@@ -95,16 +99,93 @@ class PacksCards:
         box.connect("button-press-event", click)
         return box
 
-    def _update_badge(self, pack):
-        """Version chip beside Update for THIS list, under the pair rule."""
-        label = Gtk.Label(xalign=0.0)
-        label.get_style_context().add_class("pack-badge")
-        label.set_no_show_all(True)
-        label.hide()
-        label._badge_pack = pack
-        self._badges.append(label)
-        self._apply_badge(label)
-        return label
+    def _version_button(self, ml):
+        """One button carries the pack's whole version verdict (owner 12-19).
+
+        The badge beside Update is gone: the remote version rides the label
+        ("Update to 9.4.3"), an in-flight check rides a spinner ("Checking
+        version..."), Up to date stays a disabled button. The label property
+        stays "Update" so decorate() resolves the bundled update glyph for
+        every Update-family label; set_button_label renames in place.
+        """
+        btn = button("Update", lambda *_: self.app.update_pack(ml.name))
+        btn._ver_pack = ml.name
+        self._ver_buttons.append(btn)
+        self._apply_ver_button(btn)
+        return btn
+
+    def _apply_ver_button(self, btn):
+        """Render the version verdict on the button, ONE rule for both sites.
+
+        Checking version... (spinner, blocked) while the version batch is in
+        flight: every installed button enters Checking at once and returns to
+        its verdict at once, when the last pair lands (owner 12-19). Up to
+        date on an equal or older remote pair; Update to <remote> when the
+        pair differs; plain Update when the remote is unknown. Brief-29
+        vocabulary survives in the tooltip: not-requested and fetching are
+        neutral, only a real fetch or parse failure names itself with its
+        reason.
+        """
+        pack = btn._ver_pack
+        info = momw_api.update_status(pack, cached_only=True)
+        # One landed pair must not un-check its neighbours mid-flight: the
+        # checking display is batch-wide, not per-pack.
+        checking = any(
+            (st or {}).get("status") == "fetching"
+            for st in getattr(self.app, "_version_state", {}).values()
+        )
+        known = momw_api.pair_known(info)
+        if checking:
+            label = "Checking version..."
+            tip = "Fetching the changelog from the MOMW GitLab repository."
+        elif known and not info.get("available"):
+            label = "Up to date"
+            local = momw_api.recorded_version(pack)
+            if local and momw_api.version_key(info["remote"]) < momw_api.version_key(
+                local
+            ):
+                tip = (
+                    "Installed version %s is newer than the site's %s. "
+                    "umo never downgrades, so the pack counts as up to date."
+                    % (local, info["remote"])
+                    + self._stale_note(pack)
+                )
+            else:
+                tip = (
+                    "Installed version %s matches the site's version and "
+                    "mod count. Check for updates fetches them again and "
+                    "reopens Update if either changes."
+                    % (info.get("local") or "?")
+                    + self._stale_note(pack)
+                )
+        elif known:
+            label = "Update to %s" % info["remote"]
+            date = (info.get("date") or "")[:10]
+            tip = (
+                "This list was updated to %s%s. Review umo flags, then Run."
+                % (info["remote"], " on " + date if date else "")
+                + self._stale_note(pack)
+            )
+        else:
+            label = "Update"
+            reason = self._version_failure(pack, info)
+            if reason:
+                tip = "Site version unknown (%s). Review umo flags, then Run" % reason
+            else:
+                tip = (
+                    "Versions have not been checked yet. Check for updates "
+                    "fetches them for every installed pack. Review umo flags, "
+                    "then Run"
+                )
+        if button_label(btn) != label:
+            if label == "Up to date":
+                decorate(btn, ICON_BY_LABEL["Up to date"])
+            elif not checking:
+                decorate(btn)
+            set_button_label(btn, label)
+        set_button_checking(btn, checking)
+        btn.set_sensitive(not checking and label != "Up to date")
+        btn.set_tooltip_text(tip)
 
     def _install_card_theme(self):
         """Hover and selection are painted by the card, never by the row.
@@ -112,11 +193,10 @@ class PacksCards:
         The row is stripped to a transparent, padding-free box so its hover fill
         cannot spill past the card outline. The theme's row:selected label rule
         outranks a bare .pack-card selector, so card text is re-asserted with the
-        .pack-list prefix - but ONLY by class (title, dim, badge, button), never
-        a general .pack-card label rule, which once reached the button labels and
-        made Remove/Install dark. The version badge owns its colour: neutral on a
-        selected card (the selection foreground), semantic warn otherwise.
-        Suggested and destructive actions keep their own rules, matching Next.
+        .pack-list prefix - but ONLY by class (title, dim, button), never a
+        general .pack-card label rule, which once reached the button labels and
+        made Remove/Install dark. Suggested and destructive actions keep their
+        own rules, matching Next.
         """
         if getattr(self, "_card_theme_done", False):
             return
@@ -167,15 +247,6 @@ class PacksCards:
         .pack-list row .pack-card button label {
             color: @theme_fg_color;
         }
-        .pack-list row .pack-card label.pack-badge {
-            color: @theme_fg_color;
-        }
-        .pack-list row .pack-card label.pack-badge-warn {
-            color: @warning_color;
-        }
-        .pack-list row:selected .pack-card label.pack-badge-warn {
-            color: @theme_selected_fg_color;
-        }
         .pack-list row .pack-card button.suggested-action label,
         .pack-list row .pack-card button.destructive-action label {
             color: @theme_selected_fg_color;
@@ -218,54 +289,6 @@ class PacksCards:
             return state.get("error") or err or "version fetch failed"
         return ""
 
-    def _apply_badge(self, label):
-        """Version chip beside Update, ONE rule for both sites (brief 27).
-
-        A complete remote pair different from the stamp draws the neutral bold
-        chip, inheriting the card's text colour; an equal pair hides the chip.
-        Three states for an unknown remote (brief 29): not requested yet and
-        fetching are neutral slots, warn is reserved for a real fetch or parse
-        failure with the reason in a tooltip. No mode branching.
-        """
-        pack = label._badge_pack
-        info = momw_api.update_status(pack, cached_only=True)
-        ctx = label.get_style_context()
-        ctx.remove_class("pack-badge-warn")
-        known = momw_api.pair_known(info)
-        if not known:
-            reason = self._version_failure(pack, info)
-            if reason:
-                ctx.add_class("pack-badge-warn")
-                label.set_markup("<b>version unknown</b>")
-                label.set_tooltip_text(reason)
-            elif (getattr(self.app, "_version_state", {}).get(pack) or {}).get(
-                "status"
-            ) == "fetching":
-                label.set_text("checking version…")
-                label.set_tooltip_text(
-                    "Fetching the changelog from the MOMW GitLab repository."
-                )
-            else:
-                label.set_text("version not checked")
-                label.set_tooltip_text(
-                    "Versions have not been checked yet. Check for updates "
-                    "fetches them for every installed pack."
-                )
-            label.show()
-            return
-        if not info.get("available"):
-            label.hide()
-            return
-        version = info["remote"]
-        label.set_markup("<b>%s available</b>" % GLib.markup_escape_text(version))
-        date = (info.get("date") or "")[:10]
-        label.set_tooltip_text(
-            "This list was updated to %s%s. Run Update to bring this pack "
-            "up to date." % (version, " on " + date if date else "")
-            + self._stale_note(pack)
-        )
-        label.show()
-
     def populate(self, packs):
         ensure_card_style(self)
         self._install_card_theme()
@@ -275,7 +298,7 @@ class PacksCards:
             self.listbox.remove(child)
         self.rows_by_name.clear()
         self.installed.clear()
-        self._badges = []
+        self._ver_buttons = []
         self._state_labels = {}
         active = self.app.settings["active_list"]
         self.selected = ""
@@ -346,61 +369,11 @@ class PacksCards:
         # Clear separation between the description and the action row.
         acts.set_margin_top(SECTION_GAP)
         if ml.installed:
-            # Per-pack verdict (brief 21): updating one pack must not mark another
-            # Up to date. One pair rule on both sites (brief 27): Up to date when
-            # the remote pair is complete and equals the stamp on either site
-            # (synced branches, owner 12-14), or the remote version is older than
-            # the recorded one (umo never downgrades, owner 12-08); an unknown
-            # remote offers Update, never a claim of currency.
-            # The badge tells not-requested and fetching apart from a real failure
-            # (brief 29).
-            info = momw_api.update_status(ml.name, cached_only=True)
-            known = (
-                bool(info.get("remote"))
-                and info.get("items") is not None
-                and not info.get("error")
-            )
-            if known and not info.get("available"):
-                # A disabled button, not a label (owner 12-18): the action row
-                # reads uniformly; native tooltips fire on insensitive widgets.
-                done = button("Up to date")
-                done.set_sensitive(False)
-                local = momw_api.recorded_version(ml.name)
-                if local and momw_api.version_key(info["remote"]) < momw_api.version_key(
-                    local
-                ):
-                    done.set_tooltip_text(
-                        "Installed version %s is newer than the site's %s. "
-                        "umo never downgrades, so the pack counts as up to date."
-                        % (local, info["remote"])
-                        + self._stale_note(ml.name)
-                    )
-                else:
-                    done.set_tooltip_text(
-                        "Installed version %s matches the site's version and "
-                        "mod count. Check for updates fetches them again and "
-                        "reopens Update if either changes."
-                        % (info.get("local") or "?")
-                        + self._stale_note(ml.name)
-                    )
-                acts.pack_start(done, False, False, 0)
-            else:
-                tip = "Review umo flags, then Run"
-                if not known:
-                    reason = self._version_failure(ml.name, info)
-                    if reason:
-                        tip = "Site version unknown (%s). %s" % (reason, tip)
-                acts.pack_start(
-                    button(
-                        "Update",
-                        lambda *_: self.app.update_pack(ml.name),
-                        tip=tip,
-                    ),
-                    False,
-                    False,
-                    0,
-                )
-                acts.pack_start(self._update_badge(ml.name), False, False, 0)
+            # Per-pack verdict (brief 21): updating one pack must not mark
+            # another Up to date. One pair rule on both sites (brief 27),
+            # rendered on the button itself (owner 12-19); the states and
+            # their tooltips live in _apply_ver_button.
+            acts.pack_start(self._version_button(ml), False, False, 0)
             acts.pack_start(spacer(), True, True, 0)
             acts.pack_start(
                 button(

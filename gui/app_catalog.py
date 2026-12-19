@@ -91,10 +91,10 @@ class AppCatalog:
                     )
                     targets = sorted(m.name for m in found if m.installed)
                     total = len(targets)
+                    # Every installed button enters Checking at once (owner
+                    # 12-19); each returns to its verdict as its own pair lands.
+                    GLib.idle_add(self._version_begin, gen, targets)
                     for i, slug in enumerate(targets, 1):
-                        GLib.idle_add(
-                            self._version_stage, gen, slug, "fetching", i, total, ""
-                        )
                         info = momw_api.list_version(slug, base=base)
                         err = info.get("error") or ""
                         if err:
@@ -107,6 +107,7 @@ class AppCatalog:
                 error = momw_api.brief_error(exc)
 
             def finish():
+                GLib.idle_add(self._version_sweep, gen)
                 GLib.idle_add(
                     self._catalog_done, error, versions, version_errors,
                     gen, momw_api.stale_fallback(),
@@ -139,8 +140,26 @@ class AppCatalog:
         threading.Thread(target=work, daemon=True).start()
         self._refresh_openmw_gate()
 
+    def _version_begin(self, gen, slugs):
+        """All installed packs' buttons check at once (owner 12-19).
+
+        The requests themselves still run one by one in the worker, but the
+        checking display is batch-wide: it starts for every button here and
+        ends for every button when the last pair lands (_apply_ver_button
+        reads any fetching mark, not this pack's own).
+        """
+        if gen != self._catalog_gen or not slugs:
+            return False
+        for slug in slugs:
+            self._version_state[slug] = {"status": "fetching", "error": ""}
+        self._catalog_phase("versions", 0.4, " 0/%d" % len(slugs))
+        screen = self.screens.get("packs")
+        if screen is not None and hasattr(screen, "_version_done"):
+            screen._version_done()
+        return False
+
     def _version_stage(self, gen, slug, status, done, total, error):
-        """One version request's state: badge text, header note, progress bar."""
+        """One version request's state: button text, header note, progress bar."""
         if gen != self._catalog_gen:
             return False
         self._version_state[slug] = {"status": status, "error": error}
@@ -150,6 +169,27 @@ class AppCatalog:
         screen = self.screens.get("packs")
         if screen is not None and hasattr(screen, "_version_done"):
             screen._version_done()
+        return False
+
+    def _version_sweep(self, gen):
+        """An aborted batch owes no eternal Checking (owner 12-19).
+
+        A pack whose request never finished keeps no fetching mark: absence
+        is neutral (brief 29), so the buttons render their cached verdicts
+        instead of spinning forever. On a completed batch this is a no-op.
+        """
+        if gen != self._catalog_gen:
+            return False
+        dropped = [
+            slug for slug, st in self._version_state.items()
+            if st.get("status") == "fetching"
+        ]
+        for slug in dropped:
+            del self._version_state[slug]
+        if dropped:
+            screen = self.screens.get("packs")
+            if screen is not None and hasattr(screen, "_version_done"):
+                screen._version_done()
         return False
 
     def _missing_version_slugs(self, base=None):

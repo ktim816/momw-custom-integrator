@@ -48,8 +48,10 @@ ICON_BY_LABEL = {
     "Accept changes": "emblem-ok-symbolic",
     "Reject changes": "process-stop-symbolic",
     # embedded terminal dialog
-    "Accept": "emblem-ok-symbolic",
-    "Reject": "process-stop-symbolic",
+    "Continue": "emblem-ok-symbolic",
+    # Mint-X draws process-stop-symbolic as a cross; the stop square is the
+    # media glyph (owner 12-19).
+    "Stop": "media-playback-stop-symbolic",
     # umo flags dialog
     "Reset to defaults": "document-revert-symbolic",
     "Run": "media-playback-start-symbolic",

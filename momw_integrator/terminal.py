@@ -3,7 +3,7 @@
 The command runs through bash inside a Vte.Terminal widget owned by the
 progress dialog: a real PTY, so interactive prompts (umo setup, configurator
 binary paths) work. The exit code comes from the child-exited signal; success
-or not is the user's verdict (Accept/Reject), never inferred here. stderr is
+or not is the user's verdict (Continue/Stop), never inferred here. stderr is
 tee'd to a persistent state log for post-mortem diagnostics (no classifier).
 Every external process still goes through sandbox.host_command().
 """
@@ -20,7 +20,7 @@ from gi.repository import GLib, Vte
 
 from . import sandbox
 
-# Grace between SIGTERM and SIGKILL on Reject: a well-behaved tool exits on
+# Grace between SIGTERM and SIGKILL on Stop: a well-behaved tool exits on
 # SIGTERM; one that ignores it (or children in its own process group) is force
 # killed so a rejected job cannot keep writing openmw.cfg after the window closes.
 _KILL_GRACE_MS = 2000
@@ -74,7 +74,7 @@ class TerminalJob:
             "__code=$?\nsleep 0.2\nexit \"$__code\"\n"
         )
         # watch=True: killing flatpak-spawn alone leaves the host process
-        # running; --watch-bus ties it to the spawn client (Reject cancels).
+        # running; --watch-bus ties it to the spawn client (Stop cancels).
         argv = sandbox.host_command(["bash", "-c", script], cwd=self.cwd, watch=True)
         self.terminal.spawn_async(
             Vte.PtyFlags.DEFAULT, self.cwd, argv, None,
@@ -87,7 +87,7 @@ class TerminalJob:
             GLib.idle_add(self._finish, 126, error.message)
             return
         self._pid = pid
-        # Reject can land before the spawn callback; apply it once the pid exists
+        # Stop can land before the spawn callback; apply it once the pid exists
         # so a rejected job never keeps running uncancelled.
         if self.cancelled:
             self._signal(signal.SIGTERM)

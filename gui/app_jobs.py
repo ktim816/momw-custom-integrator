@@ -42,16 +42,17 @@ class AppJobs:
     def _run_terminal(self, title, command, on_ok, note="", on_bad=None):
         """Run the command in the embedded terminal; the user judges the result.
 
-        Accept (unlocked only after the child exits) continues the chain as ok;
-        Reject stops a running command and takes the error path. The exit code
-        is shown for review, never classified into success automatically.
+        Continue (unlocked only after the child exits) continues the chain as
+        ok; Stop/Cancel stops a running command and takes the error path. The
+        exit code is shown for review, never classified into success
+        automatically.
         """
         if self._job:
             self.say("A terminal job is already running.")
             return
         dlg = TerminalProgressDialog(self.win, title, note)
-        # Reject (and the close cross) shuts the window at once but defers the
-        # error path until the child is really dead, so a killed tool cannot
+        # Stop/Cancel (and the close cross) shuts the window at once but defers
+        # the error path until the child is really dead, so a killed tool cannot
         # rewrite openmw.cfg after the reload. settled guards a double close.
         state = {"rejected": False, "settled": False}
 
@@ -128,7 +129,7 @@ class AppJobs:
         """Desktop notification for a terminal finish out of focus (brief 63).
 
         Notify is lazy and optional: a missing typelib or a failed show must
-        never break the terminal chain. Reject stays silent by design.
+        never break the terminal chain. Stop/Cancel stays silent by design.
         """
         if self.win.is_active() or dlg.is_active():
             return

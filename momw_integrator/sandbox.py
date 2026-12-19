@@ -51,7 +51,7 @@ def host_command(argv, cwd=None, env=None, watch=False):
     out = [SPAWN, "--host"]
     if watch:
         # Killing flatpak-spawn alone leaves the host process running.
-        # Use for cancellable jobs (the embedded terminal's Reject).
+        # Use for cancellable jobs (the embedded terminal's Stop).
         out.append("--watch-bus")
     if cwd:
         out.append("--directory=%s" % cwd)

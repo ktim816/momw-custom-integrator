@@ -74,7 +74,7 @@ class AppPack:
 
         setup=True chains `umo setup` ahead of the install in the SAME terminal
         window (owner 12-18): first-run authorisation and folders, then install
-        with the flags-dialog choices, one Accept at the end. && skips the
+        with the flags-dialog choices, one Continue at the end. && skips the
         install when setup exits non-zero.
         """
         from momw_integrator import freshness, momw_api
@@ -188,8 +188,8 @@ class AppPack:
         is left describing the pack without customizations; Rebuild Config on
         step 3 reapplies the TOML when the user decides to.
 
-        Success is the user's Accept in the terminal dialog, judged from the
-        log; a Reject reopens the rebuild debt via on_bad.
+        Success is the user's Continue in the terminal dialog, judged from the
+        log; a Stop/Cancel reopens the rebuild debt via on_bad.
         """
         if not self._pack_gate_ok(pack):
             return

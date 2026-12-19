@@ -158,7 +158,7 @@ class AppCustom:
         forwards PATH), stderr lands in the same last-terminal.log. watch=True
         ties the host process to the spawn client so the timeout kill cannot
         leave umo running inside Flatpak. The timeout is the only escape from
-        a hung tool: a headless job has no Reject button.
+        a hung tool: a headless job has no Stop button.
         """
         cwd = self.settings["tools_pack"]
         script = (
@@ -186,7 +186,7 @@ class AppCustom:
         """Move one guarded path to the trash, reusing the pack-card builder.
 
         The timeout is the only escape from a hung gio trash: the headless
-        Remove job has no Reject button.
+        Remove job has no Stop button.
         """
         if not os.path.exists(path):
             return path, "not found", ""

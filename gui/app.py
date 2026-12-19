@@ -269,6 +269,7 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
             self.refresh_rules_status()
             self.check_mlox_update()
             self.check_tools_update()
+            self.check_pull_update()
         if key == "packs":
             self.ensure_packs()
         if key == "mods":

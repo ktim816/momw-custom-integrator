@@ -159,12 +159,15 @@ class AppStatus:
         if packs is None:
             packs = set()
             self._umo_query_packs = packs
+        # Per-pack owners (brief 80): the spinner stops only when the LAST
+        # pack query ends, never on the first one.
+        owner = "umo-query:" + pack
         if running:
             packs.add(pack)
-            self.busy(True, owner="umo-query")
+            self.busy(True, owner=owner)
         else:
             packs.discard(pack)
-            self.busy(False, owner="umo-query")
+            self.busy(False, owner=owner)
         self._render_umo_note()
         return False
 
@@ -173,7 +176,9 @@ class AppStatus:
 
         A suppressed begin (foreground job owns the surfaces) stays silent;
         a suppressed end only drops the ownership, never overwrites the
-        job's own line.
+        job's own line. A still-active baseline note takes the surfaces over
+        on the last end (brief 80): the spinner never spins textless while a
+        background owner is active.
         """
         packs = getattr(self, "_umo_query_packs", set())
         shown = getattr(self, "_umo_note_shown", False)
@@ -187,8 +192,19 @@ class AppStatus:
         if shown:
             self._umo_note_shown = False
             self._clear_progress_header()
-            if self.flag_note_free():
+            if getattr(self, "_baseline_fetching", None):
+                self._render_baseline_note()
+            elif self.flag_note_free():
                 self._finish_progress("Installed mods loaded.")
+
+    def _render_bg_notes(self):
+        """Catalog/engine ownership ended (brief 80): re-render every
+        still-active background note through the same guards, so a begin
+        suppressed while the surfaces were owned appears as soon as they
+        free up. Idle callback: runs after the releasing job's own clears."""
+        self._render_umo_note()
+        self._render_baseline_note()
+        return False
     # ---------- chrome ----------
 
     def say(self, text):

@@ -3,7 +3,7 @@
 The command runs through bash inside a Vte.Terminal widget owned by the
 progress dialog: a real PTY, so interactive prompts (umo setup, configurator
 binary paths) work. The exit code comes from the child-exited signal; success
-or not is the user's verdict (Continue/Stop), never inferred here. stderr is
+or not is the user's verdict (Accept/Stop), never inferred here. stderr is
 tee'd to a persistent state log for post-mortem diagnostics (no classifier).
 Every external process still goes through sandbox.host_command().
 """

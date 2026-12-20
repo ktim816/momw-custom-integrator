@@ -1,7 +1,7 @@
 """Run-in-terminal dialog with an embedded VTE terminal (owner 12-14).
 
 The command runs inside this window, not in a separate emulator process: the
-log stays in view and the user decides the outcome. Continue unlocks only when
+log stays in view and the user decides the outcome. Accept unlocks only when
 the command finishes; Stop (relabeled Cancel once finished) and the window's
 close cross stop a running command and close the dialog as not-success.
 Stopping never rolls anything back: changes already made stay on disk. One
@@ -77,12 +77,12 @@ class TerminalProgressDialog(Gtk.Dialog):
         scroll.add(self.terminal)
         area.pack_start(scroll, True, True, 0)
 
-        self.status = dim("Running… Continue unlocks when the command finishes.", wrap=True)
+        self.status = dim("Running… Accept unlocks when the command finishes.", wrap=True)
         self.status.set_max_width_chars(TERMINAL_LABEL_CHARS)
         area.pack_start(self.status, False, False, 0)
 
         self.accept_btn = button(
-            "Continue", tip="Accept the result as success and continue",
+            "Accept", tip="Accept the result as success",
             style="suggested-action",
         )
         self.accept_btn.set_sensitive(False)
@@ -97,10 +97,10 @@ class TerminalProgressDialog(Gtk.Dialog):
         area.pack_end(bar, False, False, 0)
 
     def set_finished(self, code):
-        """The command exited: unlock Continue, show the exit code for review,
+        """The command exited: unlock Accept, show the exit code for review,
         and relabel Stop to Cancel - there is nothing left to stop."""
         self.spinner.stop()
-        text = "Finished (exit code %d). Review the log, then Continue or Cancel." % code
+        text = "Finished (exit code %d). Review the log, then Accept or Cancel." % code
         self.status.set_text(text)
         self.accept_btn.set_sensitive(True)
         # Re-icon before the rename: set_image rebuilds the label from the

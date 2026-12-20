@@ -42,7 +42,7 @@ class AppJobs:
     def _run_terminal(self, title, command, on_ok, note="", on_bad=None):
         """Run the command in the embedded terminal; the user judges the result.
 
-        Continue (unlocked only after the child exits) continues the chain as
+        Accept (unlocked only after the child exits) takes the chain as
         ok; Stop/Cancel stops a running command and takes the error path. The
         exit code is shown for review, never classified into success
         automatically.

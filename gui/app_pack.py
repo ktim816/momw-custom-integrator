@@ -80,7 +80,7 @@ class AppPack:
 
         setup=True chains `umo setup` ahead of the install in the SAME terminal
         window (owner 12-18): first-run authorisation and folders, then install
-        with the flags-dialog choices, one Continue at the end. && skips the
+        with the flags-dialog choices, one Accept at the end. && skips the
         install when setup exits non-zero.
         """
         from momw_integrator import freshness, momw_api

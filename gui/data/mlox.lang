@@ -26,8 +26,8 @@
          and dots structured: nested unbounded quantifiers backtrack
          exponentially on prose lines (42k-line base stalled ~90 s). -->
     <define-regex id="dir-open">(?i)\[(?:Order|NearEnd|NearStart|Conflict|Requires|Patch|Note|Version|ALL|ANY|NOT|DESC|VER|SIZE|Official)\b</define-regex>
-    <define-regex id="plugin-entry">(?i)^[ \t]*(?:[a-z0-9_&amp;'()+\-*?,]++(?:\.[a-z0-9_&amp;'()+\-*?,]++)*|&lt;VER&gt;[*?]*)(?:[ \t]+(?:[a-z0-9_&amp;'()+\-*?,]++(?:\.[a-z0-9_&amp;'()+\-*?,]++)*|&lt;VER&gt;[*?]*))*\.(?:esp|esm|omwaddon|omwgame)\*?(?=[ \t]*\]*(?:;|\n|$))</define-regex>
-    <define-regex id="plugin-expr">(?i)(?![0-9])(?:[a-z0-9_&amp;'()+\-*?,]++(?:\.[a-z0-9_&amp;'()+\-*?,]++)*|&lt;VER&gt;[*?]*)(?:[ \t]+(?:[a-z0-9_&amp;'()+\-*?,]++(?:\.[a-z0-9_&amp;'()+\-*?,]++)*|&lt;VER&gt;[*?]*))*\.(?:esp|esm|omwaddon|omwgame)\*?(?=[ \t]*\]*(?:;|\n|$))</define-regex>
+    <define-regex id="plugin-entry">(?i)^[ \t]*(?:[a-z0-9_&amp;'()+\-*?,]++(?:\.[a-z0-9_&amp;'()+\-*?,]++)*|&lt;VER&gt;[*?]*)(?:[ \t]+(?:[a-z0-9_&amp;'()+\-*?,]++(?:\.[a-z0-9_&amp;'()+\-*?,]++)*|&lt;VER&gt;[*?]*))*\.(?:esp|esm|omwaddon|omwgame|omwscripts)\*?(?=[ \t]*\]*(?:;|\n|$))</define-regex>
+    <define-regex id="plugin-expr">(?i)(?![0-9])(?:[a-z0-9_&amp;'()+\-*?,]++(?:\.[a-z0-9_&amp;'()+\-*?,]++)*|&lt;VER&gt;[*?]*)(?:[ \t]+(?:[a-z0-9_&amp;'()+\-*?,]++(?:\.[a-z0-9_&amp;'()+\-*?,]++)*|&lt;VER&gt;[*?]*))*\.(?:esp|esm|omwaddon|omwgame|omwscripts)\*?(?=[ \t]*\]*(?:;|\n|$))</define-regex>
     <define-regex id="data-entry">^[ \t]*(?:~|/)[^;\[\]]*(?=[ \t]*(?:;|\n|$))</define-regex>
 
     <context id="mlox">

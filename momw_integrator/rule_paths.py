@@ -29,13 +29,16 @@ RULE_GLOB = "mlox_*.txt"
 DATA_SUFFIX = ".d.txt"
 DATA_GLOB = "mlox_*" + DATA_SUFFIX
 MY_RULES_NAME = "mlox_my_rules.txt"
-DATA_FALLBACK_NAME = "mlox_data_path.d.txt"
+DATA_FALLBACK_NAME = "mlox_my_rules.d.txt"
 SHARED_RULE_NAMES = ("mlox_base.txt", "mlox_user.txt")
 DATA_DEFAULT_ORDER = ()
 SEED_NAMES = ("plugin-order.yml", "data-path-order.yml")
 
 # Files written by earlier builds are renamed once, on first access.
-LEGACY_DATA_MAP = {"mlox_data_path_rules.txt": DATA_FALLBACK_NAME}
+LEGACY_DATA_MAP = {
+    "mlox_data_path_rules.txt": DATA_FALLBACK_NAME,
+    "mlox_data_path.d.txt": DATA_FALLBACK_NAME,
+}
 
 _MIGRATED = set()
 

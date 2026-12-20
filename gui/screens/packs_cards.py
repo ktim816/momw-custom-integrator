@@ -196,7 +196,12 @@ class PacksCards:
         .pack-list prefix - but ONLY by class (title, dim, button), never a
         general .pack-card label rule, which once reached the button labels and
         made Remove/Install dark. Suggested and destructive actions keep their
-        own rules, matching Next.
+        own rules, matching Next. A pressed/checked button in a selected row
+        gets the theme's active button background, but row:selected label keeps
+        the label white; the selected-row :active/:checked rule restores the
+        theme-intended label color via inherit - the button's own theme color,
+        the same mechanism that recolors the icon. A fixed named color cannot
+        contrast on both themes' active backgrounds (brief 79, owner 12-20).
         """
         if getattr(self, "_card_theme_done", False):
             return
@@ -254,6 +259,10 @@ class PacksCards:
         .pack-list row .pack-card button.suggested-action:disabled label,
         .pack-list row .pack-card button.destructive-action:disabled label {
             color: alpha(@theme_selected_fg_color, %s);
+        }
+        .pack-list row:selected .pack-card button:active label,
+        .pack-list row:selected .pack-card button:checked label {
+            color: inherit;
         }
         """
         provider = Gtk.CssProvider()

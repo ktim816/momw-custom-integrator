@@ -96,37 +96,6 @@ class AppRules:
         self.screens["paths"].refresh_rule_state()
         return False
 
-    def check_pull_update(self):
-        """Once per process: ask upstream whether newer rules/seeds exist.
-
-        Same trigger as check_mlox_update: Paths opened AFTER startup, online;
-        the boot navigation stays offline (zero network). The answer only
-        renames/re-arms the two Pull buttons; an offline or drifted response
-        claims nothing (update_available stays None). A successful pull
-        settles the badge immediately via the recorded stamp book.
-        """
-        if not getattr(self, "_startup_done", False):
-            return
-        if getattr(self, "_pull_update_checked", False):
-            return
-        if not getattr(self, "_net_available", True):
-            return
-        self._pull_update_checked = True
-        self._pull_checking = True
-        self.screens["paths"].refresh_rule_state()
-
-        def work():
-            rules_updater.fetch_latest("mlox")
-            rules_updater.fetch_latest("seeds")
-            GLib.idle_add(self._pull_update_ready)
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def _pull_update_ready(self):
-        self._pull_checking = False
-        self.screens["paths"].refresh_rule_state()
-        return False
-
     def pull_rules(self, group):
         """Download one rule group in a worker thread, driving the progress bar."""
         if not self._net_idle_guard():

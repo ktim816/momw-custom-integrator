@@ -90,8 +90,8 @@ class PacksCards:
 
                 try:
                     Gio.AppInfo.launch_default_for_uri(url, None)
-                except Exception:
-                    self.app.say("Could not open " + url)
+                except Exception as exc:
+                    self.app.say("Could not open %s: %s" % (url, exc))
             return True
 
         box.connect("enter-notify-event", enter)

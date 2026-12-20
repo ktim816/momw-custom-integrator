@@ -18,7 +18,6 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from . import fresh
 from .text import abs_from_root, plural, rel_to_root
 
 RULES_VERSION = 4
@@ -124,8 +123,9 @@ def _signature(mod_root):
     levels down; Step-0 measured 1.87x scandirs / 1.45x wall versus depth 2
     on the live tree. An unreadable mod root returns a falsy digest so the
     folder is rescanned every time instead of caching a blind result. The
-    newest mtime rides along for the Custom tab's newest-first display sort
-    (the digest itself is not a date).
+    newest mtime rides along as persisted cache metadata (the digest itself
+    is not a date); the Last updated column reads umo stamps, not this
+    (brief 82).
     """
     try:
         root_stamp = os.stat(mod_root).st_mtime_ns
@@ -276,7 +276,6 @@ def scan_incremental(mods_dir, cache=None, progress=None):
         or not old_cache.get("scanned_at")
     ):
         cache["scanned_at"] = time.time()
-    fresh.record(cache, old_cache)
     return (
         sorted(all_paths),
         sorted(all_names.values()),
@@ -315,8 +314,7 @@ def apply_scan(cl, result, model=None, active_name=None):
     """Apply a scan_incremental result to the custom state and merge plugin homes.
 
     flush() lands before the homes merge; the caller runs follow_path_blocks after
-    this returns (only when merged). Returns (merged, note); the GUI appends the
-    fresh-batch suffix from screen state.
+    this returns (only when merged). Returns (merged, note).
     """
     paths, plugins, homes, cache, changed, total = result
     old = cl.cache or {}

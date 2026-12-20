@@ -109,6 +109,7 @@ class AppOpenmw:
                 self.busy(False, "openmw")
                 if not getattr(self, "_catalog_busy", False):
                     self._finish_progress()
+                GLib.idle_add(self._render_bg_notes)
             return False
         if self._openmw_probe is not None and not self._openmw_busy:
             return False
@@ -124,6 +125,7 @@ class AppOpenmw:
             "path": "",
         }
         self._refresh_openmw_gate()
+        GLib.idle_add(self._render_bg_notes)
         return False
 
     def _openmw_probe_async(self, force=False):
@@ -173,6 +175,9 @@ class AppOpenmw:
                 GLib.source_remove(self._openmw_deadline_src)
                 self._openmw_deadline_src = None
             self._openmw_deadline_gen = None
+            # Suppressed background notes appear once the probe releases the
+            # surfaces (brief 80); idle lands after this callback's clears.
+            GLib.idle_add(self._render_bg_notes)
         if gen != self._openmw_gen:
             # The pulse this probe started must not outlive its revocation:
             # with no catalog job running, nothing else would stop it.

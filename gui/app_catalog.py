@@ -216,6 +216,10 @@ class AppCatalog:
         self._catalog_job_teardown()
         self._clear_progress_header()
         self.busy(False, "catalog")
+        # A background note whose begin was suppressed while the catalog
+        # owned the surfaces appears now (brief 80); idle so it lands after
+        # this job's own result lines.
+        GLib.idle_add(self._render_bg_notes)
         # New pairs (or a failed fetch over a valid cache) change the up-to-date
         # verdict; re-gate step 3 even when the user never left it.
         self._sync_actions()

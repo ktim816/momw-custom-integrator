@@ -222,7 +222,8 @@ class AppPack:
         """One note for every in-flight fetch; the last one closes it.
 
         Same suppression rules as the umo-query note: a suppressed begin stays
-        silent, a suppressed end only drops ownership.
+        silent, a suppressed end only drops ownership. A still-active umo note
+        takes the surfaces over on the last end (brief 80).
         """
         packs = self._baseline_fetching
         shown = getattr(self, "_baseline_note_shown", False)
@@ -236,7 +237,9 @@ class AppPack:
         if shown:
             self._baseline_note_shown = False
             self._clear_progress_header()
-            if self.flag_note_free():
+            if getattr(self, "_umo_query_packs", None):
+                self._render_umo_note()
+            elif self.flag_note_free():
                 self._finish_progress("Baseline loaded.")
 
     def _baseline_fetched(self, pack, snap):

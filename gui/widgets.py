@@ -33,7 +33,6 @@ MODS_LOADING_WIDTH = 520  # step-3 loading page
 MODS_STATE_WIDTH = 560  # step-3 notice and failed pages
 ADAPT_BODY_WIDTH = 568  # RuleAdaptDialog content box
 ADAPT_TABLE_WIDTH = 536  # RuleAdaptDialog table scroll
-MODS_TAB_WIDTH = 150  # custom mods tab labels
 PENDING_TAB_WIDTH = 104  # Pending tab label
 SEPARATOR_GAP = 4  # flags dialog footer separator padding
 SEPARATOR_GAP_NONE = 0  # step-body separator padding (packs, paths)

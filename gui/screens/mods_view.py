@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from gi.repository import GLib, Gtk, Pango
 
-from gui.screens.mods_state import GROUP_BY_TITLE, HINTS, L_ACT, L_BG, L_FG, L_HEADER, L_INCONS, L_NAME, L_ON, L_SHOW_ON, L_STATE, L_XALIGN, LOCKED_DIM, T_ACT, T_BG, T_FG, T_HEADER, T_INCONS, T_NAME, T_ON, T_SHOW_ON, T_STATE, T_XALIGN, TABS, ModsState
+from gui.screens.mods_state import HINTS, L_ACT, L_BG, L_DATE, L_FG, L_HEADER, L_INCONS, L_NAME, L_ON, L_SHOW_ON, L_STATE, L_XALIGN, LOCKED_DIM, T_ACT, T_BG, T_DATE, T_FG, T_HEADER, T_INCONS, T_NAME, T_ON, T_SHOW_ON, T_STATE, T_XALIGN, TABS, ModsState
 from gui import strike
 from gui.strike import MARKER_WIDTH, StateToggle, StrikeCellRenderer
 from gui.widgets import bold, dim, hbox, scrolled, smart_match, vbox
@@ -70,10 +70,11 @@ class ModsView(ModsViewRender, ModsViewState, ModsRows, ModsState):
                 bool,
                 float,
                 bool,
+                str,
             )
         else:
             store = Gtk.ListStore(
-                bool, str, str, str, str, int, bool, bool, bool, float, bool
+                bool, str, str, str, str, int, bool, bool, bool, float, bool, str
             )
         tree = Gtk.TreeView(model=store)
         tree.set_headers_visible(True)
@@ -180,6 +181,25 @@ class ModsView(ModsViewRender, ModsViewState, ModsRows, ModsState):
         tree.append_column(state_col)
         page["state_col"] = state_col
 
+        dr = StrikeCellRenderer()
+        dr.ellipsize = Pango.EllipsizeMode.END
+        date_col = Gtk.TreeViewColumn("Last updated")
+        date_col.pack_start(dr, True)
+        if is_tree:
+            date_col.add_attribute(dr, "foreground", T_FG)
+            date_col.add_attribute(dr, "background", T_BG)
+        else:
+            date_col.add_attribute(dr, "foreground", L_FG)
+            date_col.add_attribute(dr, "background", L_BG)
+        date_col.set_cell_data_func(dr, self._date_state, (is_tree, tree))
+        date_col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
+        date_col.set_fixed_width(150)
+        date_col.set_resizable(True)
+        date_col.set_clickable(True)
+        date_col.connect("clicked", lambda *_: self._cycle_date_sort(key))
+        tree.append_column(date_col)
+        page["date_col"] = date_col
+
         state_box = vbox(spacing=4)
         state_box.set_border_width(12)
         state_box.pack_start(bold("Show state"), False, False, 0)
@@ -203,7 +223,7 @@ class ModsView(ModsViewRender, ModsViewState, ModsRows, ModsState):
 
         Runs as a cell data func after attribute binding on every draw, so the
         tint survives later model writes such as the pending-changes repaint.
-        Group rows are skipped: their toggle is hidden, not disabled.
+        Header rows are skipped: their toggle is hidden, not disabled.
         """
         is_tree, tree = data
         if is_tree:
@@ -218,11 +238,7 @@ class ModsView(ModsViewRender, ModsViewState, ModsRows, ModsState):
             bg = model.get_value(it, L_BG)
         cell.set_property("foreground", _dim_hex(tree, fg, bg, LOCKED_DIM))
 
-    def _row_marker(self, model, it, tree, header, is_tree, key):
-        if header:
-            name = model.get_value(it, T_NAME if is_tree else L_NAME)
-            group = GROUP_BY_TITLE.get(name)
-            return strike.ARROW_SHUT if (key, group) in self.collapsed_groups else strike.ARROW_OPEN
+    def _row_marker(self, model, it, tree, is_tree):
         if is_tree and model.iter_has_child(it):
             path = model.get_path(it)
             return strike.ARROW_OPEN if tree.row_expanded(path) else strike.ARROW_SHUT
@@ -241,7 +257,7 @@ class ModsView(ModsViewRender, ModsViewState, ModsRows, ModsState):
         cell.lines = [model.get_value(it, T_NAME if is_tree else L_NAME)]
         cell.bold = bool(header)
         cell.italic = False
-        cell.marker = self._row_marker(model, it, tree, header, is_tree, key)
+        cell.marker = self._row_marker(model, it, tree, is_tree)
         # The arrow slot is reserved only while the list has expandable rows;
         # a flat plugin list aligns its text with the column header instead.
         cell.marker_slot = MARKER_WIDTH if self.pages[key]["has_expandable"] else 0
@@ -253,6 +269,13 @@ class ModsView(ModsViewRender, ModsViewState, ModsRows, ModsState):
         cell.lines = [model.get_value(it, T_STATE if is_tree else L_STATE)]
         cell.bold = False
         cell.italic = bool(header)
+        self._locked_tint(column, cell, model, it, data)
+
+    def _date_state(self, column, cell, model, it, data):
+        is_tree, _tree = data
+        cell.lines = [model.get_value(it, T_DATE if is_tree else L_DATE)]
+        cell.bold = False
+        cell.italic = False
         self._locked_tint(column, cell, model, it, data)
 
 
@@ -315,6 +338,16 @@ class ModsView(ModsViewRender, ModsViewState, ModsRows, ModsState):
             sort["key"], sort["desc"] = None, False
         self._invalidate(key)
 
+    def _cycle_date_sort(self, key):
+        sort = self.pages[key]["sort"]
+        if sort["key"] != "date":
+            sort["key"], sort["desc"] = "date", False
+        elif not sort["desc"]:
+            sort["desc"] = True
+        else:
+            sort["key"], sort["desc"] = None, False
+        self._invalidate(key)
+
     def _sync_headers(self, key):
         page = self.pages[key]
         sort = page["sort"]
@@ -322,6 +355,12 @@ class ModsView(ModsViewRender, ModsViewState, ModsRows, ModsState):
         page["name_col"].set_sort_indicator(active)
         if active:
             page["name_col"].set_sort_order(
+                Gtk.SortType.DESCENDING if sort["desc"] else Gtk.SortType.ASCENDING
+            )
+        active = sort["key"] == "date"
+        page["date_col"].set_sort_indicator(active)
+        if active:
+            page["date_col"].set_sort_order(
                 Gtk.SortType.DESCENDING if sort["desc"] else Gtk.SortType.ASCENDING
             )
         filtered = self._selected_state(page) is not None

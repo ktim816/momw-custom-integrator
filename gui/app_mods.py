@@ -7,7 +7,6 @@ from gi.repository import GLib
 from gui.app_status import BUSY_MSG
 from momw_integrator import custom_scan
 from momw_integrator import discovery
-from momw_integrator.text import plural
 from momw_integrator import model
 from momw_integrator import pack_store
 from momw_integrator import replacements
@@ -285,13 +284,6 @@ class AppMods:
                 self.follow_path_blocks("remove_data", False, patch=False)
                 self.screens["mods"].refresh_pending()
             self.screens["packs"].set_index_status(self.custom_summary())
-            screen = self.screens["mods"]
-            fresh_n = len(getattr(screen, "fresh_paths", ()) or ())
-            fresh_p = len(getattr(screen, "fresh_plugins", ()) or ())
-            if fresh_n or fresh_p:
-                note += " New: %s, %s." % (
-                    plural(fresh_n, "path"), plural(fresh_p, "plugin")
-                )
             self._finish_progress(note)
             if getattr(self, "_adapt_after_scan", False):
                 self._adapt_after_scan = False

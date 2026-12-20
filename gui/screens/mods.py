@@ -26,7 +26,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gtk
 
-from gui.screens.mods_state import GROUP_BY_TITLE, L_HEADER, L_IDX, L_NAME, T_HEADER, T_KEY, T_NAME, TABS
+from gui.screens.mods_state import L_IDX, T_KEY, TABS
 from gui.screens.mods_view import ModsView
 from gui.screens.packs import (
     VERSION_DEBT_TIP,
@@ -35,7 +35,7 @@ from gui.screens.packs import (
     unknown_reason,
 )
 from gui.strike import MARKER_WIDTH
-from gui.widgets import MODS_LOADING_WIDTH, MODS_STATE_WIDTH, MODS_TAB_WIDTH, button, dim, frame, hbox, nav_pair, spacer, step_tip, vbox
+from gui.widgets import MODS_LOADING_WIDTH, MODS_STATE_WIDTH, button, dim, frame, hbox, nav_pair, spacer, step_tip, vbox
 
 REBUILD_TIP = (
     "Regenerate openmw.cfg from the baseline and momw-customizations.toml "
@@ -64,11 +64,6 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
         self.pages = {}
         self.rows = {key: [] for key, _t in TABS}
         self.nodes = {key: [] for key, _t in TABS}
-        self.fresh_paths = set()
-        self.fresh_plugins = set()
-        self.collapsed_groups = set()
-        self._fold_last = None
-        self._fold_last_time = 0
         self.rule_report = []
         self.undo_stack = []
         self.configured = False
@@ -304,7 +299,7 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
     # ---------- pages ----------
 
     def _fold_click(self, tree, event, key):
-        """Left-click on a group arrow (or double-click on its row) folds it."""
+        """Left-click on a folder arrow (or double-click on its row) folds it."""
         found = path_at_event(tree, event)
         if not found:
             return False
@@ -314,7 +309,6 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
             return False
         model = tree.get_model()
         it = model.get_iter(path)
-        is_tree = page["is_tree"]
         # cell_x ignores level indentation, missing a child folder's drawn
         # slot; the slot bounds from get_cell_area are in bin coordinates.
         area = tree.get_cell_area(path, column)
@@ -322,31 +316,13 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
         double = event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS
         if not (on_arrow or double):
             return False
-        if not model.get_value(it, T_HEADER if is_tree else L_HEADER):
-            # Folder arrows share the slot: click or double-click folds the tree.
-            if is_tree and model.iter_has_child(it):
-                if tree.row_expanded(path):
-                    tree.collapse_row(path)
-                else:
-                    tree.expand_row(path, False)
-                return True
-            return False
-        name = model.get_value(it, T_NAME if is_tree else L_NAME)
-        group = GROUP_BY_TITLE.get(name)
-        if group is None:
-            return False
-        mark = (key, group)
-        # A double-click sends two presses; without the guard the second undo
-        # the first, exactly as in RuleAdaptDialog.
-        if mark == self._fold_last and event.time - self._fold_last_time < 320:
+        if page["is_tree"] and model.iter_has_child(it):
+            if tree.row_expanded(path):
+                tree.collapse_row(path)
+            else:
+                tree.expand_row(path, False)
             return True
-        self._fold_last, self._fold_last_time = mark, event.time
-        if mark in self.collapsed_groups:
-            self.collapsed_groups.discard(mark)
-        else:
-            self.collapsed_groups.add(mark)
-        self._invalidate(key)
-        return True
+        return False
 
 
     # ---------- rendering lifecycle ----------
@@ -361,7 +337,6 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
         m = self.app.model
         if not m:
             return
-        self._sync_fresh()
         targets = [only] if only else [k for k, _t in TABS]
         for key in targets:
             if key.endswith("plugins"):
@@ -383,21 +358,6 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
         for key in targets:
             if key == visible:
                 self.apply_filters(only=key)
-        for index, (key, title) in enumerate(TABS):
-            if key == "custom_paths":
-                count = sum(
-                    1 for n in self.nodes[key] if n.is_root and self._is_new(key, n)
-                )
-            elif key == "custom_plugins":
-                count = sum(1 for r in self.rows[key] if self._is_new(key, r))
-            else:
-                continue
-            label = "%s (%d new)" % (title, count) if count else title
-            tab = self.nb.get_tab_label(self.pages[key]["root"])
-            if isinstance(tab, Gtk.Label) and tab.get_text() != label:
-                tab.set_size_request(MODS_TAB_WIDTH, -1)
-                tab.set_xalign(0.5)
-                tab.set_text(label)
         self._update_info()
 
     # ---------- interaction ----------

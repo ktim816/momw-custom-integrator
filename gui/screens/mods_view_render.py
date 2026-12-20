@@ -1,18 +1,14 @@
-"""ModsView rendering mixin: tree/list render and group skin."""
+"""ModsView rendering mixin: tree/list render."""
 import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Pango", "1.0")
 from gi.repository import Gtk, Pango
 
-from gui.screens.mods_state import GROUP_NEW
-from gui.screens.mods_state import GROUP_TITLE
+from gui.date_format import format_date
 from gui.strike import MARKER_WIDTH
 
-from momw_integrator.theme import C
-from momw_integrator.theme import mix
-
-from gui.screens.mods_view_util import _mtime_key, _rgba_hex
+from gui.screens.mods_view_util import _date_key
 
 
 class ModsViewRender:
@@ -40,7 +36,6 @@ class ModsViewRender:
             page["rendered"] = True
             return 0
         keep = self._visible_keys(key, page)
-        skin_fg, band_new, band_old = self._group_skin(page)
         shown = 0
         first_real = []
         has_expandable = False
@@ -52,6 +47,7 @@ class ModsViewRender:
                 return
             fg, bg = self._node_colors(node)
             weight = Pango.Weight.BOLD if node.is_root else Pango.Weight.NORMAL
+            date = getattr(node, "date", None)
             it = store.append(
                 parent_iter,
                 [
@@ -70,6 +66,7 @@ class ModsViewRender:
                     True,
                     0.0,
                     False,
+                    format_date(date) if date is not None else "-",
                 ],
             )
             refs[node.key] = Gtk.TreeRowReference.new(store, store.get_path(it))
@@ -88,51 +85,25 @@ class ModsViewRender:
             roots.sort(key=lambda n: n.label.lower(), reverse=sort["desc"])
         elif sort["key"] == "state":
             roots.sort(key=lambda n: n.state.lower(), reverse=sort["desc"])
+        elif sort["key"] == "date":
+            roots.sort(
+                key=lambda n: _date_key(
+                    getattr(n, "date", None), n.label.lower(), n.order, sort["desc"]
+                )
+            )
         elif key == "custom_paths":
             roots.sort(
-                key=lambda n: _mtime_key(
-                    getattr(n, "mtime", None), n.label.lower(), n.order
+                key=lambda n: _date_key(
+                    getattr(n, "date", None), n.label.lower(), n.order
                 )
             )
         else:
             roots.sort(key=lambda n: n.order)
-        grouped = bool(self.fresh_paths) and key == "custom_paths"
-        if grouped:
-            roots.sort(key=lambda n: 0 if self._group_of(key, n) == GROUP_NEW else 1)
 
         tree.freeze_child_notify()
         try:
             store.clear()
-            group = None
             for node in roots:
-                want = self._group_of(key, node) if grouped else None
-                if grouped and want is not None and want != group:
-                    group = want
-                    total = sum(1 for n in roots if self._group_of(key, n) == want)
-                    band = band_new if want == GROUP_NEW else band_old
-                    store.append(
-                        None,
-                        [
-                            GROUP_TITLE[want],
-                            Pango.Weight.BOLD,
-                            False,
-                            False,
-                            "%d mods" % total,
-                            skin_fg,
-                            band,
-                            "",
-                            "",
-                            "",
-                            True,
-                            False,
-                            False,
-                            0.0,
-                            True,
-                        ],
-                    )
-                    has_expandable = True
-                if (key, want) in self.collapsed_groups:
-                    continue
                 emit(node, None)
             for text in expanded:
                 tree.expand_row(Gtk.TreePath.new_from_string(text), False)
@@ -153,55 +124,33 @@ class ModsViewRender:
         scroll = tree.get_vadjustment().get_value()
         visible = self._visible_indices(key, page)
         rows = list(enumerate(self.rows.get(key, [])))
-        grouped = bool(self.fresh_plugins) and key == "custom_plugins"
         sort = page["sort"]
-        if sort["key"]:
+        if sort["key"] == "date":
+            rows.sort(
+                key=lambda pair: _date_key(
+                    pair[1].get("date"), pair[1]["name"].lower(), pair[0],
+                    sort["desc"],
+                )
+            )
+        elif sort["key"]:
             field = "name" if sort["key"] == "name" else "state"
             rows.sort(key=lambda pair: pair[1][field].lower(), reverse=sort["desc"])
         elif key == "custom_plugins":
             rows.sort(
-                key=lambda pair: _mtime_key(
-                    pair[1].get("mtime"), pair[1]["name"].lower(), pair[0]
+                key=lambda pair: _date_key(
+                    pair[1].get("date"), pair[1]["name"].lower(), pair[0]
                 )
             )
-        if grouped:
-            rows.sort(
-                key=lambda pair: 0 if self._group_of(key, pair[1]) == GROUP_NEW else 1
-            )
-        skin_fg, band_new, band_old = self._group_skin(page)
         refs = {}
         has_expandable = False
         tree.freeze_child_notify()
         try:
             store.clear()
-            group = None
             for i, r in rows:
-                want = self._group_of(key, r) if grouped else None
-                if grouped and want is not None and want != group:
-                    group = want
-                    total = sum(1 for _i, x in rows if self._group_of(key, x) == want)
-                    band = band_new if want == GROUP_NEW else band_old
-                    store.append(
-                        [
-                            False,
-                            GROUP_TITLE[want],
-                            "%d mods" % total,
-                            skin_fg,
-                            band,
-                            -1,
-                            False,
-                            False,
-                            False,
-                            0.0,
-                            True,
-                        ]
-                    )
-                    has_expandable = True
-                if (key, want) in self.collapsed_groups:
-                    continue
                 if i not in visible:
                     continue
                 fg, bg = self._plugin_colors(r)
+                date = r.get("date")
                 it = store.append(
                     [
                         r["enabled"],
@@ -215,6 +164,7 @@ class ModsViewRender:
                         True,
                         0.0,
                         False,
+                        format_date(date) if date is not None else "-",
                     ]
                 )
                 refs[i] = Gtk.TreeRowReference.new(store, store.get_path(it))
@@ -225,22 +175,3 @@ class ModsViewRender:
         page["rendered"] = True
         self._restore_view(tree, scroll)
         return len(refs)
-
-    def _group_skin(self, page):
-        """Group band and text derived from the live system theme.
-
-        Cell renderers cannot use CSS, so the band mixes the theme's own base
-        and foreground; the New group borrows the selection hue so it still
-        reads as the fresh batch.
-        """
-        tree = page.get("tree")
-        if tree is None:
-            return (C["muted"], C["card_hover"], C["card_hover"])
-        ctx = tree.get_style_context()
-        base = ctx.lookup_color("theme_base_color")[1]
-        fore = ctx.lookup_color("theme_fg_color")[1]
-        sel = ctx.lookup_color("theme_selected_bg_color")[1]
-        plain = mix(base, fore, 0.07)
-        fresh = mix(base, sel, 0.16)
-        label = mix(fore, base, 0.28)
-        return (_rgba_hex(label), _rgba_hex(fresh), _rgba_hex(plain))

@@ -25,6 +25,10 @@ modules:
   - name: vte
     buildsystem: meson
     config-opts:
+      # meson defaults libdir to lib64 here, but the runtime GI_TYPELIB_PATH
+      # and loader path cover /app/lib only; without this the Vte typelib
+      # is invisible and the app dies at gi.require_version("Vte", "2.91").
+      - --libdir=/app/lib
       - -Dgtk4=false
       - -Dglade=false
       - -Dvapi=false

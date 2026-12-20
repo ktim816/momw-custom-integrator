@@ -2,7 +2,7 @@
 
 The pipeline drains them into SortResult.warnings so the GUI can show them;
 a print to stdout would be invisible in the app (brief 01). Terminal-job
-outcomes are the user's verdict (Continue/Stop), not log classification.
+outcomes are the user's verdict (Accept/Stop), not log classification.
 """
 
 _WARNINGS = []

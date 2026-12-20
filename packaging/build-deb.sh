@@ -31,6 +31,13 @@ done
 
 find "$STAGE" -name __pycache__ -type d -prune -exec rm -rf {} +
 find "$STAGE" -name '*.pyc' -delete
+# Ship bytecode (brief 75): /usr/lib is not user-writable, so without .pyc
+# Python recompiles every source on every launch (~170 ms measured).
+# -s records the FINAL install paths, not the builder's stage path (the
+# home-path leak gate below would fail otherwise). unchecked-hash skips
+# source validation, same rationale as the Flatpak manifest.
+python3 -m compileall -q --invalidation-mode unchecked-hash \
+    -s "$STAGE" -p / "$STAGE$APPDIR"
 
 # Debian policy wants a copyright file; LICENSE is the single source.
 cp "$ROOT/LICENSE" "$STAGE/usr/share/doc/$NAME/copyright"

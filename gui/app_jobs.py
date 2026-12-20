@@ -18,9 +18,9 @@ class AppJobs:
     def umo_command(self, action, pack="", mod=""):
         return commands.umo_command(self.tools, self.settings, action, pack, mod=mod)
 
-    def configurator_command(self, pack, baseline_refresh=False):
+    def configurator_command(self, pack):
         return commands.configurator_command(
-            self.tools, self.settings, self.mods_dir, pack, baseline_refresh
+            self.tools, self.settings, self.mods_dir, pack
         )
 
     def _confirm_umo(self, pack, action):
@@ -31,10 +31,10 @@ class AppJobs:
         dlg.destroy()
         return answer == Gtk.ResponseType.OK
 
-    def _confirm_config(self, pack, baseline=False):
+    def _confirm_config(self, pack):
         from gui.screens.flags import ConfiguratorFlagsDialog
 
-        dlg = ConfiguratorFlagsDialog(self, pack, baseline=baseline)
+        dlg = ConfiguratorFlagsDialog(self, pack)
         answer = dlg.run()
         dlg.destroy()
         return answer == Gtk.ResponseType.OK

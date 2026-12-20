@@ -70,8 +70,6 @@ class PacksScreen(PacksCards, PacksLoad, PacksNav, Gtk.Box):
         self._nav_enabled = True
         # Per-list version verdict button on each installed card.
         self._ver_buttons = []
-        # Per-card configured-state label, refreshed from the live cfg reading.
-        self._state_labels = {}
 
         body = vbox(spacing=10)
         body.pack_start(bold("Choose Mod Pack"), False, False, 0)
@@ -146,7 +144,7 @@ class PacksScreen(PacksCards, PacksLoad, PacksNav, Gtk.Box):
         )
         self.next_btn = button(
             "Next",
-            lambda *_: app.goto("mods"),
+            self._next_clicked,
             tip=step_tip(2),
             style="suggested-action",
         )

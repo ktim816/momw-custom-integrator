@@ -127,7 +127,7 @@ def collect_lists(state=None, progress=None, cfg=None, settings=None, doc=None):
     packs = discovery.packs_from_catalog(mods_dir, settings.custom_packs(),
                                          base=momw_api.current_base(settings))
     root, _snap, base_paths, base_content = model.base_paths_for(
-        packs, mods_dir, name, cfg_data, cfg_content,
+        packs, mods_dir, name,
         site=momw_api.site_mode(settings),
     )
 

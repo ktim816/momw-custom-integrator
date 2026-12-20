@@ -41,7 +41,7 @@ def umo_command(tools, settings, action, pack="", mod=""):
     return " ".join(parts)
 
 
-def configurator_command(tools, settings, mods_dir, pack, baseline_refresh=False):
+def configurator_command(tools, settings, mods_dir, pack):
     name = tool_name(tools, "configurator", "momw-configurator-linux-amd64")
     parts = ["./%s" % name, "config"]
     for key, flag in EXE_FLAGS.items():
@@ -52,10 +52,7 @@ def configurator_command(tools, settings, mods_dir, pack, baseline_refresh=False
         parts += ["--mod-basedir", shlex.quote(mods_dir)]
     if settings["openmw_cfg"]:
         parts += ["--openmw-cfg-out", shlex.quote(settings["openmw_cfg"])]
-    if baseline_refresh:
-        # Phase 1: the customization file is ignored entirely.
-        parts.append("--no-customizations")
-    elif settings["customizations"]:
+    if settings["customizations"]:
         chosen = Path(os.path.expanduser(str(settings["customizations"])))
         auto = Path(cfg_file(settings)).parent / "momw-customizations.toml"
         # The configurator already auto-loads the OpenMW config dir's TOML; passing
@@ -65,9 +62,7 @@ def configurator_command(tools, settings, mods_dir, pack, baseline_refresh=False
                 "--customization-files",
                 shlex.quote(settings["customizations"]),
             ]
-    # Each pass reads its own profile: the clean capture the Refresh set, the
-    # reapply the stored list_flags. Extra arguments stay shared.
-    profile = settings.refresh_flags(pack) if baseline_refresh else settings.flags(pack)
+    profile = settings.flags(pack)
     parts += ["--" + f for f, on in profile.items() if on]
     if settings["use_beta_site"]:
         parts.append("--beta")

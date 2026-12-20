@@ -42,7 +42,7 @@ class ModsPending:
         """Update rows in place; rebuild only when a new row must appear."""
         m = self.app.model
         tab = KIND_TAB.get(kind)
-        if not m or tab is None or not self.configured:
+        if not m or tab is None:
             return
         page = self.pages.get(tab)
         if page is None:

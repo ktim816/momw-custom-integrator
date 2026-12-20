@@ -29,7 +29,7 @@ from gui.screens.paths import PathsScreen
 from gui.netwatch import OFF_TIP, NetWatch
 from gui.widgets import ensure_card_style, menu_button, vbox
 from gui.widgets_popover import popover_box, popover_row, popover_separator
-from momw_integrator import pending_rules, rule_coverage, theme
+from momw_integrator import baseline, pending_rules, rule_coverage, theme
 from momw_integrator.config import TOML_PATH
 from momw_integrator.session import PackSession
 from momw_integrator.settings import Settings
@@ -86,6 +86,8 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
         self._openmw_deadline_ms = 30000
         self._custom_auto_scanned = False
         self._umo_warming = set()
+        self._baseline_fetching = set()
+        self._baseline_error = {}
         self._sorting = False
         self._tasking = False
         self._progress_hide = None
@@ -336,28 +338,16 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
     def current_list(self):
         return self.settings["active_list"] or ""
 
-    def _require_sync(self, operation):
-        status = self.session.sync_status()
-        if status.in_sync:
-            return True
-        self.say(
-            "%s blocked: %s is out of sync with openmw.cfg (%s) - "
-            "run Refresh Baseline on step 2."
-            % (operation, status.selected or "selection", status.cfg_pack)
-        )
-        screen = self.screens.get("packs")
-        hook = getattr(screen, "refresh_rebuild_state", None)
-        if callable(hook):
-            hook()
-        return False
-
     def _after_select(self, status):
         if status.in_sync:
             self.say("Active pack: " + status.selected)
         else:
+            # Sync no longer gates edits (brief 76): the cfg lagging the TOML
+            # is normal until Rebuild Config; the verdict drives the Rebuild
+            # messaging only (the card label is a plain disk fact, owner 12-20).
             self.say(
-                "Active pack: %s - out of sync with openmw.cfg (%s); "
-                "Refresh Baseline required before applying changes."
+                "Active pack: %s - openmw.cfg describes %s; "
+                "Rebuild Config required."
                 % (status.selected or "(none)", status.cfg_pack)
             )
         self._update_subtitle()
@@ -365,9 +355,6 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
         hook = getattr(screen, "refresh_rebuild_state", None)
         if callable(hook):
             hook()
-        states = getattr(screen, "refresh_pack_states", None)
-        if callable(states):
-            states()
 
     def custom_index_ready(self):
         """Custom plugin locations are known only after a scan has run."""
@@ -420,6 +407,7 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
             self.pack_configured(name),
             bool(self.tools.get("configurator")),
             bool(self.tools.get("umo")),
+            baseline.load(name) is not None,
         )
         self.refresh_rules_status()
 
@@ -454,8 +442,10 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
         if self._mods_loaded:
             self._build_model()
         self._after_select(status)
-        # A new active pack owes its own installed-mods index (owner 12-16).
+        # A new active pack owes its own installed-mods index (owner 12-16)
+        # and its (pack, site) baseline (brief 76); both warm in background.
         self._warm_umo_index()
+        self.ensure_baseline(name)
 
     def isdir(self, path):
         return rule_coverage.isdir(path, self._caches)

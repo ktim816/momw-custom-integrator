@@ -209,26 +209,13 @@ class Freshness:
         self._save(name)
         return True
 
-    def mark_attempted(self, name):
-        """A configurator run for this pack finished successfully.
-
-        Only success opens Next (brief 05): the attempt flag flips here, on a clean
-        ok, never at launch. A failed or interrupted run leaves the debt unattempted
-        via reopen(), so the Refresh Baseline action stays in place of Next until a
-        run actually succeeds. The delta is preserved either way.
-        """
-        record = self._active(name)
-        if record and not record.get("attempted"):
-            record["attempted"] = True
-            self._save(name)
-
     def reopen(self, name):
-        """A configurator run ended without success: owe the rebuild again.
+        """A rebuild is owed again without a tree delta (brief 76).
 
-        Creates an unattempted record when none exists, and resets the attempt flag
-        on an existing one, preserving its delta. This keeps Next closed after a
-        failed, cancelled or interrupted run (brief 05) - including a first-ever run
-        that left no prior debt - until a successful run marks attempted or settles.
+        Creates an unattempted record when none exists, and resets the attempt
+        flag on an existing one, preserving its delta. The Rebuild prompt's
+        Later button calls this: the debt stays visible as the step-3 chip
+        until a successful Rebuild acknowledges it.
         """
         if not name:
             return
@@ -239,21 +226,6 @@ class Freshness:
         else:
             record["attempted"] = False
         self._save(name)
-
-    def owe(self, name):
-        """Record a rebuild obligation without a tree delta.
-
-        Refresh Baseline leaves openmw.cfg without customizations, so a rebuild is
-        owed even when the pack tree did not move. Attempted stays True: the
-        configurator just ran, only the full pass is outstanding. An existing
-        delta record is left alone - it already owes the same rebuild.
-        """
-        if not name:
-            return
-        sites = self._pending.setdefault(name, {})
-        if _site() not in sites:
-            sites[_site()] = {"added": [], "removed": [], "attempted": True}
-            self._save(name)
 
     def invalidate(self, name):
         """Content changed: owe an unattempted rebuild on EVERY site (brief 35).
@@ -273,9 +245,14 @@ class Freshness:
         self._save(name)
 
     def is_pending(self, name):
-        """True while a rebuild is owed and no run has succeeded yet (brief 05)."""
-        record = self._active(name)
-        return bool(record) and not record.get("attempted")
+        """True while the ACTIVE site's debt record exists (brief 76).
+
+        Presence is the verdict: the record is created by Update/Remove or the
+        Rebuild prompt's Later, and only a successful Rebuild (acknowledge)
+        removes it. The legacy attempted flag no longer gates anything; it
+        stays in the schema for records written before brief 76.
+        """
+        return bool(self._active(name))
 
     def _save(self, pack):
         """Write only this pack's site files; every other pack stays untouched.
@@ -320,9 +297,6 @@ class Freshness:
 
     def pending(self):
         return dict(self._pending)
-
-    def delta(self, name):
-        return self._active(name) or {"added": [], "removed": []}
 
 _TRACKER = Freshness()
 

@@ -439,7 +439,7 @@ class ModsActions:
                 "Load MLOX rules, MOMW seeds and the MLOX CLI on step 1 first."
             )
             return
-        if not self.app._require_sync("Sort"):
+        if not self.app._require_baseline("Sort"):
             return
         self.app.run_sort_async(self._show_merge)
 
@@ -448,7 +448,7 @@ class ModsActions:
         answer = dlg.run()
         dlg.destroy()
         if answer == Gtk.ResponseType.OK and not getattr(result, "errors", None):
-            if not self.app._require_sync("Apply"):
+            if not self.app._require_baseline("Apply"):
                 return
             # Brief 65: the preview rides the run's TOML snapshot; an external
             # edit between run and Apply is refused with a reason, never a
@@ -496,9 +496,8 @@ class ModsActions:
             return
         from momw_integrator import freshness
 
-        freshness.tracker().owe(pack)
-        screen = self.app.screens.get("packs")
-        hook = getattr(screen, "refresh_rebuild_state", None)
-        if callable(hook):
-            hook()
+        # Later owes the rebuild (brief 76): the debt rides the step-3 chip,
+        # never a Next blocker; a clean Rebuild settles it via acknowledge.
+        freshness.tracker().reopen(pack)
+        self.app._sync_actions()
         self.app.say("Rebuild postponed - use Rebuild Config on step 3 to apply it.")

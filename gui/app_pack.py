@@ -1,9 +1,12 @@
 """App pack mixin: install/update/remove, preflight, baseline/rebuild workflow."""
+import threading
+
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk
+from gi.repository import GLib, Gtk
 
+from gui.netwatch import OFF_TIP
 from gui.screens.packs import RemoveDialog
 
 from momw_integrator import baseline as baseline_store
@@ -63,6 +66,9 @@ class AppPack:
         hook = getattr(screen, "refresh_rebuild_state", None)
         if callable(hook):
             hook()
+        # The disk moved: fetch the fresh baseline now (brief 76), the old
+        # snapshot was just invalidated on every site.
+        self.ensure_baseline(pack, force=True)
 
     def _umo_job(self, pack, title, note="", setup=False):
         """Stamp pair + baseline mark BEFORE umo runs, then the terminal job.
@@ -112,34 +118,22 @@ class AppPack:
                     "afterwards. " + note)
         self._umo_job(pack, "Install", note=note, setup=first_run)
 
-    def _preflight_ok(self, pack, allow_missing=False):
+    def _preflight_ok(self, pack):
         """Block a configurator job whose TOML would duplicate a content entry.
 
         Rebuilds base - removeContent + inserts with the MergeDialog simulator and
         refuses to start when a name repeats, naming the plugin and both sources.
 
-        A missing baseline FILE is unknown, not a clean pass (brief 23): Rebuild
-        cannot verify duplicates without it and owes a Refresh Baseline first. The
-        Refresh path passes allow_missing=True because it captures the base and
-        applies no TOML. An existing-but-empty content list is a real answer.
+        A missing baseline FILE means the duplicate check cannot run (brief 23).
+        Since brief 76 the baseline is auto-fetched, so absence is a failed or
+        pending fetch, not a missing user action: Rebuild stays available (it is
+        the bootstrap that writes the cfg the fetch reads) and says the check
+        was skipped. An existing-but-empty content list is a real answer.
         """
         snap = baseline_store.load(pack)
         if snap is None:
-            if allow_missing:
-                return True
-            dlg = Gtk.MessageDialog(
-                transient_for=self.win, modal=True,
-                message_type=Gtk.MessageType.WARNING, buttons=Gtk.ButtonsType.OK,
-                text="No baseline captured - cannot check duplicates")
-            dlg.format_secondary_text(
-                "%s has no baseline snapshot, so the duplicate-content check "
-                "cannot run. Run Refresh Baseline first to capture the clean pack "
-                "order, then Rebuild Config." % pack)
-            dlg.run()
-            dlg.destroy()
-            self.say("Rebuild blocked: no baseline for %s; run Refresh Baseline first."
-                     % pack)
-            return False
+            self.say("Duplicate check skipped: no baseline for %s yet." % pack)
+            return True
         base_content = list(snap.get("content") or [])
         if not base_content:
             return True
@@ -180,41 +174,125 @@ class AppPack:
             return False
         return self._openmw_veto_ok()
 
-    def refresh_baseline(self, pack, confirm=True):
-        """Capture the clean pack order with --no-customizations, exactly once.
+    # ---------- baseline fetch (brief 76) ----------
+    def ensure_baseline(self, pack=None, force=False):
+        """Fetch the active (pack, site) baseline when absent or forced.
 
-        The clean run is the only way to observe base order, because removeData
-        and removeContent erase entries along with their positions. openmw.cfg
-        is left describing the pack without customizations; Rebuild Config on
-        step 3 reapplies the TOML when the user decides to.
-
-        Success is the user's Continue in the terminal dialog, judged from the
-        log; a Stop/Cancel reopens the rebuild debt via on_bad.
+        Triggers: pack select, packs-screen populate (startup, catalog refresh,
+        site switch) and Install/Update completion (force=True, the old
+        snapshot was just invalidated). A valid cached snapshot is reused
+        silently. The fetch is background: the request note rides both
+        surfaces, Next stays blocked until the snapshot lands, and a failure
+        turns Next into Retry in the same slot.
         """
-        if not self._pack_gate_ok(pack):
-            return
-        if not self._version_gate_ok(pack, "Refresh Baseline"):
-            return
-        if not self._require("configurator", "momw-configurator"):
-            return
-        if not self._preflight_ok(pack, allow_missing=True):
-            return
-        if confirm and not self._confirm_config(pack, baseline=True):
-            self.say("Refresh cancelled.")
-            return
-        self.session.select(pack)
+        from momw_integrator import momw_api
 
-        from momw_integrator import freshness
+        pack = pack or self.current_list()
+        if not pack or not self.mods_dir or pack in self._baseline_fetching:
+            return
+        if not force and baseline_store.load(pack) is not None:
+            return
+        if not getattr(self, "_net_available", True):
+            self._baseline_error[pack] = OFF_TIP
+            self._baseline_ui_refresh()
+            return
+        self._baseline_fetching.add(pack)
+        self._baseline_error.pop(pack, None)
+        self.busy(True, owner="baseline-fetch")
+        self._render_baseline_note()
+        site = momw_api.site_mode()
+        mods_dir = self.mods_dir
 
-        self._run_terminal(
-            "Refresh Baseline " + pack,
-            self.configurator_command(pack, baseline_refresh=True),
-            lambda: self._after_baseline(pack),
-            note="Runs with --no-customizations to capture the clean pack order. "
-            "openmw.cfg is left without customizations; Rebuild Config on step 3 "
-            "reapplies momw-customizations.toml.",
-            on_bad=lambda: freshness.tracker().reopen(pack),
+        def runner():
+            try:
+                snap = baseline_store.fetch(pack, mods_dir, site=site)
+            except Exception as exc:
+                from momw_integrator.momw_api_http import brief_error
+
+                GLib.idle_add(self._baseline_failed, pack, brief_error(exc))
+                return
+            GLib.idle_add(self._baseline_fetched, pack, snap)
+
+        threading.Thread(target=runner, daemon=True).start()
+        # Grey Next (or undo the Retry face) the moment the fetch starts,
+        # not only when it lands.
+        self._baseline_ui_refresh()
+
+    def _render_baseline_note(self):
+        """One note for every in-flight fetch; the last one closes it.
+
+        Same suppression rules as the umo-query note: a suppressed begin stays
+        silent, a suppressed end only drops ownership.
+        """
+        packs = self._baseline_fetching
+        shown = getattr(self, "_baseline_note_shown", False)
+        if packs:
+            if self.flag_note_free():
+                self._job_note(
+                    "Fetching baseline: " + ", ".join(sorted(packs)), None
+                )
+                self._baseline_note_shown = True
+            return
+        if shown:
+            self._baseline_note_shown = False
+            self._clear_progress_header()
+            if self.flag_note_free():
+                self._finish_progress("Baseline loaded.")
+
+    def _baseline_fetched(self, pack, snap):
+        self._baseline_fetching.discard(pack)
+        self._baseline_error.pop(pack, None)
+        self.busy(False, owner="baseline-fetch")
+        self._render_baseline_note()
+        if pack != self.current_list():
+            return False
+        stale = baseline_store.stale_paths(snap)
+        note = "Baseline loaded: %d paths, %d plugins." % (
+            len(snap["data"]),
+            len(snap["content"]),
         )
+        if stale:
+            note += " %s still missing on disk." % plural(len(stale), "path")
+        self.say(note)
+        self._baseline_ui_refresh(rebuild=True)
+        return False
+
+    def _baseline_failed(self, pack, reason):
+        self._baseline_fetching.discard(pack)
+        self._baseline_error[pack] = reason
+        self.busy(False, owner="baseline-fetch")
+        self._render_baseline_note()
+        if pack == self.current_list():
+            self.say("Baseline fetch failed for %s: %s" % (pack, reason))
+            self._baseline_ui_refresh()
+        return False
+
+    def _baseline_ui_refresh(self, rebuild=False):
+        """Redraw the Next/Retry verdict and the step-3 gates after a fetch."""
+        screen = self.screens.get("packs")
+        hook = getattr(screen, "refresh_rebuild_state", None)
+        if callable(hook):
+            hook()
+        if self._mods_loaded:
+            if rebuild:
+                self._build_model()
+            else:
+                self._sync_actions()
+
+    def _require_baseline(self, operation):
+        """Sort/Apply/Adapt need the active (pack, site) baseline (brief 76).
+
+        The cfg-sync verdict no longer gates edits: openmw.cfg may lag the
+        TOML until Rebuild Config, and that is a normal state, not a block.
+        """
+        pack = self.current_list()
+        if pack and baseline_store.load(pack) is not None:
+            return True
+        self.say(
+            "%s blocked: no baseline for %s on this site - "
+            "fetch it on step 2 first." % (operation, pack or "(none)")
+        )
+        return False
 
     def _reload_packs(self):
         """Drop the caches and refresh the packs screen; returns its hook."""
@@ -226,38 +304,6 @@ class AppPack:
             hook()
         return hook
 
-    def _after_baseline(self, pack):
-        snap = baseline_store.capture(pack, self.mods_dir)
-        if snap is None:
-            self.say("Baseline not captured: openmw.cfg describes another pack.")
-            return
-        stale = baseline_store.stale_paths(snap)
-        note = "Baseline captured: %d paths, %d plugins." % (
-            len(snap["data"]),
-            len(snap["content"]),
-        )
-        if stale:
-            note += " %s still missing on disk." % plural(len(stale), "path")
-        self.say(note)
-        # Only the baseline run promotes the card order (owner decision, brief 03).
-        self.settings.mark_built(pack)
-        self.index_scope = "custom"
-        hook = self._reload_packs()
-        # Owner decision, brief 06: owe the rebuild and move on only on a clean
-        # ok; a warn stays on step 2 with its warning and leaves debt untouched.
-        if self._last_outcome != "ok":
-            return
-        from momw_integrator import freshness
-
-        # Brief 05: only a successful run opens Next. Flip the attempt flag here
-        # (never at launch) so a failed/interrupted run keeps Refresh Baseline in
-        # place of Next; owe then records the outstanding full rebuild.
-        freshness.tracker().mark_attempted(pack)
-        freshness.tracker().owe(pack)
-        if callable(hook):
-            hook()
-        self.goto("mods")
-
     def _after_rebuild(self, pack):
         """openmw.cfg carries the customizations again: reload and settle debt."""
         from momw_integrator import freshness
@@ -265,8 +311,11 @@ class AppPack:
         # End of the Rebuild Config run, so the pack tree and openmw.cfg agree
         # again. This is the only place the rebuild debt is settled: an
         # interrupted run leaves it standing across restarts, which is what
-        # keeps the chip and the Refresh Baseline button in place.
+        # keeps the step-3 Rebuild chip in place.
         freshness.tracker().acknowledge(pack, self._pack_root(pack))
+        # The configurator run promotes the card order (brief 03 rule, moved
+        # here from the cancelled Refresh path: Rebuild is the only run now).
+        self.settings.mark_built(pack)
         self.session.select(pack)
         self._reload_packs()
         self.goto("mods")
@@ -304,9 +353,9 @@ class AppPack:
         """After Install/Update the layout changed: reload, then wait for the user.
 
         The configurator is deliberately not started here. The pack now carries a
-        rebuild debt, which turns Next into Refresh Baseline on step 2; running it
-        is the user's decision. Its own completion already moves on to step 3 via
-        _after_rebuild, so no extra navigation is needed.
+        rebuild debt, shown as the step-3 Rebuild chip; running Rebuild Config is
+        the user's decision. Next is gated on the baseline fetch, never on the
+        debt. Rebuild's own completion moves on to step 3 via _after_rebuild.
         """
         from momw_integrator import momw_api
 

@@ -125,6 +125,9 @@ class PacksLoad:
         if retry is not None:
             retry.set_sensitive(enabled)
             retry.set_tooltip_text(RETRY_TIP if enabled else OFF_TIP)
+        # The Retry face of Next follows live connectivity too (brief 76).
+        if getattr(self, "_next_mode_hooked", False):
+            self._sync_next_mode()
 
     def set_nav_enabled(self, enabled):
         self._nav_enabled = enabled

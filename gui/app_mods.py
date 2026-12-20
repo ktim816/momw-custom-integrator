@@ -57,8 +57,8 @@ class AppMods:
                 rd, rc, _rg, _rf = collect_removes(doc, pack)
                 replaces = load_replace_map(pack)
                 pairs = replacements.pairs_from_doc(doc, pack)
-                _root, _snap, base_paths, _bc = self._base_paths_for(
-                    pack, cfg_data, cfg_content
+                _root, _snap, base_paths, _bc = model.base_paths_for(
+                    self.packs, self.mods_dir, pack
                 )
                 scan_plugin_homes(
                     base_paths,
@@ -141,11 +141,10 @@ class AppMods:
         )
         self.screens["mods"].show_ready()
         self._build_model()
-        status = self.session.sync_status()
-        if self.model and not self.model.get("base_paths") and not status.in_sync:
+        if self.model and not self.model.get("base_paths"):
             self.say(
-                "Base data skipped: openmw.cfg describes %s, not %s."
-                % (status.cfg_pack or "another pack", status.selected)
+                "Base data empty: no baseline for %s on this site yet."
+                % self.current_list()
             )
         if self._packs_loaded:
             self.screens["packs"].populate(self.packs)
@@ -179,11 +178,6 @@ class AppMods:
         self._mods_loaded = False
         self._mods_gen += 1
         self.invalidate_caches()
-
-    def _base_paths_for(self, name, cfg_data, cfg_content):
-        return model.base_paths_for(
-            self.packs, self.mods_dir, name, cfg_data, cfg_content
-        )
 
     def _build_model(self, only=None):
         name = self.current_list()

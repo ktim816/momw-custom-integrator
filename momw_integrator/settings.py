@@ -27,20 +27,6 @@ DEFAULT_FLAGS = {
     "no-umo": False,
     "no-customizations": False,
 }
-# Refresh layer over DEFAULT_FLAGS: the baseline capture skips the navmesh build.
-REFRESH_DEFAULT_FLAGS = {
-    "verbose": True,
-    "run-validator": True,
-    "run-navmeshtool": False,
-}
-# Refresh Baseline locks these processing steps off (the flag on means "skip"):
-# the clean capture needs none of them. Forced on over any saved value, never a
-# user toggle in the Refresh dialog (owner 12-19). Rebuild keeps them free.
-REFRESH_LOCKED_FLAGS = {
-    "no-delta-plugin": True,
-    "no-gocoverify": True,
-    "no-lightfixes": True,
-}
 
 UMO_DEFAULT_FLAGS = {
     "sync": True,
@@ -86,7 +72,6 @@ class Settings:
             "use_beta_site": False,
             "custom_packs": [],
             "list_flags": {},
-            "refresh_flags": {},
             "list_extra": {},
             "umo_flags": {},
             "umo_values": {},
@@ -157,26 +142,6 @@ class Settings:
         if flag not in DEFAULT_FLAGS:
             return
         self.data.setdefault("list_flags", {}).setdefault(pack, {})[flag] = value
-        self.save()
-
-    def refresh_defaults(self):
-        merged = dict(DEFAULT_FLAGS)
-        merged.update(REFRESH_DEFAULT_FLAGS)
-        merged.update(REFRESH_LOCKED_FLAGS)
-        return merged
-
-    def refresh_flags(self, pack):
-        merged = self.refresh_defaults()
-        saved = self.data.get("refresh_flags", {}).get(pack, {})
-        merged.update({k: v for k, v in saved.items() if k in DEFAULT_FLAGS})
-        # Locked flags win over any saved value: the baseline always skips them.
-        merged.update(REFRESH_LOCKED_FLAGS)
-        return merged
-
-    def set_refresh_flag(self, pack, flag, value):
-        if flag not in DEFAULT_FLAGS:
-            return
-        self.data.setdefault("refresh_flags", {}).setdefault(pack, {})[flag] = value
         self.save()
 
     def extra(self, pack):

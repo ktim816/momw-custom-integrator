@@ -111,7 +111,7 @@ def collapse_for_disable(values, pending, base_paths, root):
 def pack_fingerprint(model, root):
     """Identity of the loaded pack: exact path and plugin sets, order-free.
 
-    The clean content snapshot rides along: a Refresh Baseline changes the
+    The clean content snapshot rides along: a baseline fetch changes the
     duplicate-insert verdicts without touching the plugin sets (owner 12-16).
     """
     from . import baseline

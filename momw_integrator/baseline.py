@@ -1,9 +1,13 @@
 """Snapshot of the clean base load order.
 
-momw-configurator --no-customizations writes openmw.cfg without applying
-removeData, removeContent, replace or insert. That result is the authoritative
-base skeleton: no custom entries can leak into it, and every base path reflects
-the folder layout currently on disk.
+The base order comes from the site's cfg-generator API (brief 76): the same
+text momw-configurator --no-customizations would write, with the site's
+default directories substituted for the local ones. fetch() stores it per
+(pack, site); the app fetches on pack select / site switch and after
+Install/Update, and openmw.cfg itself is written only by Rebuild Config.
+
+capture() is the clean-capture reference the parity gates measure fetch()
+against; the app no longer calls it (brief 76).
 
 The snapshot is stored next to the other user state so it survives restarts and
 travels with a .deb install.
@@ -18,7 +22,7 @@ from .atomic import atomic_write_text
 from .config import OPENMW_CFG_PATH
 from .openmw_cfg import read_cfg
 from .pack_store import pack_path
-from .text import normalize_path_part
+from .text import expand_home, normalize_path_part, unquote
 
 VERSION = 1
 
@@ -60,7 +64,10 @@ def norm_rel(raw):
 
 
 def capture(pack, mods_dir, cfg_path=None):
-    """Snapshot the current openmw.cfg as the baseline for one pack."""
+    """Snapshot the current openmw.cfg as the baseline for one pack.
+
+    Gate reference only since brief 76: the app fetches from the API instead.
+    """
     source = Path(cfg_path) if cfg_path else OPENMW_CFG_PATH
     data, content = read_cfg(source)
     # Tagging another pack's cfg under this name is how cross-pack contamination
@@ -83,6 +90,92 @@ def capture(pack, mods_dir, cfg_path=None):
     # One file per (pack, site): a second site's capture must not overwrite the
     # first's baseline, which is what drift detection is measured against.
     target = _file(pack)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(target, json.dumps(payload, indent=2))
+    return payload
+
+
+# The cfg-generator text blocks carry the site's default directories
+# (js/set-mwdir.js, js/set-basedir.js). The Morrowind defaults are substituted
+# first: each sits under its base default, so the base pass would corrupt them.
+_MW_DEFAULTS = (
+    "C:\\games\\OpenMWMods\\ModdingResources\\Morrowind\\Data Files",
+    "/Users/username/games/OpenMWMods/ModdingResources/Morrowind/Data Files",
+    "/home/username/games/OpenMWMods/ModdingResources/Morrowind/Data Files",
+)
+_BASE_DEFAULTS = (
+    "C:\\games\\OpenMWMods",
+    "/Users/username/games/OpenMWMods",
+    "/home/username/games/OpenMWMods",
+)
+
+
+def _vanilla_data_files(mods_dir):
+    """The local Morrowind Data Files path: the cfg's first non-mods data path.
+
+    The site's DefaultMorrowindDataFiles placeholder becomes this path
+    (FilePaths.MorrowindDataFiles on the site's settings page).
+    """
+    data, _ = read_cfg(OPENMW_CFG_PATH)
+    prefix = (mods_dir + os.sep) if mods_dir else None
+    for p in data:
+        if not prefix or not p.startswith(prefix):
+            return p
+    raise ValueError("openmw.cfg has no vanilla Data Files path outside mods_dir")
+
+
+def _block_lines(text, prefix):
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith(prefix):
+            out.append(expand_home(unquote(line[len(prefix):])))
+    return out
+
+
+def fetch(pack, mods_dir, site=None):
+    """Fetch the clean base order from the site API and store it per (pack, site).
+
+    GET <site>/api/cfg-generator/<pack>; the openmw_cfg "data paths" and
+    "content files" text blocks are the clean configurator output with the
+    site's default directories, substituted here for the local ones. Raises
+    on any network or parse failure; the caller keeps the previous snapshot.
+    """
+    from . import momw_api_http
+    from .momw_api_store import SITE_BETA, SITE_RELEASE
+
+    site = site or _site()
+    # The URL follows the resolved site, not the live toggle: a switch
+    # mid-fetch must not file one site's answer under the other's name.
+    base = SITE_BETA if site == "beta" else SITE_RELEASE
+    url = base + "/api/cfg-generator/" + pack
+    doc = json.loads(momw_api_http._get(url))
+    blocks = doc.get("openmw_cfg") if isinstance(doc, dict) else None
+    data_text = blocks.get("data paths") if isinstance(blocks, dict) else None
+    content_text = blocks.get("content files") if isinstance(blocks, dict) else None
+    if not isinstance(data_text, str) or not isinstance(content_text, str):
+        raise ValueError("cfg-generator response has no data paths/content files blocks")
+    vanilla = _vanilla_data_files(mods_dir)
+    root = os.path.join(mods_dir, pack) if mods_dir and pack else ""
+
+    def subst(text):
+        for default in _MW_DEFAULTS:
+            text = text.replace(default, vanilla)
+        for default in _BASE_DEFAULTS:
+            text = text.replace(default, root)
+        return text.replace("\\", "/")
+
+    payload = {
+        "version": VERSION,
+        "pack": pack,
+        "site": site,
+        "root": root,
+        "captured": int(time.time()),
+        "source": url,
+        "data": _block_lines(subst(data_text), "data="),
+        "content": _block_lines(subst(content_text), "content="),
+    }
+    target = _file(pack, site)
     target.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(target, json.dumps(payload, indent=2))
     return payload

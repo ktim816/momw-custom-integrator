@@ -29,7 +29,6 @@ from momw_integrator import (
 )
 from momw_integrator.settings import (
     DEFAULT_FLAGS,
-    REFRESH_LOCKED_FLAGS,
     UMO_DEFAULT_FLAGS,
     UMO_DEFAULT_VALUES,
 )
@@ -39,12 +38,6 @@ _RETRY_TIP = "Retry reading the tool binary"
 # Lock reasons live in the switch tooltip, never in the description (owner
 # 12-19): the description is always the upstream --help text verbatim.
 _LIST_SOURCE_TIP = "Controlled by List Source"
-_BASELINE_PIN_TIP = (
-    "Always on for Refresh Baseline: the clean capture ignores customizations"
-)
-_BASELINE_LOCK_TIP = (
-    "Always on for Refresh Baseline: the clean capture skips this processing step"
-)
 
 # Presentation only (brief 33, owner-approved usefulness order): these lists
 # rank the known keys; unknown upstream keys follow in upstream order.
@@ -484,8 +477,8 @@ class UmoFlagsDialog(_SwitchDialog):
             return ("The custom mods cache is not built yet. Run Update "
                     "custom mods once without --subset/--skip; the scan "
                     "after that run fills the cache.")
-        return ("No baseline for this pack - run Refresh Baseline on step 2 "
-                "first.")
+        return ("No baseline for this pack yet - it is fetched automatically "
+                "on step 2; wait for the fetch or press Retry there.")
 
     def _folder_choices(self):
         """Mod folder names for --subset/--skip, loaded when a picker opens.
@@ -665,34 +658,18 @@ class UmoFlagsDialog(_SwitchDialog):
 
 
 class ConfiguratorFlagsDialog(_SwitchDialog):
-    def __init__(self, app, pack, baseline=False):
-        self._baseline = bool(baseline)
-        if baseline:
-            title = "Refresh flags (momw-configurator)"
-            hint = (
-                "Baseline run: locked flags are grouped at the top, always on. "
-                "Tool paths are filled in from the tools pack automatically. "
-                "Press Run to execute."
-            )
-        else:
-            title = "Rebuild flags (momw-configurator)"
-            hint = (
-                "Sorting on step 3 before this run is recommended, not "
-                "required. Tool paths are filled in from the tools pack "
-                "automatically. Press Run to execute."
-            )
+    def __init__(self, app, pack):
+        title = "Rebuild flags (momw-configurator)"
+        hint = (
+            "Sorting on step 3 before this run is recommended, not "
+            "required. Tool paths are filled in from the tools pack "
+            "automatically. Press Run to execute."
+        )
         super().__init__(app, pack, title, hint, run_label="Run")
         self.switches = {}
         self._locked = {
             "beta": (bool(app.settings["use_beta_site"]), _LIST_SOURCE_TIP)
         }
-        if self._baseline:
-            # The clean capture pins --no-customizations and skips the delta
-            # plugin, GOCO verify and light fixes; all locked on, reason in the
-            # switch tooltip, description from --help (owner 12-19).
-            self._locked["no-customizations"] = (True, _BASELINE_PIN_TIP)
-            for flag, value in REFRESH_LOCKED_FLAGS.items():
-                self._locked[flag] = (value, _BASELINE_LOCK_TIP)
         self._resolve("configurator")
         from gui.icons import decorate_dialog
 
@@ -700,11 +677,7 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
         self.show_all()
 
     def _build_body(self):
-        current = (
-            self.app.settings.refresh_flags(self.pack)
-            if self._baseline
-            else self.app.settings.flags(self.pack)
-        )
+        current = self.app.settings.flags(self.pack)
         container, self.switches = self._switch_grid(
             "configurator",
             "config",
@@ -718,23 +691,13 @@ class ConfiguratorFlagsDialog(_SwitchDialog):
         self._pack_preview()
 
     def _changed(self, *_):
-        store = (
-            self.app.settings.set_refresh_flag
-            if self._baseline
-            else self.app.settings.set_flag
-        )
         for flag, sw in self.switches.items():
-            store(self.pack, flag, sw.get_active())
+            self.app.settings.set_flag(self.pack, flag, sw.get_active())
         self._preview()
 
     def _preview(self):
-        self.preview.set_text(
-            self.app.configurator_command(self.pack, baseline_refresh=self._baseline)
-        )
+        self.preview.set_text(self.app.configurator_command(self.pack))
 
     def _reset(self, *_):
-        defaults = (
-            self.app.settings.refresh_defaults() if self._baseline else DEFAULT_FLAGS
-        )
         for flag, sw in self.switches.items():
-            sw.set_active(defaults.get(flag, False))
+            sw.set_active(DEFAULT_FLAGS.get(flag, False))

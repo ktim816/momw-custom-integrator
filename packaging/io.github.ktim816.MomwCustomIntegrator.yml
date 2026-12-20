@@ -42,6 +42,10 @@ modules:
   # GtkSourceView 5 (GTK4), so the GTK3 line is built here (owner 12-08).
   - name: gtksourceview
     buildsystem: autotools
+    build-options:
+      # GCC 14+ in the GNOME 51 Sdk promotes this old-code warning to an
+      # error (gtksourceview.c set_source_buffer); keep it a warning.
+      cflags: -Wno-error=incompatible-pointer-types
     config-opts:
       - --disable-static
       - --disable-gtk-doc

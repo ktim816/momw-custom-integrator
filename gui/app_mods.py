@@ -269,9 +269,9 @@ class AppMods:
         self._gate_nav(True)
         self.busy(False)
         self.invalidate_caches()
-        explicit = getattr(self, "_goto_mods_after_scan", False)
+        explicit = getattr(self, "_custom_result_pending", False)
         if explicit:
-            self._goto_mods_after_scan = False
+            self._custom_result_pending = False
         if kind_done == "custom":
             merged, note = custom_scan.apply_scan(
                 self.custom_lists, payload, self.model, self.current_list()
@@ -306,8 +306,6 @@ class AppMods:
                 self.maybe_offer_migration()
         else:
             self._finish_progress("Custom scan failed: " + payload)
-        if explicit:
-            self.goto("mods")
         outcome = self._custom_scan_outcome(kind_done, payload)
         if outcome is not None:
             if explicit:

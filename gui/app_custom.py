@@ -242,7 +242,7 @@ class AppCustom:
         """
         self.index_scope = "custom"
         self._packs_loaded = False
-        self._goto_mods_after_scan = True
+        self._custom_result_pending = True
         self.invalidate_caches()
         cl = self.custom_lists
         if cl is not None and full_walk:

@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING, Any
 from gi.repository import GLib, Gtk, Pango
 
 from gui.screens.mods_state import GROUP_BY_TITLE, HINTS, L_ACT, L_BG, L_FG, L_HEADER, L_INCONS, L_NAME, L_ON, L_SHOW_ON, L_STATE, L_XALIGN, LOCKED_DIM, T_ACT, T_BG, T_FG, T_HEADER, T_INCONS, T_NAME, T_ON, T_SHOW_ON, T_STATE, T_XALIGN, TABS, ModsState
-from gui.screens.rule_migration import ARROW_OPEN, ARROW_SHUT, MARKER_WIDTH
-from gui.strike import StateToggle, StrikeCellRenderer
+from gui import strike
+from gui.strike import MARKER_WIDTH, StateToggle, StrikeCellRenderer
 from gui.widgets import bold, dim, hbox, scrolled, smart_match, vbox
 
 if TYPE_CHECKING:
@@ -222,10 +222,10 @@ class ModsView(ModsViewRender, ModsViewState, ModsRows, ModsState):
         if header:
             name = model.get_value(it, T_NAME if is_tree else L_NAME)
             group = GROUP_BY_TITLE.get(name)
-            return ARROW_SHUT if (key, group) in self.collapsed_groups else ARROW_OPEN
+            return strike.ARROW_SHUT if (key, group) in self.collapsed_groups else strike.ARROW_OPEN
         if is_tree and model.iter_has_child(it):
             path = model.get_path(it)
-            return ARROW_OPEN if tree.row_expanded(path) else ARROW_SHUT
+            return strike.ARROW_OPEN if tree.row_expanded(path) else strike.ARROW_SHUT
         return None
 
     @staticmethod

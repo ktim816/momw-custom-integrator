@@ -34,7 +34,7 @@ from gui.screens.packs import (
     openmw_pending_tip,
     unknown_reason,
 )
-from gui.screens.rule_migration import MARKER_WIDTH
+from gui.strike import MARKER_WIDTH
 from gui.widgets import MODS_LOADING_WIDTH, MODS_STATE_WIDTH, MODS_TAB_WIDTH, button, dim, frame, hbox, nav_pair, spacer, step_tip, vbox
 
 BASELINE_TIP = (

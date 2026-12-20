@@ -15,8 +15,8 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gtk
 
 from gui.screens.mods_view import _rgba_hex
-from gui.screens.rule_migration import ARROW_OPEN, ARROW_SHUT, MARKER_WIDTH
-from gui.strike import StrikeCellRenderer
+from gui import strike
+from gui.strike import MARKER_WIDTH, StrikeCellRenderer
 from gui.widgets import bold, button, dim, hbox, scrolled, spacer
 from momw_integrator import rule_paths
 from momw_integrator.text import plural
@@ -231,7 +231,7 @@ class _OrderBlock(Gtk.Box):
         cell.marker_slot = MARKER_WIDTH
         if header:
             pack = model.get_value(it, C_PACK)
-            cell.marker = ARROW_SHUT if pack in self.collapsed else ARROW_OPEN
+            cell.marker = strike.ARROW_SHUT if pack in self.collapsed else strike.ARROW_OPEN
         else:
             cell.marker = None
         self._paint(cell, model, it)

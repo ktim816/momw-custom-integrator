@@ -2,14 +2,20 @@
 
 import os
 
-import cairo
 from gi.repository import Gdk, GLib, Gtk, Pango
 
 from gui.icons import button_image
-from gui.strike import StrikeCellRenderer
+from gui.strike import (
+    ARROW_OPEN,
+    ARROW_SHUT,
+    GLYPH_EDIT,
+    GLYPH_GONE,
+    MARKER_HEIGHT,
+    MARKER_WIDTH,
+    StrikeCellRenderer,
+)
 from gui.widgets import ADAPT_BODY_WIDTH, ADAPT_TABLE_WIDTH, dim, menu_item, vbox
 from momw_integrator.text import plural
-from momw_integrator.theme import DIM_FG_ALPHA
 
 # Status order per field; the live wording lives in REASON_DETAILS below.
 DATA_PROBLEMS = ("needs_prefix", "ambiguous", "moved", "missing")
@@ -57,8 +63,6 @@ COLUMN_BASE_WIDTH = 250
 ENTRY_LIMIT = 40
 BECOMES_LIMIT = 30
 BASE_PAD = 2
-MARKER_WIDTH = 18
-MARKER_HEIGHT = 16
 STRIKE_REMOVED = True
 VALUE_KEYS = ("value", "rule", "path", "name", "entry", "old")
 TARGET_KEYS = ("proposal", "new", "target", "to", "replacement")
@@ -103,72 +107,6 @@ FIELD_ORDER = (
 )
 SKIP_ICONS = ("window-close-symbolic", "window-close", "process-stop-symbolic")
 APPLY_ICONS = ("document-save-symbolic", "document-save", "emblem-ok-symbolic")
-
-
-def _surface():
-    return cairo.ImageSurface(cairo.FORMAT_ARGB32, MARKER_HEIGHT, MARKER_HEIGHT)
-
-
-def _finish(surface):
-    return Gdk.pixbuf_get_from_surface(surface, 0, 0, MARKER_HEIGHT, MARKER_HEIGHT)
-
-
-def _theme_color(name, alpha=1.0):
-    found, color = Gtk.StyleContext().lookup_color(name)
-    if not found:
-        raise RuntimeError("theme token undefined: %s" % name)
-    return (color.red, color.green, color.blue, alpha)
-
-
-def _arrow(down):
-    surface = _surface()
-    cr = cairo.Context(surface)
-    cr.set_source_rgba(*_theme_color("theme_fg_color", DIM_FG_ALPHA))
-    if down:
-        cr.move_to(3, 6)
-        cr.line_to(13, 6)
-        cr.line_to(8, 12)
-    else:
-        cr.move_to(6, 3)
-        cr.line_to(12, 8)
-        cr.line_to(6, 13)
-    cr.close_path()
-    cr.fill()
-    return _finish(surface)
-
-
-def _glyph_remove():
-    surface = _surface()
-    cr = cairo.Context(surface)
-    cr.set_line_width(1.3)
-    cr.set_source_rgba(*_theme_color("error_color"))
-    cr.arc(8, 8, 5.2, 0, 6.2832)
-    cr.stroke()
-    cr.move_to(5.2, 8)
-    cr.line_to(10.8, 8)
-    cr.stroke()
-    return _finish(surface)
-
-
-def _glyph_rewrite():
-    surface = _surface()
-    cr = cairo.Context(surface)
-    cr.set_line_width(1.3)
-    cr.set_source_rgba(*_theme_color("warning_color"))
-    cr.move_to(3.5, 8)
-    cr.line_to(11, 8)
-    cr.stroke()
-    cr.move_to(8.2, 5.2)
-    cr.line_to(11.4, 8)
-    cr.line_to(8.2, 10.8)
-    cr.stroke()
-    return _finish(surface)
-
-
-ARROW_OPEN = _arrow(True)
-ARROW_SHUT = _arrow(False)
-GLYPH_GONE = _glyph_remove()
-GLYPH_EDIT = _glyph_rewrite()
 
 
 def _set_button_icon(button, names):

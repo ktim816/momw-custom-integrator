@@ -15,6 +15,93 @@ from gi.repository import Gdk, Gtk, Pango, PangoCairo
 
 from momw_integrator import theme
 
+# Marker geometry and pixbufs, shared by the mods table, the rule order dialog
+# and the adapt dialog (brief 75 moved them out of rule_migration so startup
+# never imports the dialog module). The pixbufs bake on first attribute access,
+# not at import: the arrows are read only when a table with fold groups is
+# exposed, the glyphs only when the adapt dialog opens.
+MARKER_WIDTH = 18
+MARKER_HEIGHT = 16
+
+
+def _surface():
+    return cairo.ImageSurface(cairo.FORMAT_ARGB32, MARKER_HEIGHT, MARKER_HEIGHT)
+
+
+def _finish(surface):
+    return Gdk.pixbuf_get_from_surface(surface, 0, 0, MARKER_HEIGHT, MARKER_HEIGHT)
+
+
+def _theme_color(name, alpha=1.0):
+    found, color = Gtk.StyleContext().lookup_color(name)
+    if not found:
+        raise RuntimeError("theme token undefined: %s" % name)
+    return (color.red, color.green, color.blue, alpha)
+
+
+def _arrow(down):
+    surface = _surface()
+    cr = cairo.Context(surface)
+    cr.set_source_rgba(*_theme_color("theme_fg_color", theme.DIM_FG_ALPHA))
+    if down:
+        cr.move_to(3, 6)
+        cr.line_to(13, 6)
+        cr.line_to(8, 12)
+    else:
+        cr.move_to(6, 3)
+        cr.line_to(12, 8)
+        cr.line_to(6, 13)
+    cr.close_path()
+    cr.fill()
+    return _finish(surface)
+
+
+def _glyph_remove():
+    surface = _surface()
+    cr = cairo.Context(surface)
+    cr.set_line_width(1.3)
+    cr.set_source_rgba(*_theme_color("error_color"))
+    cr.arc(8, 8, 5.2, 0, 6.2832)
+    cr.stroke()
+    cr.move_to(5.2, 8)
+    cr.line_to(10.8, 8)
+    cr.stroke()
+    return _finish(surface)
+
+
+def _glyph_rewrite():
+    surface = _surface()
+    cr = cairo.Context(surface)
+    cr.set_line_width(1.3)
+    cr.set_source_rgba(*_theme_color("warning_color"))
+    cr.move_to(3.5, 8)
+    cr.line_to(11, 8)
+    cr.stroke()
+    cr.move_to(8.2, 5.2)
+    cr.line_to(11.4, 8)
+    cr.line_to(8.2, 10.8)
+    cr.stroke()
+    return _finish(surface)
+
+
+_MARKER_BAKERS = {
+    "ARROW_OPEN": lambda: _arrow(True),
+    "ARROW_SHUT": lambda: _arrow(False),
+    "GLYPH_GONE": _glyph_remove,
+    "GLYPH_EDIT": _glyph_rewrite,
+}
+_MARKERS = {}
+
+
+def __getattr__(name):
+    baker = _MARKER_BAKERS.get(name)
+    if baker is None:
+        raise AttributeError("module %r has no attribute %r" % (__name__, name))
+    if name not in _MARKERS:
+        _MARKERS[name] = baker()
+    return _MARKERS[name]
+
+
 # Full-coverage alpha masks derived from the baked marker pixbufs, keyed by the
 # pixbuf. The arrows are baked dim (alpha < 1) for the resting look; selection
 # needs the shape at full opacity so the inverted fg keeps contrast >= 3.0 on
@@ -227,8 +314,8 @@ class StrikeCellRenderer(Gtk.CellRendererText):
         y = cell_area.y + ypad
         if self.marker is not None and self.marker_slot:
             # Tint the arrow's alpha mask with the live text colour so the
-            # selection inversion reaches it; a pixbuf baked at import cannot
-            # follow the selected fg (brief 41). Rest keeps the theme fg and the
+            # selection inversion reaches it; a baked pixbuf cannot follow the
+            # selected fg (brief 41). Rest keeps the theme fg and the
             # baked dim; selection uses the full-coverage mask at full opacity.
             marker_fg = fg if selected else ctx.get_color(Gtk.StateFlags.NORMAL)
             cr.save()

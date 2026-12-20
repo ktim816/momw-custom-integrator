@@ -7,7 +7,7 @@ from gi.repository import Gtk, Pango
 
 from gui.screens.mods_state import GROUP_NEW
 from gui.screens.mods_state import GROUP_TITLE
-from gui.screens.rule_migration import MARKER_WIDTH
+from gui.strike import MARKER_WIDTH
 
 from momw_integrator.theme import C
 from momw_integrator.theme import mix

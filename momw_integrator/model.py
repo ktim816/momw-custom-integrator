@@ -5,9 +5,12 @@ import os
 from . import baseline, base_remap, blacklist, replacements
 
 
-def base_paths_for(packs, mods_dir, name, cfg_data, cfg_content, site=None):
-    """Root and base lists for one pack: baseline first, cfg prefix fallback.
+def base_paths_for(packs, mods_dir, name, site=None):
+    """Root and base lists for one pack, from the (pack, site) baseline only.
 
+    No cfg fallback (brief 76): openmw.cfg may describe another pack or a
+    stale order, so it never seeds the base. An absent baseline yields an
+    empty base; the app fetches one before edits are allowed.
     site, when given, is the caller's resolved active site (brief 09).
     """
     ml = next((m for m in packs if m.name == name), None)
@@ -20,23 +23,10 @@ def base_paths_for(packs, mods_dir, name, cfg_data, cfg_content, site=None):
         # of a pack whose folder exists. Falling back to mods_dir made the
         # prefix match every pack, borrowing a foreign cfg into this block.
         return root_dir, snap, [], []
-    prefix = root_dir + os.sep
-    mods_prefix = (mods_dir + os.sep) if mods_dir else None
     base_paths, base_content = baseline.base_lists(snap, mods_dir)
-    if not base_paths:
-        seen_base = set()
-        for p in cfg_data:
-            if p.startswith(prefix):
-                if p not in seen_base:
-                    seen_base.add(p)
-                    base_paths.append(p)
-            elif mods_prefix and not p.startswith(mods_prefix):
-                if p not in seen_base:
-                    seen_base.add(p)
-                    base_paths.insert(0, p)
-        base_content = list(cfg_content)
     # Ownership guard: a base carrying another pack's paths is foreign data;
     # refuse it so analyze sees an empty base instead of contaminating a block.
+    mods_prefix = (mods_dir + os.sep) if mods_dir else None
     if mods_prefix:
         for p in base_paths:
             if p.startswith(mods_prefix):
@@ -84,7 +74,7 @@ def build_model(name, packs, mods_dir, settings_data, cfg_data, cfg_content,
     out of old_model when the pack matches, otherwise rebuilt from the scan cache.
     """
     root_dir, snap, base_paths, base_content = base_paths_for(
-        packs, mods_dir, name, cfg_data, cfg_content
+        packs, mods_dir, name
     )
     prefix = root_dir + os.sep
     mods_prefix = (mods_dir + os.sep) if mods_dir else None

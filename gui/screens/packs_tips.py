@@ -5,24 +5,16 @@ external consumers.
 """
 
 
-REBUILD_TIP = (
-    "With the flags you choose: capture the clean pack order using "
-    "--no-customizations. openmw.cfg is left without customizations; Rebuild "
-    "Config on step 3 reapplies momw-customizations.toml. Afterwards Next "
-    "returns."
-)
-
-
-SYNC_SUFFIX = (
-    " The selection is out of sync with openmw.cfg - this rebuild also "
-    "unblocks Apply, Adapt and Sort."
+BASELINE_RETRY_TIP = (
+    "Fetch the pack's base load order from the site's cfg-generator API "
+    "again. Last error: %s"
 )
 
 
 VERSION_DEBT_TIP = (
     "Run Update on the pack card first: the site's version or mod count "
     "differs from the recorded one. The disk must match the site before "
-    "Refresh Baseline or Rebuild Config."
+    "Rebuild Config."
 )
 
 

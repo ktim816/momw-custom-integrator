@@ -13,7 +13,6 @@ from gi.repository import GObject, Gtk
 
 # Standard symbolic names, present in Mint-Y, Mint-X and Adwaita alike.
 ICON_BY_LABEL = {
-    "Refresh Baseline": "view-refresh-symbolic",
     "Apply changes": "document-save-symbolic",
     # step 1 - paths
     "Browse": "folder-symbolic",
@@ -83,7 +82,6 @@ ICON_BY_LABEL = {
 # Tried in order when the primary name is missing from the active icon theme.
 # An entry that exhausts its chain ends up with no icon rather than a blank slot.
 ICON_FALLBACKS = {
-    "Refresh Baseline": ("view-refresh-symbolic", "emblem-synchronizing-symbolic"),
     "Apply changes": ("document-save-as-symbolic", "emblem-ok-symbolic"),
     "Browse": ("folder-open-symbolic", "document-open-symbolic"),
     "Auto-detect": ("system-search-symbolic",),

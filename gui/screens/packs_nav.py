@@ -1,15 +1,16 @@
-"""PacksScreen nav mixin: OpenMW bar, Next/Rebuild mode and row selection."""
+"""PacksScreen nav mixin: OpenMW bar, Next/Retry mode and row selection."""
 import gi
 
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk
 
-from gui.widgets import button
+from gui.icons import decorate
 from gui.widgets import step_tip
 
+from momw_integrator import baseline
 from momw_integrator import momw_api
 
-from gui.screens.packs_tips import REBUILD_TIP, SYNC_SUFFIX, VERSION_DEBT_TIP, openmw_block_tip, openmw_pending_tip, source_name, unknown_reason
+from gui.screens.packs_tips import BASELINE_RETRY_TIP, VERSION_DEBT_TIP, openmw_block_tip, openmw_pending_tip, source_name, unknown_reason
 
 
 class PacksNav:
@@ -19,43 +20,28 @@ class PacksNav:
         The extra row-selected handler is connected after the screen's own, so it
         runs once the selection has already been recorded. notify::sensitive is
         used as the completion signal: nav is re-enabled at the end of every busy
-        operation, which is exactly when the rebuild debt may have been cleared.
-        no-show-all keeps a later window-wide show_all from showing both buttons.
+        operation, which is exactly when a baseline fetch may have landed.
+        no-show-all keeps a later window-wide show_all from showing the button
+        before the first sync.
         """
         if getattr(self, "_next_mode_hooked", False):
-            return
-        if self._ensure_rebuild_btn() is None:
             return
         self.next_btn.set_no_show_all(True)
         self.listbox.connect("row-selected", lambda *_: self._sync_next_mode())
         self.next_btn.connect("notify::sensitive", lambda *_: self._sync_next_mode())
         self._next_mode_hooked = True
 
-    def _ensure_rebuild_btn(self):
-        """Sibling of Next, shown in its place when a rebuild is owed.
-
-        The action is the same call the flags modal drives; the baseline pass
-        adds --no-customizations to the chosen flag set.
-        """
-        if getattr(self, "rebuild_btn", None) is not None:
-            return self.rebuild_btn
-        parent = self.next_btn.get_parent()
-        if not isinstance(parent, Gtk.Box):
-            return None
-        btn = button(
-            "Refresh Baseline",
-            lambda *_: self.app.refresh_baseline(self.app.current_list()),
-            tip=REBUILD_TIP,
-            style="suggested-action",
-        )
-        btn.set_no_show_all(True)
-        parent.pack_start(btn, False, False, 0)
-        parent.reorder_child(btn, parent.get_children().index(self.next_btn) + 1)
-        self.rebuild_btn = btn
-        return btn
+    def _next_clicked(self, *_):
+        """One slot, two actions (owner 12-20): the Retry face re-runs the
+        fetch, the Next face advances to step 3."""
+        if getattr(self, "_next_retry", False):
+            self.app.ensure_baseline(force=True)
+        else:
+            self.app.goto("mods")
 
     def refresh_rebuild_state(self):
         """Public re-check, for the app to call after a disk change lands."""
+        self._update_nav()
         self._sync_next_mode()
 
     def _openmw_bar_no_anim(self):
@@ -76,7 +62,7 @@ class PacksNav:
         note carries "Checking OpenMW version…". failed = a settled check
         produced no number: closable yellow WARNING with the reason. block =
         confident installed < required: red ERROR with Check again. ok = no
-        bar. The veto re-gates navigation HERE, above the debt swap.
+        bar. The veto re-gates navigation HERE, above the baseline gate.
         """
         app = self.app
         gate = app.openmw_gate()
@@ -143,49 +129,47 @@ class PacksNav:
             self.app.check_openmw_again()
 
     def _sync_next_mode(self):
-        """Swap Next for Refresh Baseline while a rebuild is owed and unsucceeded.
+        """Retry takes the Next slot when the baseline fetch failed (owner 12-20).
 
-        Only one of the two occupies the navigation slot. Brief 05: only a clean
-        success marks the debt attempted (app._after_baseline) and returns Next;
-        a failed, cancelled or interrupted run reopens the debt unattempted
-        (freshness.reopen via on_bad), so Refresh Baseline stays in place of Next
-        until a run actually succeeds. The button persists across restarts, so
-        the obligation cannot be forgotten.
+        Brief 76: the rebuild debt never swaps Next away - it lives as the
+        step-3 Rebuild chip. The slot keeps one button at all times: Next,
+        visible and grey while the baseline is absent or a fetch is in
+        flight; a recorded fetch error turns the same button into Retry,
+        which re-runs the fetch the automatic triggers use.
         """
-        from momw_integrator import baseline, freshness
-
-        btn = self._ensure_rebuild_btn()
-        if btn is None:
-            return
+        # no_show_all keeps the window-wide show_all off the nav button;
+        # the slot is never empty now, so it is always shown here.
+        self.next_btn.show()
         name = self.selected
-        session = self.app.session
         selectable = bool(name) and self.installed.get(name)
-        # A missing baseline means the pack's configuredness is unknown: that is
-        # a debt, not freshness (brief 21). Absence of state never opens Next.
-        owed = selectable and (
-            freshness.tracker().is_pending(name) or baseline.load(name) is None
+        error = (
+            getattr(self.app, "_baseline_error", {}).get(name)
+            if selectable
+            else None
         )
-        unsynced = (
-            selectable
-            and name == session.active_list
-            and not session.sync_status().in_sync
-        )
-        # The swap appears only when Refresh Baseline is actually runnable:
-        # a grey substituted action in the forward slot is a dead end. Under
-        # the engine veto or a version debt/UNKNOWN the slot keeps a grey Next
-        # whose tooltip names the acting reason (veto first, then version).
-        gate = self.app.openmw_gate()
-        runnable = gate not in ("block", "pending") and (
-            momw_api.version_verdict(self.app.current_list()) == "clean"
-        )
-        btn.set_sensitive(self.next_btn.get_sensitive())
-        if (owed or unsynced) and runnable:
-            btn.set_tooltip_text(REBUILD_TIP + (SYNC_SUFFIX if unsynced and not owed else ""))
-            self.next_btn.hide()
-            btn.show()
-        else:
-            btn.hide()
-            self.next_btn.show()
+        fetching = name in getattr(self.app, "_baseline_fetching", set())
+        retry = bool(error) and not fetching
+        if retry != getattr(self, "_next_retry", False):
+            self._next_retry = retry
+            # set_label rebuilds the child so decorate resolves the icon,
+            # gap and side from the NEW face. The nav row sits outside any
+            # scrolled window, so the 12-13 blank-expose caveat behind
+            # set_button_label does not apply here.
+            self.next_btn.set_label("Retry" if retry else "Next")
+            decorate(self.next_btn)
+            # set_label keeps the old image side; Next trails its arrow,
+            # Retry leads with the refresh glyph.
+            self.next_btn.set_image_position(
+                Gtk.PositionType.LEFT if retry else Gtk.PositionType.RIGHT
+            )
+        if retry:
+            # Engine/version reasons outrank the fetch retry tip (contract
+            # priority engine -> version -> baseline); _update_nav owns them.
+            if not getattr(self, "_nav_veto_tip", False):
+                self.next_btn.set_tooltip_text(BASELINE_RETRY_TIP % error)
+            self.next_btn.set_sensitive(
+                bool(getattr(self.app, "_net_available", True))
+            )
 
     def _row_selected(self, _listbox, row):
         if self._updating:
@@ -208,8 +192,13 @@ class PacksNav:
         gate = self.app.openmw_gate()
         blocked = gate in ("block", "pending")
         verdict = momw_api.version_verdict(self.app.current_list())
+        # Brief 76: Next opens only with the active (pack, site) baseline on
+        # disk; the rebuild debt never blocks it. Reason priority: engine
+        # veto, then version, then baseline.
+        baselined = ok and baseline.load(self.selected) is not None
         self.next_btn.set_sensitive(
             self._nav_enabled and ok and not blocked and verdict == "clean"
+            and baselined
         )
         tip = step_tip(2) if ok else step_tip(2) + " - select an installed mod pack first"
         if gate == "block":
@@ -220,6 +209,17 @@ class PacksNav:
             tip = VERSION_DEBT_TIP
         elif ok and verdict == "unknown":
             tip = unknown_reason(self.app, self.app.current_list())
+        elif ok and not baselined:
+            name = self.selected
+            if name in getattr(self.app, "_baseline_fetching", set()):
+                tip = "Fetching the baseline for %s…" % name
+            else:
+                err = getattr(self.app, "_baseline_error", {}).get(name)
+                if err:
+                    tip = "Baseline fetch failed: %s" % err
+                else:
+                    tip = "No baseline for %s on this site yet." % name
+        self._nav_veto_tip = blocked or (ok and verdict != "clean")
         self.next_btn.set_tooltip_text(tip)
 
     def set_index_status(self, text):

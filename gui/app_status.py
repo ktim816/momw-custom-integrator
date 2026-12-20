@@ -260,6 +260,8 @@ class AppStatus:
 
         if available:
             momw_api.reset_abort()
+            # A fetch that failed offline retries on reconnect (brief 76).
+            self.ensure_baseline()
         else:
             momw_api.abort_requests()
         self._net_available = available

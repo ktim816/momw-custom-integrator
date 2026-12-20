@@ -40,8 +40,8 @@ class AppOpenmw:
         """Entrance guarantee: no configurator run under the engine veto.
 
         Button sensitivity is UX; this predicate is the guarantee, so a future
-        dialog cannot bypass the ban the way configure_btn and the post-Apply
-        prompt did. Pattern: _preflight_ok.
+        dialog cannot bypass the ban the way the step-3 run buttons and the
+        post-Apply prompt did. Pattern: _preflight_ok.
         """
         if self.openmw_gate() == "block":
             self.say(

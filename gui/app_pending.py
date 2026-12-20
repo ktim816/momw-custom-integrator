@@ -157,7 +157,7 @@ class AppPending:
         self.say("Staged changes: %d" % pending.count())
 
     def commit_pending(self):
-        if not self._require_sync("Apply"):
+        if not self._require_baseline("Apply"):
             return
         pending = self.pending_edits()
         if pending.is_empty():

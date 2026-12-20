@@ -93,7 +93,7 @@ class AppMigration:
         return False
 
     def apply_migration(self, decisions):
-        if not self._require_sync("Adapt"):
+        if not self._require_baseline("Adapt"):
             return
         if not decisions:
             self.say("Nothing to adapt.")

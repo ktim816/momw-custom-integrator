@@ -24,7 +24,7 @@ gi.require_version("Pango", "1.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("PangoCairo", "1.0")
-from gi.repository import Gdk, GLib, Gtk
+from gi.repository import Gdk, Gtk
 
 from gui.screens.mods_state import GROUP_BY_TITLE, L_HEADER, L_IDX, L_NAME, T_HEADER, T_KEY, T_NAME, TABS
 from gui.screens.mods_view import ModsView
@@ -37,16 +37,15 @@ from gui.screens.packs import (
 from gui.strike import MARKER_WIDTH
 from gui.widgets import MODS_LOADING_WIDTH, MODS_STATE_WIDTH, MODS_TAB_WIDTH, button, dim, frame, hbox, nav_pair, spacer, step_tip, vbox
 
-BASELINE_TIP = (
-    "Capture the clean pack order with --no-customizations. openmw.cfg is "
-    "left without customizations; Rebuild Config reapplies "
-    "momw-customizations.toml"
-)
 REBUILD_TIP = (
-    "Apply momw-customizations.toml on top of the baseline captured by "
-    "Refresh Baseline"
+    "Regenerate openmw.cfg from the baseline and momw-customizations.toml "
+    "with the flags you choose"
 )
-CONFIGURE_TIP = "Review configurator flags, then Run"
+REBUILD_CHIP_TIP = (
+    "openmw.cfg is not up to date for this pack: the content changed since "
+    "the last Rebuild Config, or the configurator has not run for it yet. "
+    "Run Rebuild Config; the chip settles on a clean run."
+)
 
 # GTK renders a disabled control at roughly 55% strength, so a Locked row mixes
 # 45% of the background into its text: same visual weight as the greyed checkbox.
@@ -73,13 +72,14 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
         self.rule_report = []
         self.undo_stack = []
         self.configured = False
+        self.baselined = False
         self._nav_enabled = True
         self._pack_args = None
         self._rules_ok = False
         self._rules_missing = []
         self._rules_mlox = None
         # Step-3 read state (brief 35): loading until the cfg/TOML read resolves,
-        # then ready (main/notice) or failed (reason + Retry). set_pack never
+        # then ready (main) or failed (reason + Retry). set_pack never
         # overrides loading/failed, so an unresolved read is never a verdict.
         self._mods_state = "loading"
 
@@ -101,51 +101,13 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
         note.set_xalign(0.5)
         loading.pack_start(note, False, False, 0)
         # Previous stays alive while the read is in flight (brief 35); the run
-        # buttons live in main/notice and are not visible at all in loading.
+        # buttons live in main and are not visible at all in loading.
         self.loading_prev = button(
             "Previous", lambda *_: app.goto("packs"), tip=step_tip(1)
         )
         self.loading_prev.set_halign(Gtk.Align.CENTER)
         loading.pack_start(self.loading_prev, False, False, 0)
         self.state.add_named(loading, "loading")
-
-        notice = vbox(spacing=12)
-        notice.set_halign(Gtk.Align.CENTER)
-        notice.set_valign(Gtk.Align.CENTER)
-        notice.set_hexpand(False)
-        notice.set_size_request(MODS_STATE_WIDTH, -1)
-        self.notice_head = Gtk.Label(xalign=0.0)
-        self.notice_head.set_line_wrap(True)
-        self.notice_head.set_max_width_chars(46)
-        notice.pack_start(self.notice_head, False, False, 0)
-        body = dim(
-            "The mod files are on disk, but openmw.cfg has no data= entries "
-            "for this pack yet. Run momw-configurator once to generate the "
-            "load order, merged plugins and the navmesh cache. It runs in the "
-            "embedded terminal and may ask for the openmw-iniimporter and "
-            "openmw-navmeshtool paths.",
-            wrap=True,
-        )
-        body.set_max_width_chars(56)
-        notice.pack_start(body, False, False, 0)
-        self.notice_path = dim("", wrap=True)
-        self.notice_path.set_max_width_chars(56)
-        notice.pack_start(self.notice_path, False, False, 0)
-        notice_nav = hbox()
-        self.notice_prev = button(
-            "Previous", lambda *_: app.goto("packs"), tip=step_tip(1)
-        )
-        notice_nav.pack_start(self.notice_prev, False, False, 0)
-        notice_nav.pack_start(spacer(), True, True, 0)
-        self.configure_btn = button(
-            "Run momw-configurator",
-            lambda *_: app.run_configurator(app.current_list()),
-            style="suggested-action",
-            tip=CONFIGURE_TIP,
-        )
-        notice_nav.pack_start(nav_pair(self.configure_btn), False, False, 0)
-        notice.pack_start(notice_nav, False, False, 0)
-        self.state.add_named(notice, "notice")
 
         failed = vbox(spacing=12)
         failed.set_halign(Gtk.Align.CENTER)
@@ -191,17 +153,18 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
         main.pack_start(Gtk.Separator(), False, False, 0)
 
         nav = hbox(spacing=6)
-        self.baseline_btn = button(
-            "Refresh Baseline",
-            lambda *_: app.refresh_baseline(app.current_list()),
-            tip=BASELINE_TIP,
-        )
         self.rebuild_btn = button(
             "Rebuild Config",
             lambda *_: app.run_configurator(app.current_list()),
             tip=REBUILD_TIP,
         )
         nav.pack_start(self.rebuild_btn, False, False, 0)
+        # Rebuild-needed chip (brief 76): the debt no longer swaps Next on
+        # step 2; it rides here as a dim label beside the Rebuild button.
+        self.rebuild_chip = dim("Rebuild needed")
+        self.rebuild_chip.set_tooltip_text(REBUILD_CHIP_TIP)
+        self.rebuild_chip.set_no_show_all(True)
+        nav.pack_start(self.rebuild_chip, False, False, 0)
         nav.pack_start(spacer(), True, True, 0)
         self.prev_btn = button(
             "Previous", lambda *_: app.goto("packs"), tip=step_tip(1)
@@ -219,24 +182,23 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
         self.state.set_visible_child_name("loading")
 
     # ---------- state ----------
-    def set_pack(self, name, configured, can_run, can_update):
-        self._pack_args = (name, configured, can_run, can_update)
+    def set_pack(self, name, configured, can_run, can_update, baselined):
+        self._pack_args = (name, configured, can_run, can_update, baselined)
         self.configured = configured
+        self.baselined = baselined
         gate = self._nav_enabled
         # Engine veto (brief 24): NO configurator run may bypass the step-2 ban;
         # pending holds the buttons until the check settles. The up-to-date
         # precondition (owner follow-up to brief 34) holds them the same way:
         # the configurator reads the ACTIVE site's list definition, so the disk
         # must match the site first. Reason order: veto, then version.
-        from momw_integrator import momw_api
+        from momw_integrator import freshness, momw_api
 
         engine = self.app.openmw_gate()
         blocked = engine in ("block", "pending")
         verdict = momw_api.version_verdict(name)
         live = gate and bool(name and can_run) and not blocked and verdict == "clean"
-        self.baseline_btn.set_sensitive(live)
         self.rebuild_btn.set_sensitive(live)
-        self.configure_btn.set_sensitive(live)
         if blocked:
             reason = (
                 openmw_block_tip(self.app) if engine == "block"
@@ -248,14 +210,16 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
             reason = unknown_reason(self.app, name)
         else:
             reason = ""
-        self.baseline_btn.set_tooltip_text(reason or BASELINE_TIP)
         self.rebuild_btn.set_tooltip_text(reason or REBUILD_TIP)
-        self.configure_btn.set_tooltip_text(reason or CONFIGURE_TIP)
-        self.notice_head.set_markup(
-            '<span size="x-large" weight="bold">Configurator has not been run for %s yet</span>'
-            % GLib.markup_escape_text(name or "this pack")
-        )
-        self.notice_path.set_text(self.app.root_dir if name else "")
+        # The notice page is gone (owner 12-20): an unconfigured pack owes the
+        # first Rebuild just like an updated one owes the next, so the chip
+        # covers both. configured is False only on a confident cfg reading;
+        # None (no reading yet) never forces the chip.
+        owed = freshness.tracker().is_pending(name) or configured is False
+        if bool(name) and owed:
+            self.rebuild_chip.show()
+        else:
+            self.rebuild_chip.hide()
         self._apply_state_visibility()
         self._apply_sort_gate()
 
@@ -264,7 +228,7 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
         self._apply_state_visibility()
 
     def show_ready(self):
-        """The read resolved: set_pack (from _build_model) draws main/notice in
+        """The read resolved: set_pack (from _build_model) draws main in
         the same idle callback, so no intermediate frame shows a stale verdict."""
         self._mods_state = "ready"
 
@@ -276,7 +240,7 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
     def _apply_state_visibility(self):
         if self._mods_state == "ready":
             self.loading_spinner.stop()
-            self.state.set_visible_child_name("main" if self.configured else "notice")
+            self.state.set_visible_child_name("main")
         elif self._mods_state == "failed":
             self.loading_spinner.stop()
             self.state.set_visible_child_name("failed")
@@ -287,7 +251,6 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
     def set_nav_enabled(self, enabled):
         self._nav_enabled = enabled
         self.prev_btn.set_sensitive(enabled)
-        self.notice_prev.set_sensitive(enabled)
         if self._pack_args:
             self.set_pack(*self._pack_args)
         self._apply_sort_gate()
@@ -316,7 +279,8 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
         return ""
 
     def _apply_sort_gate(self):
-        ok = self._nav_enabled and self.configured and self._rules_ok
+        # Brief 76: Sort gates on the baseline, not on the cfg-sync verdict.
+        ok = self._nav_enabled and self.baselined and self._rules_ok
         self.sort_btn.set_sensitive(ok)
         if ok:
             self.sort_btn.set_tooltip_text("Dry-run sort preview")
@@ -330,8 +294,12 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
             if instruction:
                 parts.append(instruction)
             self.sort_btn.set_tooltip_text(" ".join(parts))
+        elif not self.baselined:
+            self.sort_btn.set_tooltip_text(
+                "No baseline for this pack on this site - fetch it on step 2 first."
+            )
         else:
-            self.sort_btn.set_tooltip_text("Select a configured mod pack first.")
+            self.sort_btn.set_tooltip_text("Select a mod pack first.")
 
     # ---------- pages ----------
 
@@ -391,7 +359,7 @@ class ModsScreen(ModsPending, ModsActions, ModsView, Gtk.Box):
 
     def load(self, only=None):
         m = self.app.model
-        if not m or not self.configured:
+        if not m:
             return
         self._sync_fresh()
         targets = [only] if only else [k for k, _t in TABS]

@@ -299,7 +299,6 @@ class PacksCards:
         self.rows_by_name.clear()
         self.installed.clear()
         self._ver_buttons = []
-        self._state_labels = {}
         active = self.app.settings["active_list"]
         self.selected = ""
         for ml in discovery.mru_order(packs, self.app.settings["last_built"]):
@@ -327,26 +326,10 @@ class PacksCards:
         self._update_nav()
         self._hook_next_mode()
         self._sync_next_mode()
-        self.refresh_pack_states()
-
-    def _state_text(self, ml):
-        """Installed-state label from the same cfg reading as the footer.
-
-        None (no reading yet) is a neutral unknown, never "not configured".
-        """
-        configured = self.app.pack_configured(ml.name)
-        if configured is None:
-            return "Installed - configuration unknown"
-        if configured:
-            return "Installed"
-        return "Installed - not configured"
-
-    def refresh_pack_states(self):
-        """Re-read every installed card's state label after a cfg reading."""
-        for name, label in self._state_labels.items():
-            ml = next((m for m in self.app.packs if m.name == name), None)
-            if ml is not None and ml.installed:
-                label.set_text(self._state_text(ml))
+        # populate selects the active row under _updating, so select_pack never
+        # runs here: the startup / catalog-refresh / site-switch baseline
+        # trigger lives at this tail instead (brief 76).
+        self.app.ensure_baseline()
 
     def _card_body(self, ml):
         inner = vbox(spacing=6)
@@ -354,12 +337,11 @@ class PacksCards:
         head = hbox(spacing=8)
         head.pack_start(self._title_link(ml), False, False, 0)
         head.pack_start(spacer(), True, True, 0)
-        if ml.installed:
-            state = self._state_text(ml)
-        else:
-            state = "Not installed"
+        # Disk fact only (owner 12-20): the cfg-sync suffixes became noise
+        # once the cfg lag until Rebuild turned normal (brief 76). Attention
+        # signals live on the version button, the step-3 chip and the nav.
+        state = "Installed" if ml.installed else "Not installed"
         state_label = dim(state)
-        self._state_labels[ml.name] = state_label
         head.pack_start(state_label, False, False, 0)
         inner.pack_start(head, False, False, 0)
         blurb = dim(ml.blurb, wrap=True, lines=2)

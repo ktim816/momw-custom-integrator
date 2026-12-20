@@ -19,6 +19,10 @@ a native .esp/.esm stays out of the mlox input and is placed immediately
 after its native counterpart in the final order (owner 12-16). Any other
 name collision is an explicit error, never a silent drop.
 
+.omwscripts names are dropped from the rule copies (strip_script_names) because
+mlox crashes on them in [Order]; the internal script_sort pass places those
+files by the same rules after the mlox sort and the deferred pass (brief 83).
+
 Configurator-generated artifacts (is_pinned_tail, brief 77) are pinned to the
 absolute plugin tail: excluded from the mlox input, re-appended after the
 sort and the deferred pass, never an insert anchor.
@@ -32,7 +36,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import rule_paths, run_log, sandbox
+from . import rule_paths, run_log, sandbox, script_sort
 
 # Extensions mlox understands stay untouched; .omwgame is a master, every
 # other unknown extension is treated as a plugin.
@@ -131,6 +135,21 @@ def map_rule_text(text, subs):
     for src, dst in subs.items():
         text = re.sub(re.escape(src) + r"\b", dst, text, flags=re.IGNORECASE)
     return text
+
+
+def strip_script_names(text):
+    """Drop .omwscripts names from a rule copy, in any section (brief 83).
+
+    mlox 1.1.5 crashes on a .omwscripts name in [Order] (empty stdout), and the
+    input list never carries one, so the copies must not name them either. A
+    rule line is a single name or wildcard; one whose suffix is .omwscripts is
+    removed whole (a line left empty is dropped). Section headers and every
+    other name stay. The internal script_sort pass places these files instead.
+    """
+    return "\n".join(
+        line for line in text.splitlines()
+        if not line.strip().lower().endswith(".omwscripts")
+    )
 
 
 def slot_for(base_yml, y):
@@ -234,11 +253,13 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
     # Shared base/user copies. mlox always reads user before base, so their
     # dialog order has no effect here; the seed-order pseudo-rules ride in the
     # base copy (read last = lowest priority).
-    base_text = map_rule_text(read_src(directory / "mlox_base.txt"), subs)
+    base_text = strip_script_names(
+        map_rule_text(read_src(directory / "mlox_base.txt"), subs))
     pseudo = "[Order]\n" + "\n".join(mapped_seed) + "\n"
     (repo / "mlox_base.txt").write_text(base_text + "\n" + pseudo, encoding="utf-8")
     (repo / "mlox_user.txt").write_text(
-        map_rule_text(read_src(directory / "mlox_user.txt"), subs), encoding="utf-8"
+        strip_script_names(map_rule_text(read_src(directory / "mlox_user.txt"), subs)),
+        encoding="utf-8",
     )
 
     # Individual pack files, reversed dialog order -> mlox first-wins preserves
@@ -248,7 +269,7 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
         if n not in rule_paths.SHARED_RULE_NAMES
     ]
     chunks = [
-        map_rule_text(read_src(directory / rule_pack / n), subs)
+        strip_script_names(map_rule_text(read_src(directory / rule_pack / n), subs))
         for n in reversed(individual)
     ]
     (repo / rule_paths.MY_RULES_NAME).write_text("\n".join(chunks), encoding="utf-8")
@@ -380,11 +401,12 @@ def plugin_sort(rule_pack, base_plugins, custom_plugins, yml_index, mlox=None,
 
     Builds the temp repository (individual [NearEnd] kept as the standard
     MLOX bias, owner 12-16), runs mlox and maps the result back. Deferred
-    duplicates ride right after their native anchor; pinned configurator
-    artifacts are re-appended after them at the absolute tail (brief 77).
-    The repository is always cleaned up. progress(label), when given, names
-    the long external stages (extraction, the mlox run itself) for the GUI
-    progress writer.
+    duplicates ride right after their native anchor; the internal script pass
+    then places the non-pinned .omwscripts by the same rules (brief 83), and
+    pinned configurator artifacts are re-appended after them at the absolute
+    tail (brief 77). The repository is always cleaned up. progress(label), when
+    given, names the long external stages (extraction, the mlox run itself) for
+    the GUI progress writer.
     """
     repo = build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
                             mlox=mlox, order=order)
@@ -399,5 +421,9 @@ def plugin_sort(rule_pack, base_plugins, custom_plugins, yml_index, mlox=None,
             sorted_plugins.append(deferred)
         else:
             sorted_plugins.insert(pos + 1, deferred)
+    full_seed = build_seed_input(base_plugins, custom_plugins, yml_index)
+    scripts = script_sort.script_names(full_seed, is_pinned_tail)
+    sorted_plugins = script_sort.place_scripts(
+        sorted_plugins, scripts, full_seed, rule_pack, mlox=mlox, order=order)
     sorted_plugins.extend(repo.pinned)
     return sorted_plugins

@@ -12,10 +12,6 @@ from .custom_scan import PLUGIN_EXT
 from .mlox_rules import resolve_pattern
 from .text import expand_home
 
-# .omwscripts is a script file, not a plugin (owner 12-13); the mlox input
-# excludes it, so a rule naming one can never match.
-PLUGIN_EXTS = PLUGIN_EXT - {".omwscripts"}
-
 # Directive census of the live shared rules plus the tail bias, in display
 # case and cycle order; the editor's completion pool aliases these tuples.
 # Expression headers ([ALL ...], [DESC /re/ ...]) carry nested conditions;
@@ -120,16 +116,15 @@ def lint(text, is_data, plugins=None, paths=None):
         else:
             ext = os.path.splitext(token)[1].lower()
             wild = "*" in token or "?" in token or "<VER>" in token
-            if ext == ".omwscripts":
-                out.append(_diag(
-                    i, col, end, "warning", ".omwscripts is a script, not a plugin"
-                ))
-            elif ext not in PLUGIN_EXTS and not wild:
+            # .omwscripts is a valid entry format here (owner 12-20) even
+            # though mlox_sort excludes it from the CLI input.
+            if ext not in PLUGIN_EXT and not wild:
                 out.append(_diag(
                     i, col, end, "error",
-                    "Not a plugin file name (.esp/.esm/.omwaddon/.omwgame)",
+                    "Not a plugin file name "
+                    "(.esp/.esm/.omwaddon/.omwgame/.omwscripts)",
                 ))
-            if known_p and (ext in PLUGIN_EXTS or wild):
+            if known_p and (ext in PLUGIN_EXT or wild):
                 if wild:
                     hit = bool(resolve_pattern(token, known_p))
                 else:

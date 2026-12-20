@@ -347,7 +347,9 @@ def _resolve_version(slug, versions, br, base, force):
     run = _run()
     run_cl = run["cl"].setdefault(br, {})
     run_oid = run["cl_oid"].setdefault(br, {})
-    force = force or _force_active()
+    # `force` IS the refetch decision: list_version already folded the forced
+    # context AND the tree-moved proof into it (brief 78). Re-applying
+    # _force_active() here would refetch the window on an unchanged tree.
 
     def batch(need):
         groups = [("changelogs", [_cl_path(v) for v in need], True)]

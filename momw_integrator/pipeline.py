@@ -361,9 +361,14 @@ def _group_data_inserts(sorted_data, custom_data_set, near_end_set, last_base,
 
 def _group_plugin_inserts(sorted_plugins, custom_plugins_set, base_content_lower,
                           base_plugins_set, plugin_forced, replace_map):
-    """Anchor custom plugins; the owner's removeContent disables win."""
+    """Anchor custom plugins; the owner's removeContent disables win.
+
+    Pinned configurator artifacts are never anchor candidates (brief 77):
+    an insert lands before the generated tail, never inside it.
+    """
     grouped = defaultdict(list)
     tail = []
+    walkable = [p for p in sorted_plugins if not mlox_sort.is_pinned_tail(p)]
     for plugin in sorted_plugins:
         # A custom mod sharing a base plugin's name is resolved by data=
         # priority, not a second content line; an insert here would duplicate
@@ -374,7 +379,7 @@ def _group_plugin_inserts(sorted_plugins, custom_plugins_set, base_content_lower
         if plugin not in custom_plugins_set:
             continue
         anchor = get_anchor(
-            plugin, sorted_plugins, base_plugins_set, is_plugin=True,
+            plugin, walkable, base_plugins_set, is_plugin=True,
             forced=plugin_forced,
         )
         if anchor:
@@ -424,9 +429,13 @@ def _simulate_preview(base_data_raw, base_content_raw, grouped_data,
         sim_base_data, _sim_tail_grouped(grouped_data, last_base, sim_base_data)
     )
     sim_data, _ = apply_replacements(sim_data, replace_map)
+    # The tail-group retarget must not jump the pinned generated tail
+    # (brief 77): the preview keeps anchorless inserts before it, like the TOML.
     sim_plugins, plugin_misses = apply_inserts_to_base(
         sim_base_plugins,
-        _sim_tail_grouped(grouped_plugins, last_plugin, sim_base_plugins),
+        _sim_tail_grouped(
+            grouped_plugins, last_plugin,
+            [p for p in sim_base_plugins if not mlox_sort.is_pinned_tail(p)]),
     )
     # Same insert -> replace order as the data leg and the configurator.
     sim_plugins, _ = apply_replacements(sim_plugins, replace_map)
@@ -509,7 +518,11 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
                             non_unique=non_unique)
     first_base = head_anchor(base_data_list, base_data_set,
                              non_unique=non_unique)
-    last_plugin = tail_anchor(base_plugins_list, base_plugins_set, lower=True)
+    # Pinned configurator artifacts are never the tail insert anchor
+    # (brief 77): anchorless inserts land before the generated tail.
+    last_plugin = tail_anchor(
+        [p for p in base_plugins_list if not mlox_sort.is_pinned_tail(p)],
+        base_plugins_set, lower=True)
 
     grouped_data, tail_data = _group_data_inserts(
         sorted_data, custom_data_set, near_end_set, last_base,

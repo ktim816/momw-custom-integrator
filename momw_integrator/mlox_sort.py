@@ -18,6 +18,10 @@ rule copies, then mapped back on output. A mapped file whose stem duplicates
 a native .esp/.esm stays out of the mlox input and is placed immediately
 after its native counterpart in the final order (owner 12-16). Any other
 name collision is an explicit error, never a silent drop.
+
+Configurator-generated artifacts (is_pinned_tail, brief 77) are pinned to the
+absolute plugin tail: excluded from the mlox input, re-appended after the
+sort and the deferred pass, never an insert anchor.
 """
 
 import os
@@ -36,6 +40,20 @@ _MASTER_EXT = ".omwgame"
 # Script extensions are not loadable plugins: excluded from the sort input,
 # never mapped to .esp (owner 12-13).
 _NON_PLUGIN_EXT = {".omwscripts"}
+# Configurator-generated artifacts pinned to the absolute plugin tail
+# (brief 77). The -EV suffix on the lua-settings file is pack-specific, hence
+# the wildcard; matching is case-insensitive.
+_PINNED_TAIL = tuple(re.compile(p, re.IGNORECASE) for p in (
+    r"momw-lua-settings.*\.omwscripts",
+    r"delta-merged\.omwaddon",
+    r"deleted_groundcover\.omwaddon",
+    r"Lumenaire\.omwaddon",
+))
+
+
+def is_pinned_tail(name):
+    """True for a configurator-generated artifact pinned to the plugin tail."""
+    return any(p.fullmatch(name) for p in _PINNED_TAIL)
 
 
 def map_plugin_name(name):
@@ -133,7 +151,9 @@ def build_seed_input(base_plugins, custom_plugins, yml_index):
 
     This is the seed-position logic moved out of sort_plugins: mlox applies the
     real rules on top, so no [Order]/[NearEnd] handling happens here. Customs
-    without a yml index go to the end in name order.
+    without a yml index go to the end in name order. Pinned configurator
+    artifacts (brief 77) ride the absolute end, after that queue, in their
+    relative input order -- the failed-sort preview keeps them last too.
     """
     base_set = {b.lower() for b in base_plugins}
     skeleton = list(base_plugins)
@@ -154,6 +174,9 @@ def build_seed_input(base_plugins, custom_plugins, yml_index):
         result.append(b)
         result.extend(after_slots.get(i + 1, []))
     result.extend(end_queue)
+    pinned = [p for p in result if is_pinned_tail(p)]
+    if pinned:
+        result = [p for p in result if not is_pinned_tail(p)] + pinned
     return result
 
 
@@ -166,6 +189,7 @@ class MloxRepo:
     forward: dict = field(default_factory=dict)
     reverse: dict = field(default_factory=dict)
     after: dict = field(default_factory=dict)
+    pinned: list = field(default_factory=list)
 
     def cleanup(self):
         import shutil
@@ -186,7 +210,12 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
     all_plugins = list(base_plugins) + [
         p for p in custom_plugins if p.lower() not in {b.lower() for b in base_plugins}
     ]
-    forward, reverse, after = build_name_map(all_plugins)
+    # Pinned artifacts (brief 77) stay out of the mlox input and the name maps
+    # (so a pinned .omwaddon never defers behind a same-stem native either);
+    # plugin_sort re-appends them at the absolute tail after the sort.
+    pinned = [p for p in all_plugins if is_pinned_tail(p)]
+    forward, reverse, after = build_name_map(
+        [p for p in all_plugins if not is_pinned_tail(p)])
     subs = ext_substitutions(forward)
     seed = [p for p in build_seed_input(base_plugins, custom_plugins, yml_index)
             if p in forward]
@@ -227,7 +256,7 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
     input_path = Path(tmp) / "list.txt"
     input_path.write_text("\n".join(mapped_seed) + "\n", encoding="utf-8")
     return MloxRepo(tmp, str(input_path), str(repo), seed, forward, reverse,
-                    after=after)
+                    after=after, pinned=pinned)
 
 
 # mlox marks each proposed line with its original number wrapped in marker
@@ -351,9 +380,11 @@ def plugin_sort(rule_pack, base_plugins, custom_plugins, yml_index, mlox=None,
 
     Builds the temp repository (individual [NearEnd] kept as the standard
     MLOX bias, owner 12-16), runs mlox and maps the result back. Deferred
-    duplicates ride right after their native anchor. The repository is
-    always cleaned up. progress(label), when given, names the long external
-    stages (extraction, the mlox run itself) for the GUI progress writer.
+    duplicates ride right after their native anchor; pinned configurator
+    artifacts are re-appended after them at the absolute tail (brief 77).
+    The repository is always cleaned up. progress(label), when given, names
+    the long external stages (extraction, the mlox run itself) for the GUI
+    progress writer.
     """
     repo = build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
                             mlox=mlox, order=order)
@@ -368,4 +399,5 @@ def plugin_sort(rule_pack, base_plugins, custom_plugins, yml_index, mlox=None,
             sorted_plugins.append(deferred)
         else:
             sorted_plugins.insert(pos + 1, deferred)
+    sorted_plugins.extend(repo.pinned)
     return sorted_plugins

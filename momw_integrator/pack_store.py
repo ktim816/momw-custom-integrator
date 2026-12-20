@@ -3,7 +3,7 @@
 Every per-pack store lives under packs/<pack>/: the flat registries
 (custom-off, auto-off-plugins, plugin-follow-optout, pending, base-remap,
 umo-index) and the per-site stores (baseline, base-cache, rebuild-debt).
-Shared files (settings.json, state.json, momw_api.json, fresh.json, rules/,
+Shared files (settings.json, state.json, momw_api.json, rules/,
 order/) stay in the state root. This module is the ONE owner of
 packs/<pack>/ paths: other modules ask pack_path() instead of joining their
 own.

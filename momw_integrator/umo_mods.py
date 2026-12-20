@@ -5,9 +5,10 @@ supplied by umo's own cache, not a disk walk. The query returns a JSON array of
 mod objects; the app keys identity/display by the raw `name` field and does disk
 operations and rule/baseline/scan matching by the `dir` folder field.
 
-Field projection (owner rework 12-13): only the fields the readers consume are
-kept — name, dir, url, and download_info[].extract_to/file_name. The BBCode
-description, tags, dates and every other upstream field are never consumed.
+Field projection (owner rework 12-13, brief 82): only the fields the readers
+consume are kept — name, dir, url, download_info[].extract_to/file_name, and
+the date_added/date_updated stamps feeding the Last updated column. The BBCode
+description, tags and every other upstream field are never consumed.
 Subfolder children are derived from download_info[].extract_to and displayed by
 file_name (see the GUI name/child overlay); an empty download_info falls back to
 the disk scan.
@@ -36,6 +37,7 @@ import subprocess
 import threading
 import time
 from collections import Counter
+from datetime import datetime
 
 from . import sandbox
 from .atomic import atomic_write_text
@@ -64,7 +66,7 @@ def _pack_lock(pack):
 
 # Owner-mandated projection inventory (brief 61 rework 12-13). The gate asserts
 # parse_mods keeps exactly these fields and no others (no dead upstream data).
-ENTRY_FIELDS = ("name", "dir", "url", "download_info")
+ENTRY_FIELDS = ("name", "dir", "url", "download_info", "date_added", "date_updated")
 DOWNLOAD_FIELDS = ("extract_to", "file_name")
 
 
@@ -108,8 +110,27 @@ def _project(data):
             "dir": dir_,
             "url": item.get("url") or "",
             "download_info": downloads,
+            "date_added": item.get("date_added"),
+            "date_updated": item.get("date_updated"),
         })
     return entries
+
+
+def entry_date(entry):
+    """Epoch seconds of the mod's last update, or None when unknown.
+
+    date_updated wins over date_added (brief 82). The stamps are ISO 8601:
+    upstream list dates carry a Z (UTC), local install/update stamps are naive
+    with microseconds (local time). An unparseable or absent stamp is None,
+    never an error: the column shows "-" for it.
+    """
+    raw = entry.get("date_updated") or entry.get("date_added")
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw).timestamp()
+    except ValueError:
+        return None
 
 
 def build_index(entries):
@@ -269,7 +290,12 @@ def _load_disk(pack):
     """
     try:
         doc = json.loads(_disk_path(pack).read_text())
-        result = build_index(_project(doc["entries"]))
+        entries = doc["entries"]
+        # A pre-brief-82 cache carries no date stamps: drifted schema, re-query
+        # once instead of serving a column of dashes until the next Update.
+        if any("date_added" not in e or "date_updated" not in e for e in entries):
+            return None
+        result = build_index(_project(entries))
         result["empty_cache"] = False
         return result
     except (OSError, ValueError, KeyError, TypeError, RuntimeError):

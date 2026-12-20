@@ -11,9 +11,7 @@ gi.require_version("PangoCairo", "1.0")
 
 from typing import TYPE_CHECKING
 
-from momw_integrator import fresh
 from momw_integrator.blacklist import prepare, state_pre
-from momw_integrator.display_tree import split_custom
 from momw_integrator.text import norm_key, normalize_path_part
 
 if TYPE_CHECKING:
@@ -33,7 +31,8 @@ LOCKED_DIM = 0.45
     L_SHOW_ON,
     L_XALIGN,
     L_HEADER,
-) = range(11)
+    L_DATE,
+) = range(12)
 
 (
     T_NAME,
@@ -51,15 +50,8 @@ LOCKED_DIM = 0.45
     T_SHOW_ON,
     T_XALIGN,
     T_HEADER,
-) = range(15)
-
-GROUP_NEW = "new"
-
-GROUP_OLD = "existing"
-
-GROUP_TITLE = {GROUP_NEW: "New mods", GROUP_OLD: "Existing mods"}
-
-GROUP_BY_TITLE = {title: group for group, title in GROUP_TITLE.items()}
+    T_DATE,
+) = range(16)
 
 VANILLA_MASTERS = {"morrowind.esm", "tribunal.esm", "bloodmoon.esm"}
 
@@ -103,9 +95,6 @@ class ModsState:
     pages: dict
     rows: dict
     nodes: dict
-    fresh_paths: set
-    fresh_plugins: set
-    collapsed_groups: set
     rule_report: list
     _categories_cache: tuple | None
 
@@ -192,61 +181,6 @@ class ModsState:
         node.state = "Pending" if node.pending else state
         node.custom = custom
 
-
-    def _sync_fresh(self):
-        """Refresh the New batch from the latest scan stamp.
-
-        Custom mods are shared across packs, so the snapshot is keyed globally
-        rather than by the active pack.
-        """
-        m = self.app.model
-        assert m is not None
-        cl = getattr(self.app, "custom_lists", None)
-        if not m or cl is None:
-            self.fresh_paths, self.fresh_plugins = set(), set()
-            return
-        stamp = (cl.cache or {}).get("scanned_at") or 0
-        self.fresh_paths, self.fresh_plugins = fresh.batch(stamp)
-
-    def _is_new(self, key, item):
-        fresh_paths = getattr(self, "fresh_paths", ()) or ()
-        fresh_plugins = getattr(self, "fresh_plugins", ()) or ()
-        if key == "custom_paths":
-            return any(norm_key(p) in fresh_paths for p in item.paths)
-        if key == "custom_plugins":
-            return norm_key(item["name"]) in fresh_plugins
-        return False
-
-    def _group_of(self, key, item):
-        """Which temporary group a row belongs to, or None for base tabs."""
-        if key == "custom_paths" and (getattr(self, "fresh_paths", ()) or ()):
-            return GROUP_NEW if self._is_new(key, item) else GROUP_OLD
-        if key == "custom_plugins" and (getattr(self, "fresh_plugins", ()) or ()):
-            return GROUP_NEW if self._is_new(key, item) else GROUP_OLD
-        return None
-
-    def _custom_dates(self):
-        """Per-mod-folder dates from the persisted scan cache; no disk ops."""
-        from momw_integrator.text import abs_from_root
-
-        cl = getattr(self.app, "custom_lists", None)
-        cache = getattr(cl, "cache", None) or {}
-        root = cache.get("root") or ""
-        return {
-            abs_from_root(key, root): entry["mtime"]
-            for key, entry in (cache.get("mods") or {}).items()
-            if entry.get("mtime")
-        }
-
-    @staticmethod
-    def _date_of(paths, dates):
-        """Newest mod-folder date among paths; None when no folder is known."""
-        best = None
-        for p in paths:
-            fp = dates.get(os.path.normpath(split_custom(p)[1]))
-            if fp and (best is None or fp > best):
-                best = fp
-        return best
 
     @staticmethod
     def _row_enabled(row):

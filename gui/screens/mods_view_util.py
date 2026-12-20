@@ -1,4 +1,4 @@
-"""ModsView pure helpers: colour hex and mtime sort key (brief 01 B)."""
+"""ModsView pure helpers: colour hex and date sort key (brief 82)."""
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -42,6 +42,6 @@ def _rgba_hex(rgba):
     )
 
 
-def _mtime_key(mtime, name, order):
-    """Default Custom-tab order: newest first, ties by name, unknown dates last."""
-    return (mtime is None, -(mtime or 0.0), name, order)
+def _date_key(date, name, order, desc=True):
+    """Date order: unknown dates last in both directions, ties by name."""
+    return (date is None, -(date or 0.0) if desc else (date or 0.0), name, order)

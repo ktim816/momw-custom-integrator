@@ -4,6 +4,7 @@ import os
 from gui.widgets import short_path
 
 from momw_integrator import baseline as baseline_store
+from momw_integrator import umo_mods
 from momw_integrator.blacklist import prepare
 from momw_integrator.blacklist import state_pre
 from momw_integrator.display_tree import build_display_tree
@@ -16,6 +17,32 @@ from gui.screens.mods_state import VANILLA_MASTERS, scope_inputs
 
 
 class ModsRows:
+    def _umo_date(self, paths, custom):
+        """Epoch date of the row's home mod from the umo cache, or None.
+
+        The first cached folder component of any path wins (the same matching
+        the browser item uses); a cold cache or an uncached mod dates None and
+        the column shows "-". Reads the session index only, never launches umo.
+        """
+        pack = "custom" if custom else (self.app.model or {}).get("name", "")
+        index = umo_mods.cached(pack)
+        if not index or not index["by_dir"]:
+            return None
+        root = (
+            os.path.join(self.app.mods_dir or "", "custom")
+            if custom
+            else self.app.root_dir
+        )
+        for p in paths:
+            rel = os.path.relpath(p, root)
+            if rel.startswith(".."):
+                continue
+            for comp in rel.split(os.sep):
+                entry = index["by_dir"].get(comp)
+                if entry:
+                    return umo_mods.entry_date(entry)
+        return None
+
     def _row_state(
         self, r, m, blocked_set, prepared, full_scope, index_ready, staged=()
     ):
@@ -139,7 +166,6 @@ class ModsRows:
         assert m is not None
         full_scope, index_ready, blocked_set, prepared = scope_inputs(self.app, m)
         staged = self._staged_keys(key)
-        dates = self._custom_dates() if custom else {}
         ordered = list(names)
         seen = {normalize_path_part(n) for n in ordered}
         for n in extra:
@@ -164,7 +190,7 @@ class ModsRows:
                 "state": "Active",
                 "act": True,
                 "pending": False,
-                "mtime": self._date_of(homes, dates) if custom else None,
+                "date": self._umo_date(homes, custom),
             }
             self._row_state(
                 row, m, blocked_set, prepared, full_scope, index_ready, staged
@@ -188,7 +214,6 @@ class ModsRows:
             extra_rules = [r["rule"] for r in report if r["stale"]]
             prepared = prepare(m["remove_data"])
         staged = self._staged_keys(key)
-        dates = self._custom_dates() if custom else {}
         tree = build_display_tree(
             paths, self.app.root_dir, custom=custom, extra_rules=extra_rules
         )
@@ -204,7 +229,7 @@ class ModsRows:
             node.pairs = pairs
             node.replaced = bool(pairs) and len(pairs) == len(node.paths)
             self._node_state(node, m, prepared, custom, staged)
-            node.mtime = self._date_of(node.paths, dates) if custom else None
+            node.date = self._umo_date(node.paths, custom)
             self.nodes[key].append(node)
             by_key[node.key] = node
         self._overlay_mod_names(key, custom)

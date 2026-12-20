@@ -142,13 +142,13 @@ def ordered_data_names(mlox=None, pack=None, order=None):
     return _ordered(discover_data(mlox, pack), saved, DATA_DEFAULT_ORDER)
 
 
-def plugin_rule_files(mlox=None, pack=None):
+def plugin_rule_files(mlox=None, pack=None, order=None):
     directory = Path(mlox) if mlox else mlox_dir()
     return [
         (directory / pack / n)
         if pack and n not in SHARED_RULE_NAMES
         else (directory / n)
-        for n in ordered_names(directory, pack)
+        for n in ordered_names(directory, pack, order)
     ]
 
 

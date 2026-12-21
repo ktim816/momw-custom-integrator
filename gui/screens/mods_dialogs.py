@@ -14,6 +14,7 @@ from gi.repository import GLib, Gtk
 
 from gui.icons import decorate_dialog
 from gui.screens.mods_menu import path_at_event
+from gui.screens.mods_state import VANILLA_MASTERS
 from gui.screens.packs import source_name
 from gui.strike import StrikeCellRenderer
 from gui.toml_preview import TomlPreview
@@ -30,7 +31,7 @@ from gui.widgets import (
     short_path,
     vbox,
 )
-from momw_integrator import mlox_sort, umo_mods
+from momw_integrator import mlox_sort, relocation, umo_mods
 from momw_integrator.text import plural
 from momw_integrator.theme import C
 
@@ -458,9 +459,10 @@ class MergeDialog(Gtk.Dialog):
         area.pack_start(
             dim(
                 "Path blocks: %d, plugin blocks: %d. The insert "
-                "section is replaced; removeData, removeContent, replace and append are "
-                "preserved. Whitespace (array indent, blank lines before headings) is "
-                "normalized file-wide. A .bak copy is written first."
+                "section is replaced; your removeData, removeContent, replace and append "
+                "entries are preserved. Managed relocation entries (marked # momw:) are "
+                "synced to the generated set. Whitespace (array indent, blank lines "
+                "before headings) is normalized file-wide. A .bak copy is written first."
                 % (s["data_blocks"], s["plugin_blocks"]),
                 wrap=True,
             ),
@@ -484,10 +486,11 @@ class MergeDialog(Gtk.Dialog):
         nb = Gtk.Notebook()
         self._replaces = self.app.replace_map
         off_d, off_p, self._removed, self._inserted = self._off_sources()
-        # One membership source for the GENERATED tag (brief 84): the same
-        # overrides the sort and the insert anchors read.
-        self._gen_marks = self.app.settings.generative_plugins()
-        self._gen_off = self.app.settings.generative_off()
+        # One membership source for the GENERATED tag (briefs 84/85): the
+        # effective overrides the run read (settings + staged marks), carried
+        # on the result so the tag matches the order the sort produced.
+        self._gen_marks = result.gen_marks
+        self._gen_off = result.gen_off
         self._tabs = (
             ("Paths", result.sim_data, result.base_data_raw, off_d, True),
             ("Plugins", result.sim_plugins, result.base_plugins, off_p, False),
@@ -548,9 +551,9 @@ class MergeDialog(Gtk.Dialog):
         off_p = {p for p in cl.all(False) if not cl.enabled(False, p)}
         # A base entry switched off by removeData/removeContent is not in the
         # tracked custom lists, so the TOML is read here as the second source.
-        from momw_integrator.disabled import read_removed
-
-        removed = read_removed(
+        # Managed relocation entries (brief 85) are excluded: a relocated
+        # plugin is active at the tail, never OFF.
+        removed = relocation.owner_removed(
             self.app.settings["customizations"], self.app.current_list()
         )
         # A relocated [NearEnd] entry is written into removeData/removeContent AND
@@ -624,28 +627,59 @@ class MergeDialog(Gtk.Dialog):
         if not 0 <= n < len(self.result.sim_plugins):
             return False
         name = self.result.sim_plugins[n]
+        # Brief 85: the mark menu rides base, non-locked rows only; a custom
+        # insert keeps the brief-84 sort-tail behavior with no relocation.
+        base_set = {b.lower() for b in self.result.base_plugins}
+        if name.lower() not in base_set or name.lower() in VANILLA_MASTERS:
+            return False
         generated = mlox_sort.is_pinned_tail(
             name, self._gen_marks, self._gen_off)
-        label = "Unmark generated" if generated else "Mark as generated"
-        tip = (
-            "Return this artifact to the normal MLOX sort"
-            if generated
-            else "Pin this plugin to the generated tail, out of the MLOX sort"
+        # Variant B (brief 85): a disable outranks a GENERATED mark. An OFF row
+        # (owner disable on disk or staged) cannot be marked; Unmark stays
+        # available to clear a dormant mark.
+        disabled = (
+            self._removed.plugin_hit(name)
+            or self.app.pending_edits()._staged_disable(name)
         )
+        if generated:
+            label, tip, sensitive = (
+                "Unmark generated",
+                "Return this artifact to the normal MLOX sort",
+                True,
+            )
+        elif disabled:
+            label, tip, sensitive = (
+                "Mark as generated",
+                "Disabled plugins cannot be marked generated",
+                False,
+            )
+        else:
+            label, tip, sensitive = (
+                "Mark as generated",
+                "Pin this plugin to the generated tail, out of the MLOX sort",
+                True,
+            )
         menu = Gtk.Menu()
         menu.append(menu_item(
-            label, lambda *_: self._toggle_generated(name), tip=tip))
+            label, lambda *_: self._toggle_generated(name), tip=tip,
+            sensitive=sensitive))
         menu.show_all()
         menu.popup_at_pointer(event)
         return True
 
     def _toggle_generated(self, name):
-        """Persist the mark and refresh the dry run (the order changes)."""
+        """Stage the mark and refresh the dry run (the order changes).
+
+        Brief 85: the toggle stages in Pending like a checkbox disable;
+        settings and the TOML stay untouched until Apply. The fresh dry run
+        reads the staged membership, so Apply stays blocked until it lands.
+        """
         generated = mlox_sort.is_pinned_tail(
             name, self._gen_marks, self._gen_off)
-        self.app.settings.set_generated(name, not generated)
-        # Apply stays blocked until the fresh result lands: the shown order is
-        # stale the moment the mark changes.
+        persisted = mlox_sort.is_pinned_tail(
+            name, self.app.settings.generative_plugins(),
+            self.app.settings.generative_off())
+        self.app.pending_edits().stage_generated(name, not generated, persisted)
         self._apply_btn.set_sensitive(False)
         self._apply_btn.set_tooltip_text(
             "Refreshing the dry run after the mark change...")

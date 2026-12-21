@@ -193,9 +193,20 @@ def _rewrite(items, mapping):
 
 
 def apply(toml_path, decisions, list_name=None):
-    """decisions: [(field, old_value, new_value_or_None)]. None drops the entry."""
-    doc, _err = read_toml()
+    """decisions: [(field, old_value, new_value_or_None)]. None drops the entry.
+
+    Managed relocation entries (brief 85) are not owner disables: they are
+    excluded from the rewrite and set_removes preserves their markers, so an
+    Adapt decision never orphans them as owner entries.
+    """
+    from . import relocation
+    from .customizations import read_toml_text
+
+    text, _terr = read_toml_text()
+    doc, _err = read_toml(text)
     data, content, _groups, _flags = collect_removes(doc, list_name)
+    managed_low = {n.lower() for n in relocation.managed_names(text, list_name)}
+    content = [v for v in content if v.lower() not in managed_low]
     maps = {DATA_FIELD: {}, CONTENT_FIELD: {}}
     for field, old, new in decisions:
         maps.setdefault(field, {})[norm_key(old)] = new

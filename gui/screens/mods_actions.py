@@ -15,7 +15,7 @@ from gui.app_status import BUSY_MSG
 from gui.screens.mods_dialogs import MergeDialog
 from gui.screens.mods_dialogs import RebuildPromptDialog
 from gui.screens.mods_dialogs import TomlConflictDialog
-from gui.screens.mods_state import T_HEADER, TAB_KIND
+from gui.screens.mods_state import T_HEADER
 
 from momw_integrator import mlox_sort
 from momw_integrator import sandbox
@@ -66,30 +66,47 @@ class ModsActions:
                 can_enable and not busy,
                 busy_tip if busy else (None if can_enable else "Already active"),
             )
-            if key.endswith("plugins"):
+            if key == "base_plugins":
+                # Brief 85: Mark/Unmark only on base, non-locked plugin rows.
+                # Custom keeps the brief-84 sort-tail behavior, no relocation.
+                eligible = [r for r in rows if not self._row_locked(r)]
+                # Variant B (brief 85): a disable outranks a GENERATED mark.
+                # Mark rides enabled rows only; row["enabled"] already reflects
+                # the effective disable (disk + staged removeContent). Unmark
+                # stays available on any eligible row to clear a dormant mark.
+                active = [r for r in eligible if self._row_enabled(r)]
                 marks = self.app.settings.generative_plugins()
                 gen_off = self.app.settings.generative_off()
-                names = [r["name"] for r in rows]
+                names = [r["name"] for r in eligible]
                 gen = [
                     n for n in names
                     if mlox_sort.is_pinned_tail(n, marks, gen_off)
                 ]
                 gen_set = set(gen)
-                ungen = [n for n in names if n not in gen_set]
+                ungen = [r["name"] for r in active if r["name"] not in gen_set]
+                gsuffix = " (%d)" % len(eligible) if len(eligible) > 1 else ""
+                if not eligible:
+                    mark_tip = "Locked rows cannot be marked"
+                elif not active:
+                    mark_tip = "Disabled plugins cannot be marked generated"
+                elif not ungen:
+                    mark_tip = "Already marked generated"
+                else:
+                    mark_tip = None
                 menu.append(Gtk.SeparatorMenuItem())
                 item(
-                    "Mark as generated" + suffix,
+                    "Mark as generated" + gsuffix,
                     lambda: self.set_generated(key, ungen, True),
                     bool(ungen) and not busy,
-                    busy_tip if busy else (
-                        None if ungen else "Already marked generated"),
+                    busy_tip if busy else mark_tip,
                 )
                 item(
-                    "Unmark generated" + suffix,
+                    "Unmark generated" + gsuffix,
                     lambda: self.set_generated(key, gen, False),
                     bool(gen) and not busy,
                     busy_tip if busy else (
-                        None if gen else "Not marked generated"),
+                        "Locked rows cannot be marked" if not eligible
+                        else (None if gen else "Not marked generated")),
                 )
             if key == "base_paths":
                 inherited = [
@@ -457,19 +474,22 @@ class ModsActions:
         self._to_clipboard(value)
 
     def set_generated(self, key, names, generated):
-        """Persist GENERATED marks for plugin rows (brief 84).
+        """Stage GENERATED marks for base plugin rows (brief 85).
 
-        The State column carries Generated, so the toggled rows are repainted
-        in place through the same mechanism as a pending edit (selection and
-        scroll survive). The Sort result dialog refreshes its own dry run.
+        settings and the TOML stay untouched until Apply; the staged
+        membership drives the next dry run. The State column shows Pending
+        (Pending wins), repainted in place through the same mechanism as a
+        checkbox disable (selection and scroll survive).
         """
+        pending = self.app.pending_edits()
+        marks = self.app.settings.generative_plugins()
+        gen_off = self.app.settings.generative_off()
         for name in names:
-            self.app.settings.set_generated(name, generated)
-        self.patch_pending(TAB_KIND[key], names)
-        if generated:
-            self.app.say("Marked as generated: %d plugin(s)." % len(names))
-        else:
-            self.app.say("Unmarked generated: %d plugin(s)." % len(names))
+            persisted = mlox_sort.is_pinned_tail(name, marks, gen_off)
+            pending.stage_generated(name, generated, persisted)
+        self.patch_pending("generated", names)
+        self.refresh_pending()
+        self.app.say("Staged changes: %d" % pending.count())
 
     def sort(self, *_):
         if self.app.is_busy():
@@ -514,6 +534,9 @@ class ModsActions:
             # openmw.cfg may still be stale, so an unchanged TOML is not a reason
             # to skip the Rebuild offer.
             commit_toml(self.app.settings["customizations"], result.toml)
+            # Brief 85: the relocation bytes rode the staged membership, so
+            # the generated stage persists to settings and clears here too.
+            self.app.persist_generated_stage()
             self.app.reload_mods(quiet=True)
             self.app.say("Applied. Press Rebuild Config to regenerate openmw.cfg.")
             self.app.run_after_migration(self._prompt_rebuild)

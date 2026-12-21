@@ -118,6 +118,12 @@ the MOMW tools directory, and the MLOX/order directories.
   enter the page cache. Later launches are fast.
 - Rule fragments are pack-relative (`ModPatches/SomeMod/01 Core`), not absolute
   paths.
+- Comments starting with `# momw:` in momw-customizations.toml are service
+  markers: they delimit the regions the app regenerates (inserts, generated
+  relocation) and mark managed removeContent lines. Do not edit or remove
+  them; everything outside the marked regions is yours and is preserved
+  byte-for-byte. Older files with the previous marker style are upgraded
+  automatically on the first write.
 - Back up your own data. Settings, rules and customizations live outside the
   repository, so git does not cover them.
 

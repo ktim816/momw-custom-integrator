@@ -45,7 +45,8 @@ from gi.repository import GLib, Gtk, GtkSource, PangoCairo
 from gui.icons import gtk_settings  # noqa: E402
 from gui.widgets import dim, scheme_family, scrolled  # noqa: E402
 from momw_integrator import syntax_schemes as syn  # noqa: E402
-from momw_integrator.toml_writer import AUTO_MARKER, build_toml  # noqa: E402
+from momw_integrator import markers
+from momw_integrator.toml_writer import build_toml  # noqa: E402
 
 _INDENT_LABELS = (("2", "2 spaces"), ("4", "4 spaces"), ("8", "8 spaces"),
                   ("2tab", "2 tabs"), ("4tab", "4 tabs"), ("8tab", "8 tabs"))
@@ -231,16 +232,17 @@ class TomlPreview(TomlPreviewTags, TomlPreviewFold, Gtk.Box):
             list_name=self.result.list_name,
             indent=syn.INDENTS[self.indent_key],
             text=self.result.base_text,
+            relocate=self.result.relocate_names,
         )
 
     # ---- rendering ----
     def _generated_lines(self):
-        """Line indices the generation writes: the active pack's auto insert
-        section (up to the next pack's plain heading) plus the removal-array
-        items it adds. Structural, not diff-vs-base: an idempotent re-sort keeps
-        the marks. Scoped to the selected pack's span: the file holds one block
-        per pack, each with its own AUTO marker, and the first marker in the
-        file belongs to whichever pack sorts first, not the selected one."""
+        """Line indices the generation writes: the active pack's begin/end
+        regions (inserts, relocation) plus the managed removeContent items.
+        Structural, not diff-vs-base: an idempotent re-sort keeps the marks.
+        Scoped to the selected pack's span: the file holds one block per pack,
+        each with its own regions. result.toml is freshly generated, so the
+        markers are always the current grammar (markers.py)."""
         lines = self.result.toml.splitlines()
         marked = set()
         span = next(((lo, hi) for name, lo, hi in _pack_spans(lines)
@@ -248,10 +250,19 @@ class TomlPreview(TomlPreviewTags, TomlPreviewFold, Gtk.Box):
         if span is None:
             return marked
         lo, hi = span
-        start = next((i for i in range(lo, hi)
-                      if lines[i].strip() == AUTO_MARKER), None)
-        if start is not None:
-            marked.update(range(start, hi))
+        for begin, end in ((markers.BEGIN_INSERTS, markers.END_INSERTS),
+                           (markers.BEGIN_RELOCATION, markers.END_RELOCATION)):
+            b = next((i for i in range(lo, hi)
+                      if lines[i].strip() == begin), None)
+            if b is None:
+                continue
+            e = next((i for i in range(b + 1, hi)
+                      if lines[i].strip() == end), None)
+            if e is not None:
+                marked.update(range(b, e + 1))
+        for i in range(lo, hi):
+            if lines[i].strip().endswith(markers.ITEM_SUFFIXES):
+                marked.add(i)
         return marked
 
     def _render(self):

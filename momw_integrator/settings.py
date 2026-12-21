@@ -71,6 +71,8 @@ class Settings:
             "umo_remove_delete_from_disk": False,
             "use_beta_site": False,
             "custom_packs": [],
+            "generative_plugins": [],
+            "generative_off": [],
             "list_flags": {},
             "list_extra": {},
             "umo_flags": {},
@@ -129,6 +131,48 @@ class Settings:
             for item in bucket
             if not (isinstance(item, dict) and item.get("name") == name)
         ]
+        self.save()
+
+    # --- generated plugin marks (brief 84) ---
+    def generative_plugins(self):
+        """Manual GENERATED marks: exact names or * ? globs, case-insensitive."""
+        return [
+            m for m in self.data.get("generative_plugins", [])
+            if isinstance(m, str) and m.strip()
+        ]
+
+    def generative_off(self):
+        """Lowered exact names switched off the generated tail."""
+        return [
+            n for n in self.data.get("generative_off", [])
+            if isinstance(n, str) and n.strip()
+        ]
+
+    def set_generated(self, name, generated):
+        """Toggle one plugin's effective GENERATED state (off > manual > builtin).
+
+        generated -> off: the lowered exact name joins generative_off and any
+        equal manual mark is dropped. not generated -> on: the name leaves off;
+        a manual mark is added only when no built-in pattern or existing mark
+        already covers it.
+        """
+        from . import mlox_sort
+
+        low = name.lower()
+        off = self.data.setdefault("generative_off", [])
+        marks = self.data.setdefault("generative_plugins", [])
+        if not generated:
+            if low not in {o.lower() for o in off}:
+                off.append(low)
+            self.data["generative_plugins"] = [
+                m for m in marks if m.lower() != low
+            ]
+        else:
+            self.data["generative_off"] = [o for o in off if o.lower() != low]
+            covered = mlox_sort.builtin_generated(name) or mlox_sort.is_pinned_tail(
+                name, marks, ())
+            if not covered and low not in {m.lower() for m in marks}:
+                marks.append(name)
         self.save()
 
     # --- configurator ---

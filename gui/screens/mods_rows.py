@@ -4,6 +4,7 @@ import os
 from gui.widgets import short_path
 
 from momw_integrator import baseline as baseline_store
+from momw_integrator import mlox_sort
 from momw_integrator import umo_mods
 from momw_integrator.blacklist import prepare
 from momw_integrator.blacklist import state_pre
@@ -49,12 +50,19 @@ class ModsRows:
         """Recompute enable/state flags for a plugin row."""
         name = r["name"]
         homes = r["homes"]
+        # One membership source with the sort and the Sort result tag (brief 84):
+        # the owner's GENERATED overrides, read from the live settings object.
+        generated = mlox_sort.is_pinned_tail(
+            name, self.app.settings.generative_plugins(),
+            self.app.settings.generative_off())
         if r["custom"]:
             r["enabled"] = self.app.custom_enabled(False, name)
             r["blocked"] = not r["enabled"]
             r["orphan"] = index_ready and not homes
             if not r["enabled"]:
                 state = "Disabled"
+            elif generated:
+                state = "Generated"
             elif r["orphan"]:
                 state = "Not found on disk"
             else:
@@ -79,6 +87,8 @@ class ModsRows:
                 state = "Disabled"
             elif r["pairs"]:
                 state = "Replaced"
+            elif generated:
+                state = "Generated"
             elif r["orphan"]:
                 state = "Orphan"
             else:
@@ -329,6 +339,8 @@ class ModsRows:
             return C["bad"], C["row_bad"]
         if state == "Replaced":
             return C["info"], C["row_info"]
+        if state == "Generated":
+            return C["warn"], C["row_warn"]
         if state in ("Orphan", "Not found on disk"):
             return C["warn"], C["row_warn"]
         return None, None

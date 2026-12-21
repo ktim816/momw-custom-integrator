@@ -307,7 +307,7 @@ def _match_sets(base_plugins_list, base_content_raw, base_data_raw,
 
 
 def _plugin_sort_leg(rule_pack, base_plugins_list, custom_plugins_list,
-                     yml_index, mlox, order, report):
+                     yml_index, mlox, order, report, marks=(), off=()):
     """The external MLOX leg; a failed sort keeps the unsorted seed visible."""
     errors = []
     try:
@@ -315,6 +315,7 @@ def _plugin_sort_leg(rule_pack, base_plugins_list, custom_plugins_list,
             rule_pack, base_plugins_list, custom_plugins_list, yml_index,
             mlox=mlox, order=order,
             progress=lambda label: report(0.60, label),
+            marks=marks, off=off,
         )
     except (OSError, ValueError) as exc:
         # Keep a failed sort debuggable (owner 12-16): the dry-run still shows
@@ -323,7 +324,7 @@ def _plugin_sort_leg(rule_pack, base_plugins_list, custom_plugins_list,
         errors.append(str(exc))
         sorted_plugins = [
             p for p in mlox_sort.build_seed_input(
-                base_plugins_list, custom_plugins_list, yml_index)
+                base_plugins_list, custom_plugins_list, yml_index, marks, off)
             if mlox_sort.map_plugin_name(p) is not None
         ]
     return sorted_plugins, errors
@@ -360,15 +361,19 @@ def _group_data_inserts(sorted_data, custom_data_set, near_end_set, last_base,
 
 
 def _group_plugin_inserts(sorted_plugins, custom_plugins_set, base_content_lower,
-                          base_plugins_set, plugin_forced, replace_map):
+                          base_plugins_set, plugin_forced, replace_map,
+                          marks=(), off=()):
     """Anchor custom plugins; the owner's removeContent disables win.
 
-    Pinned configurator artifacts are never anchor candidates (brief 77):
-    an insert lands before the generated tail, never inside it.
+    Effective generated artifacts are never anchor candidates (brief 77,
+    overrides brief 84): an insert lands before the generated tail, never
+    inside it.
     """
     grouped = defaultdict(list)
     tail = []
-    walkable = [p for p in sorted_plugins if not mlox_sort.is_pinned_tail(p)]
+    walkable = [
+        p for p in sorted_plugins if not mlox_sort.is_pinned_tail(p, marks, off)
+    ]
     for plugin in sorted_plugins:
         # A custom mod sharing a base plugin's name is resolved by data=
         # priority, not a second content line; an insert here would duplicate
@@ -421,7 +426,8 @@ def _append_tail(grouped, tail, last_base, replace_map, lower=False):
 
 
 def _simulate_preview(base_data_raw, base_content_raw, grouped_data,
-                      grouped_plugins, last_base, last_plugin, replace_map):
+                      grouped_plugins, last_base, last_plugin, replace_map,
+                      marks=(), off=()):
     """Removed entries stay visible so MergeDialog can label them OFF."""
     sim_base_data = list(base_data_raw)
     sim_base_plugins = list(base_content_raw)
@@ -429,13 +435,15 @@ def _simulate_preview(base_data_raw, base_content_raw, grouped_data,
         sim_base_data, _sim_tail_grouped(grouped_data, last_base, sim_base_data)
     )
     sim_data, _ = apply_replacements(sim_data, replace_map)
-    # The tail-group retarget must not jump the pinned generated tail
-    # (brief 77): the preview keeps anchorless inserts before it, like the TOML.
+    # The tail-group retarget must not jump the generated tail (brief 77,
+    # overrides brief 84): the preview keeps anchorless inserts before it,
+    # like the TOML.
     sim_plugins, plugin_misses = apply_inserts_to_base(
         sim_base_plugins,
         _sim_tail_grouped(
             grouped_plugins, last_plugin,
-            [p for p in sim_base_plugins if not mlox_sort.is_pinned_tail(p)]),
+            [p for p in sim_base_plugins
+             if not mlox_sort.is_pinned_tail(p, marks, off)]),
     )
     # Same insert -> replace order as the data leg and the configurator.
     sim_plugins, _ = apply_replacements(sim_plugins, replace_map)
@@ -463,6 +471,10 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
      custom_plugins_set, custom_data_set) = _match_sets(
         base_plugins_list, base_content_raw, base_data_raw, replace_map,
         custom_plugins_list, custom_data_list)
+    # One per-run read of the owner's GENERATED overrides (brief 84); the same
+    # pair feeds the sort, the insert anchors and the preview.
+    gen_marks = settings.generative_plugins()
+    gen_off = settings.generative_off()
 
     report(0.40, "Parsing rules")
     # Measured 12-17 (expanded-vanilla: 1121 paths, 2844 yml entries): seed
@@ -497,7 +509,7 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     )
     sorted_plugins, errors = _plugin_sort_leg(
         rule_pack, base_plugins_list, custom_plugins_list, yml_index,
-        mlox, order, report)
+        mlox, order, report, gen_marks, gen_off)
     plugin_forced = {}
     data_forced = build_data_before_anchors(
         data_rules_blocks, custom_data_set, base_data_set
@@ -518,10 +530,11 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
                             non_unique=non_unique)
     first_base = head_anchor(base_data_list, base_data_set,
                              non_unique=non_unique)
-    # Pinned configurator artifacts are never the tail insert anchor
-    # (brief 77): anchorless inserts land before the generated tail.
+    # Effective generated artifacts are never the tail insert anchor
+    # (brief 77, overrides brief 84): anchorless inserts land before the tail.
     last_plugin = tail_anchor(
-        [p for p in base_plugins_list if not mlox_sort.is_pinned_tail(p)],
+        [p for p in base_plugins_list
+         if not mlox_sort.is_pinned_tail(p, gen_marks, gen_off)],
         base_plugins_set, lower=True)
 
     grouped_data, tail_data = _group_data_inserts(
@@ -530,7 +543,7 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         near_start_set, first_base, non_unique=non_unique)
     grouped_plugins, tail_plugins = _group_plugin_inserts(
         sorted_plugins, custom_plugins_set, base_content_lower,
-        base_plugins_set, plugin_forced, replace_map)
+        base_plugins_set, plugin_forced, replace_map, gen_marks, gen_off)
     _append_tail(grouped_data, tail_data, last_base, replace_map)
     _append_tail(grouped_plugins, tail_plugins, last_plugin, replace_map,
                  lower=True)
@@ -549,7 +562,7 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     report(0.93, "Simulating result")
     sim_data, sim_plugins, anchor_misses = _simulate_preview(
         base_data_raw, base_content_raw, grouped_data, grouped_plugins,
-        last_base, last_plugin, replace_map)
+        last_base, last_plugin, replace_map, gen_marks, gen_off)
     # Brief 65 (owner-confirmed narrowing): an absent insert anchor aborts the
     # configurator, so the prediction is a blocking error, not a warning.
     for target in dict.fromkeys(anchor_misses):

@@ -15,8 +15,9 @@ from gui.app_status import BUSY_MSG
 from gui.screens.mods_dialogs import MergeDialog
 from gui.screens.mods_dialogs import RebuildPromptDialog
 from gui.screens.mods_dialogs import TomlConflictDialog
-from gui.screens.mods_state import T_HEADER
+from gui.screens.mods_state import T_HEADER, TAB_KIND
 
+from momw_integrator import mlox_sort
 from momw_integrator import sandbox
 from momw_integrator import umo_mods
 from momw_integrator.toml_edit import commit_toml
@@ -65,6 +66,31 @@ class ModsActions:
                 can_enable and not busy,
                 busy_tip if busy else (None if can_enable else "Already active"),
             )
+            if key.endswith("plugins"):
+                marks = self.app.settings.generative_plugins()
+                gen_off = self.app.settings.generative_off()
+                names = [r["name"] for r in rows]
+                gen = [
+                    n for n in names
+                    if mlox_sort.is_pinned_tail(n, marks, gen_off)
+                ]
+                gen_set = set(gen)
+                ungen = [n for n in names if n not in gen_set]
+                menu.append(Gtk.SeparatorMenuItem())
+                item(
+                    "Mark as generated" + suffix,
+                    lambda: self.set_generated(key, ungen, True),
+                    bool(ungen) and not busy,
+                    busy_tip if busy else (
+                        None if ungen else "Already marked generated"),
+                )
+                item(
+                    "Unmark generated" + suffix,
+                    lambda: self.set_generated(key, gen, False),
+                    bool(gen) and not busy,
+                    busy_tip if busy else (
+                        None if gen else "Not marked generated"),
+                )
             if key == "base_paths":
                 inherited = [
                     x
@@ -429,6 +455,21 @@ class ModsActions:
             self.app.say("No location on disk is known for this entry.")
             return
         self._to_clipboard(value)
+
+    def set_generated(self, key, names, generated):
+        """Persist GENERATED marks for plugin rows (brief 84).
+
+        The State column carries Generated, so the toggled rows are repainted
+        in place through the same mechanism as a pending edit (selection and
+        scroll survive). The Sort result dialog refreshes its own dry run.
+        """
+        for name in names:
+            self.app.settings.set_generated(name, generated)
+        self.patch_pending(TAB_KIND[key], names)
+        if generated:
+            self.app.say("Marked as generated: %d plugin(s)." % len(names))
+        else:
+            self.app.say("Unmarked generated: %d plugin(s)." % len(names))
 
     def sort(self, *_):
         if self.app.is_busy():

@@ -159,6 +159,24 @@ def _empty(empty_cache=False):
     return {"entries": [], "by_dir": {}, "by_name": {}, "empty_cache": empty_cache}
 
 
+def changed_dirs(before, after):
+    """Dirs added, removed or changed between two by_dir maps (brief 86).
+
+    The Update custom mods invalidation diff: an entry changed when any
+    content-bearing field differs (date_updated, date_added, url,
+    download_info). A display-name change alone touches no disk content.
+    An empty `before` names every `after` dir as added: the caller cannot
+    target and falls back to the whole-cache reset.
+    """
+    fields = tuple(f for f in ENTRY_FIELDS if f not in ("name", "dir"))
+    out = set()
+    for folder in set(before) | set(after):
+        a, b = before.get(folder), after.get(folder)
+        if a is None or b is None or any(a.get(f) != b.get(f) for f in fields):
+            out.add(folder)
+    return out
+
+
 def child_map(entry):
     """{subfolder_path: file_name} from download_info, matched on disk by extract_to.
 

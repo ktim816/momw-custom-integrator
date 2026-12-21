@@ -41,10 +41,15 @@ class AppCustom:
         if not self._confirm_umo(pack, "Update"):
             self.say("Update cancelled.")
             return
+        # Freeze the index as umo knew it before the command (brief 86):
+        # Accept diffs against this snapshot and drops only the touched
+        # mods' scan entries. A cold/empty session cannot target and rides
+        # the whole-cache fallback.
+        before = dict((umo_mods.cached("custom") or {}).get("by_dir") or {})
         self._run_terminal(
             "Update custom mods",
             self.umo_command("install", pack),
-            self._after_custom_update,
+            lambda: self._after_custom_update(before=before),
             note="Runs umo install for the custom list, then scans custom/umo "
             "again and marks newly appeared mods as New.",
         )
@@ -233,12 +238,15 @@ class AppCustom:
                     + ", ".join(survived)
                 )
 
-    def _after_custom_update(self, full_walk=True):
+    def _after_custom_update(self, full_walk=True, before=None):
         """umo finished: rescan custom/ and rebuild the model.
 
-        Update drops the signature cache: umo install can rewrite files in
-        place without touching folder mtimes. Remove keeps it: only whole
-        folders disappear, and the incremental walk prunes them alone.
+        Update targets the signature cache (brief 86): the scan worker
+        re-queries the invalidated index, diffs it against the pre-command
+        snapshot and drops only the touched mods' entries. An absent/empty
+        snapshot cannot target and resets the whole cache. Remove keeps the
+        cache: only whole folders disappear, and the incremental walk prunes
+        them alone.
         """
         self.index_scope = "custom"
         self._packs_loaded = False
@@ -246,12 +254,35 @@ class AppCustom:
         self.invalidate_caches()
         cl = self.custom_lists
         if cl is not None and full_walk:
-            custom_scan.reset_cache(cl)
             # Update custom mods rewrote the modlist: the persisted index
             # lives exactly until now (owner 12-16). The Remove path
             # (full_walk=False) already re-queried fresh in its job.
             umo_mods.invalidate("custom")
+            self._custom_update_before = before if before is not None else {}
         self._run_custom_scan()
+
+    def _target_custom_invalidation(self, before):
+        """Drop only the scan entries umo touched (brief 86), scan-worker side.
+
+        Force re-query the index invalidated on Accept and diff by_dir against
+        the pre-command snapshot. An empty snapshot or a failed re-query cannot
+        target: fall back to the whole-cache reset instead of trusting a
+        partial diff. Untouched mods keep their fingerprint and ride the
+        depth-1 check in the walk; manual custom/ mods outside the index do too.
+        """
+        cl = self.custom_lists
+        if cl is None:
+            return
+        if not before:
+            custom_scan.reset_cache(cl)
+            return
+        try:
+            index = self.umo_query(self.tools.get("umo"), "custom", force=True)
+        except RuntimeError:
+            custom_scan.reset_cache(cl)
+            return
+        dirs = umo_mods.changed_dirs(before, index.get("by_dir") or {})
+        custom_scan.drop_entries(cl, {"custom/umo/" + d for d in dirs})
 
     def _offer_custom_update(self, outcome=None):
         """The walk found no custom mods: offer the umo update, not blank tabs."""

@@ -237,6 +237,14 @@ class AppMods:
                 # must reach the dialog, not stay in the log.
                 self._scan_q.put(("custom_error", str(exc)))
                 return
+            # Update custom mods invalidated the custom umo index; re-query it
+            # here, off the UI thread, so the model rebuild in _scan_drain reads
+            # fresh date stamps instead of a column of dashes. A warm session
+            # (auto scan, Remove) answers silently; only a cold index runs umo.
+            try:
+                self.umo_query(self.tools.get("umo"), "custom")
+            except RuntimeError:
+                pass
             self._scan_q.put(("custom", result))
 
         threading.Thread(target=work, daemon=True).start()

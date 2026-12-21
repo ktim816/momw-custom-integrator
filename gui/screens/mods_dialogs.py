@@ -13,8 +13,6 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import GLib, Gtk
 
 from gui.icons import decorate_dialog
-from gui.screens.mods_menu import path_at_event
-from gui.screens.mods_state import VANILLA_MASTERS
 from gui.screens.packs import source_name
 from gui.strike import StrikeCellRenderer
 from gui.toml_preview import TomlPreview
@@ -25,7 +23,6 @@ from gui.widgets import (
     dim,
     fixed_dialog,
     hbox,
-    menu_item,
     pack_dialog_body,
     scrolled,
     short_path,
@@ -514,21 +511,6 @@ class MergeDialog(Gtk.Dialog):
         self._start_name_resolution(
             getattr(self.app, "tools", None), self.app.current_list())
 
-    def _refresh(self, result):
-        """A generated-mark toggle re-ran the sort: rebuild, never overlay.
-
-        The marks change the order and the row count, so the fixed-order
-        in-place overlay (_repaint(True)) does not apply; the body is rebuilt
-        from the fresh result (brief 84).
-        """
-        self.result = result
-        area = self.get_content_area()
-        for child in area.get_children():
-            area.remove(child)
-            child.destroy()
-        self._build_content()
-        self.show_all()
-
     def _show_early_failure(self, area):
         """Early failure: no lists were read, nothing to show but the reason."""
         area.pack_start(
@@ -578,8 +560,6 @@ class MergeDialog(Gtk.Dialog):
             # Column 5 carries the GENERATED provenance tooltip (brief 84);
             # other rows leave it empty, so they show no tooltip.
             tree.set_tooltip_column(5)
-            if not is_path:
-                tree.connect("button-press-event", self._plugins_click)
             # Every column paints its own state band (StrikeCellRenderer), so
             # hover and the coloured selection cover the WHOLE row, as on step 3.
             ir = StrikeCellRenderer()
@@ -606,84 +586,6 @@ class MergeDialog(Gtk.Dialog):
             stores[title] = store
             nb.append_page(scrolled(tree), Gtk.Label(label=title))
         return trees, stores
-
-    def _plugins_click(self, tree, event):
-        """Right-click a Plugins row: toggle its GENERATED mark (brief 84)."""
-        if event.button != 3:
-            return False
-        found = path_at_event(tree, event)
-        if not found:
-            return False
-        path = found[0]
-        sel = tree.get_selection()
-        if not sel.path_is_selected(path):
-            sel.unselect_all()
-            sel.select_path(path)
-        model = tree.get_model()
-        it = model.get_iter(path)
-        # Rows number the sim list 1:1; a REPLACED Entry cell holds two lines,
-        # so the raw name comes from the result, not the display text.
-        n = int(model.get_value(it, 0)) - 1
-        if not 0 <= n < len(self.result.sim_plugins):
-            return False
-        name = self.result.sim_plugins[n]
-        # Brief 85: the mark menu rides base, non-locked rows only; a custom
-        # insert keeps the brief-84 sort-tail behavior with no relocation.
-        base_set = {b.lower() for b in self.result.base_plugins}
-        if name.lower() not in base_set or name.lower() in VANILLA_MASTERS:
-            return False
-        generated = mlox_sort.is_pinned_tail(
-            name, self._gen_marks, self._gen_off)
-        # Variant B (brief 85): a disable outranks a GENERATED mark. An OFF row
-        # (owner disable on disk or staged) cannot be marked; Unmark stays
-        # available to clear a dormant mark.
-        disabled = (
-            self._removed.plugin_hit(name)
-            or self.app.pending_edits()._staged_disable(name)
-        )
-        if generated:
-            label, tip, sensitive = (
-                "Unmark generated",
-                "Return this artifact to the normal MLOX sort",
-                True,
-            )
-        elif disabled:
-            label, tip, sensitive = (
-                "Mark as generated",
-                "Disabled plugins cannot be marked generated",
-                False,
-            )
-        else:
-            label, tip, sensitive = (
-                "Mark as generated",
-                "Pin this plugin to the generated tail, out of the MLOX sort",
-                True,
-            )
-        menu = Gtk.Menu()
-        menu.append(menu_item(
-            label, lambda *_: self._toggle_generated(name), tip=tip,
-            sensitive=sensitive))
-        menu.show_all()
-        menu.popup_at_pointer(event)
-        return True
-
-    def _toggle_generated(self, name):
-        """Stage the mark and refresh the dry run (the order changes).
-
-        Brief 85: the toggle stages in Pending like a checkbox disable;
-        settings and the TOML stay untouched until Apply. The fresh dry run
-        reads the staged membership, so Apply stays blocked until it lands.
-        """
-        generated = mlox_sort.is_pinned_tail(
-            name, self._gen_marks, self._gen_off)
-        persisted = mlox_sort.is_pinned_tail(
-            name, self.app.settings.generative_plugins(),
-            self.app.settings.generative_off())
-        self.app.pending_edits().stage_generated(name, not generated, persisted)
-        self._apply_btn.set_sensitive(False)
-        self._apply_btn.set_tooltip_text(
-            "Refreshing the dry run after the mark change...")
-        self.app.run_sort_async(self._refresh)
 
     def _display(self, value, is_path):
         """Entry name overlay: cached mod names replace raw folder components."""

@@ -316,11 +316,11 @@ def rewrite_refs(path, list_name, pairs):
 
 
 def commit_toml(path, new_text):
-    """Snapshot the live file byte-faithfully into the ring, then write.
+    """Snapshot the live file byte-faithfully into a .bak slot, then write.
 
     The snapshot copies raw bytes: an errors="replace" text read would
-    silently corrupt invalid UTF-8 (brief 71). The ring keeps the newest 5
-    under the app state dir (brief 87). The generated write is text.
+    silently corrupt invalid UTF-8 (brief 71). Five fixed slots live next to
+    the file (brief 87). The generated write is text.
     """
-    snapshots.capture("customizations", path)
+    snapshots.capture(path)
     atomic_write_text(Path(path), new_text)

@@ -67,6 +67,6 @@ def replace_data(path, old, new):
         lines[i] = indent + "data=" + _format_like(value, new) + newline
         changed += 1
     if changed:
-        capture("cfg", p)
+        capture(p)
         atomic_write_text(p, "".join(lines))
     return changed

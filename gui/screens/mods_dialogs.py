@@ -13,6 +13,7 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import GLib, Gtk
 
 from gui.icons import decorate_dialog
+from gui.screens.mods_menu import path_at_event
 from gui.screens.packs import source_name
 from gui.strike import StrikeCellRenderer
 from gui.toml_preview import TomlPreview
@@ -23,12 +24,13 @@ from gui.widgets import (
     dim,
     fixed_dialog,
     hbox,
+    menu_item,
     pack_dialog_body,
     scrolled,
     short_path,
     vbox,
 )
-from momw_integrator import umo_mods
+from momw_integrator import mlox_sort, umo_mods
 from momw_integrator.text import plural
 from momw_integrator.theme import C
 
@@ -417,19 +419,37 @@ class MergeDialog(Gtk.Dialog):
         self.set_default_size(820, 600)
         close = self.add_button("Close", Gtk.ResponseType.CLOSE)
         close.set_tooltip_text("Leave the file untouched - this was a dry run")
-        apply_btn = self.add_button("Apply changes", Gtk.ResponseType.OK)
-        apply_btn.get_style_context().add_class("suggested-action")
-        apply_btn.set_tooltip_text(
-            "Write the insert blocks to momw-customizations.toml, keeping a .bak copy first"
-        )
+        self._apply_btn = self.add_button("Apply changes", Gtk.ResponseType.OK)
+        self._apply_btn.get_style_context().add_class("suggested-action")
 
         area = self.get_content_area()
         area.set_spacing(10)
         area.set_border_width(14)
+        # Cache indexes for the Entry name overlay (owner 12-13): custom mods
+        # and the active pack. The dialog opens on the session cache — raw
+        # folder names are the loading state; a cold index resolves in a
+        # worker and repaints the rows in place (brief 01: no UI-thread query).
+        self._indexes = {
+            "custom": umo_mods.cached("custom") or {},
+            "pack": umo_mods.cached(app.current_list()) or {},
+        }
+        self._build_content()
+        decorate_dialog(self)
+        self.show_all()
+
+    def _build_content(self):
+        """(Re)build the result-dependent body; shared by init and mark refresh."""
+        area = self.get_content_area()
+        result = self.result
         if result.errors:
-            apply_btn.set_sensitive(False)
-            apply_btn.set_tooltip_text(
+            self._apply_btn.set_sensitive(False)
+            self._apply_btn.set_tooltip_text(
                 "Sort failed - nothing to apply; fix the problems and Sort again"
+            )
+        else:
+            self._apply_btn.set_sensitive(True)
+            self._apply_btn.set_tooltip_text(
+                "Write the insert blocks to momw-customizations.toml, keeping a .bak copy first"
             )
         if result.errors and not result.stats:
             self._show_early_failure(area)
@@ -462,20 +482,12 @@ class MergeDialog(Gtk.Dialog):
         area.pack_start(self._summary_note, False, False, 0)
 
         nb = Gtk.Notebook()
-        self._replaces = app.replace_map
+        self._replaces = self.app.replace_map
         off_d, off_p, self._removed, self._inserted = self._off_sources()
-
-        # Cache indexes for the Entry name overlay (owner 12-13): custom mods
-        # and the active pack. The dialog opens on the session cache — raw
-        # folder names are the loading state; a cold index resolves in a
-        # worker and repaints the rows in place (brief 01: no UI-thread query).
-        tools = getattr(app, "tools", None)
-        pack_name = app.current_list()
-        self._indexes = {
-            "custom": umo_mods.cached("custom") or {},
-            "pack": umo_mods.cached(pack_name) or {},
-        }
-
+        # One membership source for the GENERATED tag (brief 84): the same
+        # overrides the sort and the insert anchors read.
+        self._gen_marks = self.app.settings.generative_plugins()
+        self._gen_off = self.app.settings.generative_off()
         self._tabs = (
             ("Paths", result.sim_data, result.base_data_raw, off_d, True),
             ("Plugins", result.sim_plugins, result.base_plugins, off_p, False),
@@ -485,7 +497,7 @@ class MergeDialog(Gtk.Dialog):
         self._repaint(False)
 
         if not result.errors:
-            nb.append_page(TomlPreview(app, result), Gtk.Label(label="TOML"))
+            nb.append_page(TomlPreview(self.app, result), Gtk.Label(label="TOML"))
         problems = [("Error", m) for m in result.errors] + [
             ("Warning", m) for m in result.warnings
         ]
@@ -496,9 +508,23 @@ class MergeDialog(Gtk.Dialog):
             nb.set_current_page(nb.get_n_pages() - 1)
         area.pack_start(nb, True, True, 0)
         self.notebook = nb
-        decorate_dialog(self)
+        self._start_name_resolution(
+            getattr(self.app, "tools", None), self.app.current_list())
+
+    def _refresh(self, result):
+        """A generated-mark toggle re-ran the sort: rebuild, never overlay.
+
+        The marks change the order and the row count, so the fixed-order
+        in-place overlay (_repaint(True)) does not apply; the body is rebuilt
+        from the fresh result (brief 84).
+        """
+        self.result = result
+        area = self.get_content_area()
+        for child in area.get_children():
+            area.remove(child)
+            child.destroy()
+        self._build_content()
         self.show_all()
-        self._start_name_resolution(tools, pack_name)
 
     def _show_early_failure(self, area):
         """Early failure: no lists were read, nothing to show but the reason."""
@@ -514,8 +540,6 @@ class MergeDialog(Gtk.Dialog):
         nb.append_page(problems_page(self.result), Gtk.Label(label="Problems"))
         area.pack_start(nb, True, True, 0)
         self.notebook = nb
-        decorate_dialog(self)
-        self.show_all()
 
     def _off_sources(self):
         """OFF labeling sources: tracked custom lists plus the TOML second source."""
@@ -543,11 +567,16 @@ class MergeDialog(Gtk.Dialog):
         """Paths/Plugins tables: StrikeCellRenderer in every column, SINGLE row."""
         trees = {}
         stores = {}
-        for title, _sim, _base, _off, _is_path in tabs:
-            store = Gtk.ListStore(str, str, str, str, str)
+        for title, _sim, _base, _off, is_path in tabs:
+            store = Gtk.ListStore(str, str, str, str, str, str)
             tree = Gtk.TreeView(model=store)
             trees[title] = tree
             tree.get_selection().set_mode(Gtk.SelectionMode.SINGLE)
+            # Column 5 carries the GENERATED provenance tooltip (brief 84);
+            # other rows leave it empty, so they show no tooltip.
+            tree.set_tooltip_column(5)
+            if not is_path:
+                tree.connect("button-press-event", self._plugins_click)
             # Every column paints its own state band (StrikeCellRenderer), so
             # hover and the coloured selection cover the WHOLE row, as on step 3.
             ir = StrikeCellRenderer()
@@ -575,6 +604,53 @@ class MergeDialog(Gtk.Dialog):
             nb.append_page(scrolled(tree), Gtk.Label(label=title))
         return trees, stores
 
+    def _plugins_click(self, tree, event):
+        """Right-click a Plugins row: toggle its GENERATED mark (brief 84)."""
+        if event.button != 3:
+            return False
+        found = path_at_event(tree, event)
+        if not found:
+            return False
+        path = found[0]
+        sel = tree.get_selection()
+        if not sel.path_is_selected(path):
+            sel.unselect_all()
+            sel.select_path(path)
+        model = tree.get_model()
+        it = model.get_iter(path)
+        # Rows number the sim list 1:1; a REPLACED Entry cell holds two lines,
+        # so the raw name comes from the result, not the display text.
+        n = int(model.get_value(it, 0)) - 1
+        if not 0 <= n < len(self.result.sim_plugins):
+            return False
+        name = self.result.sim_plugins[n]
+        generated = mlox_sort.is_pinned_tail(
+            name, self._gen_marks, self._gen_off)
+        label = "Unmark generated" if generated else "Mark as generated"
+        tip = (
+            "Return this artifact to the normal MLOX sort"
+            if generated
+            else "Pin this plugin to the generated tail, out of the MLOX sort"
+        )
+        menu = Gtk.Menu()
+        menu.append(menu_item(
+            label, lambda *_: self._toggle_generated(name), tip=tip))
+        menu.show_all()
+        menu.popup_at_pointer(event)
+        return True
+
+    def _toggle_generated(self, name):
+        """Persist the mark and refresh the dry run (the order changes)."""
+        generated = mlox_sort.is_pinned_tail(
+            name, self._gen_marks, self._gen_off)
+        self.app.settings.set_generated(name, not generated)
+        # Apply stays blocked until the fresh result lands: the shown order is
+        # stale the moment the mark changes.
+        self._apply_btn.set_sensitive(False)
+        self._apply_btn.set_tooltip_text(
+            "Refreshing the dry run after the mark change...")
+        self.app.run_sort_async(self._refresh)
+
     def _display(self, value, is_path):
         """Entry name overlay: cached mod names replace raw folder components."""
         if not is_path:
@@ -601,7 +677,7 @@ class MergeDialog(Gtk.Dialog):
         return "/".join(umo_mods.display_parts(parts, 0, idx))
 
     def _rows_for(self, sim, base, off, is_path):
-        """Classify each sim entry: OFF / REPLACED / BASE / INSERT row."""
+        """Classify each sim entry: OFF / REPLACED / GENERATED / BASE / INSERT."""
         base_set = set(base)
         insert_bg = C["row_ok"]
         rows = []
@@ -610,6 +686,7 @@ class MergeDialog(Gtk.Dialog):
         for item in sim:
             n += 1
             shown = self._display(item, is_path)
+            tip = ""
             if is_path:
                 rel = (
                     os.path.relpath(item, self.app.root_dir)
@@ -645,13 +722,25 @@ class MergeDialog(Gtk.Dialog):
                 tag, fg, bg = "OFF", C["bad"], C["row_bad"]
                 entry = shown
                 off_total += 1
+            elif not is_path and mlox_sort.is_pinned_tail(
+                    item, self._gen_marks, self._gen_off):
+                # GENERATED overrides BASE/INSERT; OFF/REPLACED above still win.
+                tag, fg, bg = "GENERATED", C["warn"], C["row_warn"]
+                entry = shown
+                source = mlox_sort.generated_source(
+                    item, self._gen_marks, self._gen_off)
+                tip = (
+                    "Generated artifact: manual mark"
+                    if source == "manual"
+                    else "Generated artifact: built-in default"
+                )
             elif item in base_set:
                 tag, fg, bg = "BASE", None, None
                 entry = shown
             else:
                 tag, fg, bg = "INSERT", C["ok"], insert_bg
                 entry = shown
-            rows.append([str(n), tag, entry, fg, bg])
+            rows.append([str(n), tag, entry, fg, bg, tip])
         return rows, off_total, replaced_total
 
     def _repaint(self, update):
@@ -697,6 +786,9 @@ class MergeDialog(Gtk.Dialog):
     def _start_name_resolution(self, tools, pack_name):
         """Cold indexes resolve off the UI thread (brief 01); the observer leg
         (app.umo_query) carries the request note on the statusbar/header."""
+        if getattr(self, "_names_started", False):
+            return
+        self._names_started = True
         self._alive = True
         self.connect("destroy", lambda *_: setattr(self, "_alive", False))
         binary = tools.get("umo") if tools else None

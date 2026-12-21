@@ -15,6 +15,10 @@ the category. Presentation mirrors the display tree's visible folder chain; the
 compact fallback drops transparent leaves and repeated wrappers.
 Each row also carries its (kind, action) identity, so a single staged change can
 be forgotten without touching the others or the files on disk.
+
+The generated kind (brief 85) is the exception to the disable arithmetic: add
+marks a base plugin GENERATED, drop unmarks it, and the row reads Active <->
+Generated. stage_generated owns it; set_many never sees it.
 """
 
 import json
@@ -28,21 +32,25 @@ PENDING_FILE = APP_STATE_DIR / "pending.json"  # legacy single slot, migrated on
 from .display_tree import TRANSPARENT
 from .text import norm_key, normalize_path_part
 
-KINDS = ("remove_data", "remove_content", "custom_paths", "custom_plugins")
+KINDS = ("remove_data", "remove_content", "custom_paths", "custom_plugins",
+         "generated")
 PREFIX_KINDS = ("remove_data",)
 PATH_KINDS = ("remove_data", "custom_paths")
 ACTIONS = ("add", "drop")
+# Exact-name kinds: case-variant files are distinct content files on disk.
+EXACT_KINDS = ("custom_plugins", "generated")
 
 
 def _key(kind, value):
     """Matching key for a staged value.
 
-    custom_plugins are exact file names: on a case-sensitive filesystem two
-    casings are distinct content files and must stage independently (the disk
-    off-set is already exact). Every other kind keeps the normalized key so
-    removeData path coverage and case/separator variants still match.
+    custom_plugins and generated are exact file names: on a case-sensitive
+    filesystem two casings are distinct content files and must stage
+    independently (the disk off-set is already exact). Every other kind keeps
+    the normalized key so removeData path coverage and case/separator variants
+    still match.
     """
-    return value if kind == "custom_plugins" else norm_key(value)
+    return value if kind in EXACT_KINDS else norm_key(value)
 
 
 def _compact(parts):
@@ -214,11 +222,43 @@ class PendingEdits:
                     drop[:] = [x for x in drop if _key(kind, x) != gtk]
                 if not targets:
                     add.append(value)
+        if kind == "remove_content" and not enable:
+            # Owner decision (brief 85, variant B): a disable outranks a
+            # GENERATED mark. Staging a disable silently cancels the staged
+            # mark of the same plugin, so the two never coexist in Pending.
+            keys = {norm_key(v) for v in values}
+            gen_add = self.edits["generated"]["add"]
+            gen_add[:] = [x for x in gen_add if norm_key(x) not in keys]
         if persist:
             self.flush()
 
     def set_state(self, kind, value, enable, disabled_now):
         self.set_many(kind, [value], enable, disabled_now)
+
+    def stage_generated(self, name, generated, persisted):
+        """Stage a GENERATED membership toggle (brief 85): add = mark,
+        drop = unmark. A toggle back to the persisted membership cancels the
+        stage, so the net edit is what Apply persists. settings and the TOML
+        stay untouched until then.
+        """
+        add, drop = self.edits["generated"]["add"], self.edits["generated"]["drop"]
+        key = _key("generated", name)
+        add[:] = [x for x in add if _key("generated", x) != key]
+        drop[:] = [x for x in drop if _key("generated", x) != key]
+        if generated != persisted:
+            if generated and self._staged_disable(name):
+                # A staged disable outranks the mark (variant B): refuse the
+                # mark rather than let the two coexist. The UI blocks this
+                # with a tooltip; this is the data-level safety net.
+                self.flush()
+                return
+            (add if generated else drop).append(name)
+        self.flush()
+
+    def _staged_disable(self, name):
+        """True when a remove_content disable is staged for this plugin."""
+        nk = norm_key(name)
+        return any(norm_key(v) == nk for v in self.edits["remove_content"]["add"])
 
     def drop_entries(self, items):
         """Forget specific staged edits. items: [(kind, action, value)].
@@ -262,9 +302,16 @@ class PendingEdits:
         out = []
         for kind, action, value in self.entries():
             label = "Path" if kind in PATH_KINDS else "Plugin"
-            before, after = (
-                ("Enabled", "Disabled") if action == "add" else ("Disabled", "Enabled")
-            )
+            if kind == "generated":
+                before, after = (
+                    ("Active", "Generated") if action == "add"
+                    else ("Generated", "Active")
+                )
+            else:
+                before, after = (
+                    ("Enabled", "Disabled") if action == "add"
+                    else ("Disabled", "Enabled")
+                )
             target = resolve(kind, value) if kind in PATH_KINDS and resolve else None
             if not target:
                 if kind == "custom_paths":

@@ -16,12 +16,13 @@ import os
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from . import discovery, model, mlox_sort, momw_api, rule_paths, run_log
+from . import discovery, model, mlox_sort, momw_api, relocation, rule_paths, run_log
 from .anchors import get_anchor, non_unique_paths
 from .config import OPENMW_CFG_PATH
 from .custom_scan import scan_incremental
 from .customizations import (
     apply_replacements,
+    collect_removes,
     customizations,
     load_replace_map,
     read_toml,
@@ -33,6 +34,7 @@ from .mlox_rules import (
     parse_data_path_order_blocks,
 )
 from .openmw_cfg import read_cfg
+from .pending import PendingEdits
 from .seed_yaml import parse_data_rules_yaml, parse_plugin_order_yml, plugin_index
 from .settings import Settings
 from .simulation import apply_inserts_to_base
@@ -67,6 +69,13 @@ class SortResult:
     # snapshot and Apply compares live disk against it before commit_toml,
     # so an external edit between run and Apply is refused, never overwritten.
     base_text: str = ""
+    # Brief 85: the ordered effective generated relocation set and the
+    # effective GENERATED overrides (settings + staged marks) the run read.
+    # The TOML preview regenerates with the same relocation set; the dialog
+    # tags and the mark menu read the same membership.
+    relocate_names: list = field(default_factory=list)
+    gen_marks: list = field(default_factory=list)
+    gen_off: list = field(default_factory=list)
 
 
 def active_pack(cfg_data, settings=None, doc=None):
@@ -427,8 +436,15 @@ def _append_tail(grouped, tail, last_base, replace_map, lower=False):
 
 def _simulate_preview(base_data_raw, base_content_raw, grouped_data,
                       grouped_plugins, last_base, last_plugin, replace_map,
-                      marks=(), off=()):
-    """Removed entries stay visible so MergeDialog can label them OFF."""
+                      marks=(), off=(), relo_names=()):
+    """Removed entries stay visible so MergeDialog can label them OFF.
+
+    Brief 85: managed relocation mirrors the configurator's removals->appends
+    on the plugin leg. Inserts and replacements apply first (a relocated name
+    is still a valid insert anchor), then the managed rows leave their base
+    position and ride the absolute tail in base relative order, tagged
+    GENERATED, never OFF. Owner disables keep their in-place OFF rows.
+    """
     sim_base_data = list(base_data_raw)
     sim_base_plugins = list(base_content_raw)
     sim_data, data_misses = apply_inserts_to_base(
@@ -447,6 +463,12 @@ def _simulate_preview(base_data_raw, base_content_raw, grouped_data,
     )
     # Same insert -> replace order as the data leg and the configurator.
     sim_plugins, _ = apply_replacements(sim_plugins, replace_map)
+    if relo_names:
+        low = [n.lower() for n in relo_names]
+        sim_plugins = [
+            p for p in sim_plugins if not any(m in p.lower() for m in low)
+        ]
+        sim_plugins.extend(relo_names)
     return sim_data, sim_plugins, data_misses + plugin_misses
 
 
@@ -471,10 +493,24 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
      custom_plugins_set, custom_data_set) = _match_sets(
         base_plugins_list, base_content_raw, base_data_raw, replace_map,
         custom_plugins_list, custom_data_list)
-    # One per-run read of the owner's GENERATED overrides (brief 84); the same
-    # pair feeds the sort, the insert anchors and the preview.
-    gen_marks = settings.generative_plugins()
-    gen_off = settings.generative_off()
+    # Same override as collect_lists: name the SELECTED pack, not the cfg
+    # pack's, when they disagree.
+    pack_name = target_list(settings) or active_pack(cfg_data, settings, doc)[0]
+    # Brief 85: staged GENERATED marks drive the dry run (Pending wins); the
+    # other staged kinds still do not sort (owner). One per-run read of the
+    # effective overrides feeds the sort, the insert anchors and the preview.
+    pending = PendingEdits(pack_name or rule_pack)
+    gen_marks, gen_off = relocation.effective_marks_off(settings, pending)
+    # Owner disables exclude managed relocation names; a disabled plugin is
+    # never relocated -- its disable wins over the generated tail.
+    _rd, rc_disk, _rg, _rf = collect_removes(doc, pack_name)
+    managed_low = {
+        n.lower() for n in relocation.managed_names(toml_text, pack_name)
+    }
+    owner_rc = [n for n in rc_disk if n.lower() not in managed_low]
+    owner_disabled = pending.effective("remove_content", owner_rc)
+    relo_names = relocation.relocation_names(
+        base_content_raw, gen_marks, gen_off, owner_disabled)
 
     report(0.40, "Parsing rules")
     # Measured 12-17 (expanded-vanilla: 1121 paths, 2844 yml entries): seed
@@ -517,10 +553,6 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
 
     report(0.70, "Grouping insert blocks")
 
-    # Same override as collect_lists: name the SELECTED pack, not the cfg
-    # pack's, when they disagree.
-    pack_name = target_list(settings) or active_pack(cfg_data, settings, doc)[0]
-
     # Tail anchors come from the base order as it stands in openmw.cfg. Taking
     # them from sorted_* would pick a relocated entry that sits mid-file in the
     # real config. Uniqueness is one precomputed pass per run (brief 67), shared
@@ -555,14 +587,26 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         raise ValueError(
             "No pack selected: cannot write customizations without a list name"
         )
+    # Brief 85: upstream removeContent matches by substring, so a managed name
+    # contained in another content line would delete that line too. A wider
+    # hit is a blocking error: Apply stays disabled until it is resolved.
+    content_lines = list(base_content_raw) + [
+        n for items in grouped_plugins.values() for n in items
+    ]
+    for name, other in relocation.wider_hits(relo_names, content_lines):
+        errors.append(
+            "Relocation removeContent %r would also remove %r (substring "
+            "match); unmark it or rename the colliding plugin" % (name, other)
+        )
     toml = build_toml(grouped_data, grouped_plugins,
                       list_name=pack_name,
-                      text=toml_text if text_err is None else None)
+                      text=toml_text if text_err is None else None,
+                      relocate=relo_names)
 
     report(0.93, "Simulating result")
     sim_data, sim_plugins, anchor_misses = _simulate_preview(
         base_data_raw, base_content_raw, grouped_data, grouped_plugins,
-        last_base, last_plugin, replace_map, gen_marks, gen_off)
+        last_base, last_plugin, replace_map, gen_marks, gen_off, relo_names)
     # Brief 65 (owner-confirmed narrowing): an absent insert anchor aborts the
     # configurator, so the prediction is a blocking error, not a warning.
     for target in dict.fromkeys(anchor_misses):
@@ -603,6 +647,9 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
         errors=errors,
         list_name=pack_name,
         base_text=toml_text,
+        relocate_names=relo_names,
+        gen_marks=gen_marks,
+        gen_off=gen_off,
     )
 
 

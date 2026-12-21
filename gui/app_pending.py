@@ -1,6 +1,9 @@
 """App pending mixin: staged edits, follow blocks and commit/reject."""
+from pathlib import Path
+
 from gui.app_status import BUSY_MSG
 from momw_integrator import pending_rules
+from momw_integrator import relocation
 from momw_integrator import replacements
 from momw_integrator.text import plural
 from momw_integrator.pending import PendingEdits
@@ -173,9 +176,25 @@ class AppPending:
         off_plugins = pending.effective("custom_plugins", m["disk_off_plugins"])
         toml_path = self.settings["customizations"]
         cl = self.custom_lists
+        # Brief 85: the relocation emitter syncs the whole effective generated
+        # set (staged marks included); a wider substring hit blocks the write.
+        marks, off = relocation.effective_marks_off(self.settings, pending)
+        relo = relocation.relocation_names(
+            m["base_content"], marks, off, content)
+        gen_staged = bool(pending.edits["generated"]["add"]
+                          or pending.edits["generated"]["drop"])
+        hits = relocation.wider_hits(
+            relo, self._relocation_content(m, toml_path))
+        if hits:
+            name, other = hits[0]
+            self.say(
+                "Cannot apply: relocation removeContent %r would also remove "
+                "%r (substring match)." % (name, other))
+            return
 
         def work():
-            set_removes(toml_path, data, content, m["name"])
+            set_removes(toml_path, data, content, m["name"], relocate=relo)
+            self.persist_generated_stage()
             cl.set_active_pack(m["name"])
             cl.off[True] = set(off_paths)
             cl.off[False] = set(off_plugins)
@@ -185,10 +204,44 @@ class AppPending:
 
         def done(n):
             self.invalidate_caches()
+            if gen_staged:
+                from momw_integrator import freshness
+
+                freshness.tracker().reopen(m["name"])
             self.reload_mods(quiet=True)
             self.say("Applied " + plural(n, "change") + ".")
 
         self.run_task("Applying staged changes", work, done)
+
+    def persist_generated_stage(self):
+        """Apply staged GENERATED toggles to settings and clear the stage.
+
+        Both Apply paths call this after the TOML write: the relocation bytes
+        were generated from the staged membership, so settings must land on
+        the same effective set (brief 85).
+        """
+        pending = self.pending_edits()
+        block = pending.edits["generated"]
+        for name in block["add"]:
+            self.settings.set_generated(name, True)
+        for name in block["drop"]:
+            self.settings.set_generated(name, False)
+        block["add"] = []
+        block["drop"] = []
+        pending.flush()
+
+    def _relocation_content(self, m, toml_path):
+        """Content lines present when removals run: base plus insert plugins."""
+        from momw_integrator import preflight
+        from momw_integrator.customizations import read_toml
+
+        p = Path(toml_path)
+        text = p.read_text("utf-8") if p.is_file() else ""
+        doc, _err = read_toml(text)
+        inserts = preflight.content_inserts(doc, m["name"])
+        return list(m["base_content"]) + [
+            n for items in inserts.values() for n in items
+        ]
 
     def reject_pending(self):
         pending = self.pending_edits()

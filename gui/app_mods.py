@@ -9,12 +9,14 @@ from momw_integrator import custom_scan
 from momw_integrator import discovery
 from momw_integrator import model
 from momw_integrator import pack_store
+from momw_integrator import relocation
 from momw_integrator import replacements
 from momw_integrator.blacklist import scan_plugin_homes
 from momw_integrator.custom_scan import scan_incremental
 from momw_integrator.customizations import collect_removes
 from momw_integrator.customizations import load_replace_map
 from momw_integrator.customizations import read_toml
+from momw_integrator.customizations import read_toml_text
 from momw_integrator.openmw_cfg import read_cfg
 
 
@@ -52,8 +54,17 @@ class AppMods:
             try:
                 cfg_data, cfg_content = read_cfg(cfg_path)
                 GLib.idle_add(self._set_progress, 0.45, "Reading customizations")
-                doc, err = read_toml()
+                text, _terr = read_toml_text()
+                doc, err = read_toml(text)
                 rd, rc, _rg, _rf = collect_removes(doc, pack)
+                # Brief 85: managed relocation entries are not owner disables.
+                # Filter them here so every model consumer (OFF tags, counts,
+                # plugin_follow, rule_coverage, pending.effective) sees the
+                # owner set alone.
+                managed_low = {
+                    n.lower() for n in relocation.managed_names(text, pack)
+                }
+                rc = [n for n in rc if n.lower() not in managed_low]
                 replaces = load_replace_map(pack)
                 pairs = replacements.pairs_from_doc(doc, pack)
                 _root, _snap, base_paths, _bc = model.base_paths_for(

@@ -2,11 +2,9 @@
 
 import re
 
+from . import markers
 from .config import TOML_PATH
 from .toml_edit import toml_str
-
-AUTO_MARKER = "# --- AUTO-GENERATED INSERTS ---"
-UNRESOLVED_MARKER = "# --- UNRESOLVED INSERTS (MANUAL REVIEW REQUIRED) ---"
 
 
 def format_insert_block(items, kind, target):
@@ -43,14 +41,25 @@ def _blocks(text):
     return out
 
 
-def _strip_chunk(chunk):
+def _strip_insert_tables(chunk):
     # Line-anchored lookahead: a "[[" inside a quoted path must not end the
     # strip mid-body; \Z, not $, so re.M does not stop at every line end.
-    chunk = re.sub(r"\[\[Customizations\.insert\]\][\s\S]*?(?=^\[\[|\Z)", "",
-                   chunk, flags=re.M)
-    chunk = re.sub(re.escape(AUTO_MARKER) + r"[\s\S]*?\Z", "", chunk)
-    chunk = re.sub(re.escape(UNRESOLVED_MARKER) + r"[\s\S]*?\Z", "", chunk)
-    return chunk.rstrip() + "\n"
+    # A momw marker line also stops the strip: owner content after an end
+    # marker must survive the regeneration (owner 12-21, start/end regions).
+    return re.sub(
+        r"\[\[Customizations\.insert\]\][\s\S]*?(?=^\[\[|^# momw:|\Z)",
+        "", chunk, flags=re.M)
+
+
+def _inserts_section(grouped_data, grouped_plugins):
+    """The app-owned insert region, begin/end markers included."""
+    blocks = [format_insert_block(items, kind, anchor)
+              for (kind, anchor), items in grouped_data.items()]
+    blocks += [format_insert_block(items, kind, anchor)
+               for (kind, anchor), items in grouped_plugins.items()]
+    # Owner 12-13: a blank line separates every insert block from the next.
+    body = "".join("\n" + b.rstrip("\n") + "\n" for b in blocks)
+    return markers.BEGIN_INSERTS + "\n" + body + markers.END_INSERTS + "\n"
 
 
 def _find_span(blocks, list_name):
@@ -110,12 +119,16 @@ def _normalize_whitespace(text, indent):
 
 def build_toml(
     grouped_data, grouped_plugins,
-    *, list_name, indent="  ", text=None
+    *, list_name, indent="  ", text=None, relocate=None
 ):
     """Rewrite one pack's insert section; every other pack's text is untouched.
 
     removeData/removeContent are the owner's disables: the generator never
-    writes them and never re-inserts what they name (owner 12-16).
+    writes them and never re-inserts what they name (owner 12-16). Brief 85
+    narrows this for MANAGED relocation entries: relocate, when given, is the
+    ordered effective generated set the relocation emitter syncs into managed
+    removeContent entries plus one appendBlock; None preserves whatever
+    managed entries the text already carries.
 
     list_name is mandatory: an unnamed write used to guess the first block.
     indent is the whitespace of every multi-line array item in the WHOLE file
@@ -128,6 +141,8 @@ def build_toml(
     text, when given, is the caller's already-read raw TOML (one read per run,
     brief 09); without it the file is read here.
     """
+    from . import relocation
+
     if not list_name:
         raise ValueError("build_toml needs a pack name; refusing to guess a block")
     if text is None:
@@ -139,31 +154,38 @@ def build_toml(
 
     blocks = _blocks(text)
     span = _find_span(blocks, list_name)
+    section = _inserts_section(grouped_data, grouped_plugins)
 
     if span is None:
         prefix = text.rstrip() + "\n\n" if text.strip() else ""
         text = prefix
         start = end = len(prefix)
-        chunk = '[[Customizations]]\nlistName = "%s"\n' % list_name
+        chunk = '[[Customizations]]\nlistName = "%s"\n\n' % list_name + section
     else:
         _name, start, end = span
-        chunk = _strip_chunk(text[start:end])
-
-    chunk = chunk.rstrip() + "\n\n" + AUTO_MARKER + "\n"
-    blocks = [format_insert_block(items, kind, anchor)
-              for (kind, anchor), items in grouped_data.items()]
-    blocks += [format_insert_block(items, kind, anchor)
-               for (kind, anchor), items in grouped_plugins.items()]
-    # Owner 12-13: a blank line separates every insert block from the next and
-    # the insert section from the following pack heading - blocks must not run
-    # together ("слиплись").
-    for block in blocks:
-        chunk += "\n" + block.rstrip("\n") + "\n"
-    chunk = chunk.rstrip() + "\n\n"
+        chunk = _strip_insert_tables(text[start:end])
+        rspan = markers.region_span(
+            chunk, markers.BEGIN_INSERTS, markers.END_INSERTS)
+        if rspan is not None:
+            # Replace strictly between the markers: owner content after the
+            # end marker survives, and the section keeps its position.
+            chunk = chunk[:rspan[0]] + section + chunk[rspan[1]:]
+        else:
+            # Legacy single marker: everything after it was app-owned to the
+            # end of the span. Upgrade to the pair on this write.
+            chunk = re.sub(
+                re.escape(markers.LEGACY_INSERTS) + r"[\s\S]*?\Z", "", chunk)
+            chunk = re.sub(
+                re.escape(markers.LEGACY_UNRESOLVED) + r"[\s\S]*?\Z", "", chunk)
+            chunk = chunk.rstrip() + "\n\n" + section
     # Owner 12-13: also separate the PREVIOUS pack's last insert block from this
     # pack's heading. That boundary lives in the preserved prefix text[:start],
     # which the active-span rewrite otherwise leaves stuck ("слиплись").
     head = text[:start]
     if head.strip():
         head = head.rstrip() + "\n\n"
-    return _normalize_whitespace(head + chunk + text[end:], indent)
+    merged = head + chunk + text[end:]
+    names = (relocation.managed_names(merged, list_name)
+             if relocate is None else list(relocate))
+    merged = relocation.sync(merged, list_name, names)
+    return _normalize_whitespace(merged, indent)

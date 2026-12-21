@@ -61,6 +61,15 @@ class Removed:
         target = _norm(name).casefold()
         return bool(target) and target in self.plugins
 
+    def without_plugins(self, names):
+        """A copy with these plugin names lifted out of the disabled set.
+
+        Managed relocation entries (brief 85) are not owner disables: the
+        OFF labeling subtracts them while the data set stays untouched.
+        """
+        drop = {_norm(n).casefold() for n in names}
+        return Removed(self.data, self.plugins - drop)
+
 
 def read_removed(toml_path, list_name=None, doc=None):
     """Removed sets from one pack's block; empty when it cannot be read.

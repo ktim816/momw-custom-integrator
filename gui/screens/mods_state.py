@@ -60,9 +60,14 @@ KIND_TAB = {
     "remove_content": "base_plugins",
     "custom_paths": "custom_paths",
     "custom_plugins": "custom_plugins",
+    "generated": "base_plugins",
 }
 
-TAB_KIND = {tab: kind for kind, tab in KIND_TAB.items()}
+# The disable kind of each tab; the generated stage (brief 85) shares the
+# base_plugins tab but is not a disable, so it stays out of this reverse map.
+TAB_KIND = {
+    tab: kind for kind, tab in KIND_TAB.items() if kind != "generated"
+}
 
 TABS = (
     ("base_plugins", "Base Plugins"),
@@ -102,7 +107,15 @@ class ModsState:
         kind = TAB_KIND.get(tab)
         if not kind:
             return set()
-        return self.app.pending_edits().staged_keys(kind)
+        pending = self.app.pending_edits()
+        keys = pending.staged_keys(kind)
+        if tab == "base_plugins":
+            # Generated stages (brief 85) paint the same rows Pending; their
+            # exact names normalize to the base-plugin row key.
+            keys = keys | {
+                norm_key(v) for v in pending.staged_keys("generated")
+            }
+        return keys
 
     @staticmethod
     def _node_pending(node, staged, custom):

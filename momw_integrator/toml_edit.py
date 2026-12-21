@@ -62,7 +62,7 @@ def write_array(text, key, values):
     return body + "\n\n" + text
 
 
-def set_removes(path, remove_data, remove_content, list_name):
+def set_removes(path, remove_data, remove_content, list_name, relocate=None):
     """Rewrite removeData / removeContent in one pack's span only.
 
     list_name is mandatory: the matching [[Customizations]] span is edited, or
@@ -73,15 +73,28 @@ def set_removes(path, remove_data, remove_content, list_name):
     Brief 66: the result is normalized with the PERSISTED indent select, the
     same file-wide whitespace policy build_toml applies, so direct writes and
     the preview stop diverging on indent.
+
+    Brief 85: managed relocation entries are not owner disables. The passed
+    remove_content is the owner set; existing managed names are filtered out
+    of it and re-emitted by the relocation emitter. relocate, when given, is
+    the ordered effective generated set to sync; None preserves the managed
+    entries already in the file.
     """
+    from . import relocation
     from .toml_writer import _blocks, _find_span, _normalize_whitespace
 
     if not list_name:
         raise ValueError("set_removes needs a pack name; refusing to guess a block")
     p = Path(path)
     text = p.read_text("utf-8", errors="replace") if p.is_file() else ""
+    managed = relocation.managed_names(text, list_name)
+    names = managed if relocate is None else list(relocate)
+    managed_low = {m.lower() for m in managed} | {n.lower() for n in names}
     data = sorted(set(remove_data), key=str.lower)
-    content = sorted(set(remove_content), key=str.lower)
+    content = sorted(
+        {v for v in remove_content if v.lower() not in managed_low},
+        key=str.lower,
+    )
 
     blocks = _blocks(text)
     span = _find_span(blocks, list_name)
@@ -97,6 +110,7 @@ def set_removes(path, remove_data, remove_content, list_name):
         chunk = write_array(chunk, "removeData", data)
         chunk = write_array(chunk, "removeContent", content)
         text = prefix + chunk
+    text = relocation.sync(text, list_name, names)
     indent = INDENTS[Settings().toml_preview()["indent"]]
     text = _normalize_whitespace(text, indent)
     commit_toml(path, text)
@@ -270,9 +284,17 @@ def rewrite_refs(path, list_name, pairs):
     new_chunk = "".join(out)
 
     rd, rc, _rg, _rf = customizations.collect_removes(doc, list_name)
+    # Managed relocation entries (brief 85) keep their exact plugin names and
+    # their marker: a point replacement never remaps them, and write_array
+    # would drop the marker, so the emitter re-syncs them after the rewrite.
+    from . import relocation
+
+    managed = relocation.managed_names(text, list_name)
+    managed_low = {m.lower() for m in managed}
+    rc_owner = [v for v in rc if v.lower() not in managed_low]
     new_rd = [map_token(v) for v in rd]
-    new_rc = [map_token(v) for v in rc]
-    removes_changed = new_rd != rd or new_rc != rc
+    new_rc = [map_token(v) for v in rc_owner]
+    removes_changed = new_rd != rd or new_rc != rc_owner
     if removes_changed:
         new_chunk = write_array(
             new_chunk, "removeData", sorted(set(new_rd), key=str.lower)
@@ -280,6 +302,7 @@ def rewrite_refs(path, list_name, pairs):
         new_chunk = write_array(
             new_chunk, "removeContent", sorted(set(new_rc), key=str.lower)
         )
+        new_chunk = relocation.sync(new_chunk, list_name, managed)
     if not changed:
         return 0
     text = text[:start] + new_chunk + text[end:]

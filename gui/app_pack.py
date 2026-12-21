@@ -11,8 +11,10 @@ from gui.screens.packs import RemoveDialog
 
 from momw_integrator import baseline as baseline_store
 from momw_integrator import commands
+from momw_integrator import config
 from momw_integrator import preflight
 from momw_integrator import rule_paths
+from momw_integrator import snapshots
 from momw_integrator.text import plural
 
 
@@ -339,6 +341,11 @@ class AppPack:
             self.say("Rebuild cancelled.")
             return
         self.session.select(pack)
+        # The configurator writes openmw.cfg externally: keep the pre-run
+        # bytes in the ring (brief 87). A cancel or refusal above writes none.
+        snapshots.capture(
+            "cfg", self.settings["openmw_cfg"] or config.OPENMW_CFG_PATH
+        )
 
         from momw_integrator import freshness
 

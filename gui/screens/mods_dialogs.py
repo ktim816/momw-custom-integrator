@@ -447,7 +447,8 @@ class MergeDialog(Gtk.Dialog):
         else:
             self._apply_btn.set_sensitive(True)
             self._apply_btn.set_tooltip_text(
-                "Write the insert blocks to momw-customizations.toml, keeping a .bak copy first"
+                "Write the insert blocks to momw-customizations.toml; the current "
+                "file is snapshotted first (last 5 kept)"
             )
         if result.errors and not result.stats:
             self._show_early_failure(area)
@@ -459,7 +460,8 @@ class MergeDialog(Gtk.Dialog):
                 "section is replaced; your removeData, removeContent, replace and append "
                 "entries are preserved. Managed relocation entries (marked # momw:) are "
                 "synced to the generated set. Whitespace (array indent, blank lines "
-                "before headings) is normalized file-wide. A .bak copy is written first."
+                "before headings) is normalized file-wide. A snapshot of the "
+                "current file is kept first (last 5, in the app state dir)."
                 % (s["data_blocks"], s["plugin_blocks"]),
                 wrap=True,
             ),

@@ -423,7 +423,9 @@ def plugin_sort(rule_pack, base_plugins, custom_plugins, yml_index, mlox=None,
             sorted_plugins.insert(pos + 1, deferred)
     full_seed = build_seed_input(base_plugins, custom_plugins, yml_index)
     scripts = script_sort.script_names(full_seed, is_pinned_tail)
+    base_set = {p.lower() for p in base_plugins}
     sorted_plugins = script_sort.place_scripts(
-        sorted_plugins, scripts, full_seed, rule_pack, mlox=mlox, order=order)
+        sorted_plugins, scripts, full_seed, rule_pack, mlox=mlox, order=order,
+        base_set=base_set)
     sorted_plugins.extend(repo.pinned)
     return sorted_plugins

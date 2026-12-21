@@ -4,7 +4,11 @@ mlox only understands .esp/.esm and crashes on a .omwscripts name in [Order];
 the CLI rule copies drop those names (mlox_sort.strip_script_names) and this
 pass places the script files by the SAME rules afterwards, the way sort_data
 complements the configurator. The mlox-sorted plugin backbone (plus the
-deferred duplicates) is never reordered: scripts insert into its gaps under
+deferred duplicates) is never reordered: scripts insert into its gaps. BASE
+scripts join that immutable skeleton first (spliced in at their seed gaps), so
+only the custom scripts float and a rule moves a custom script to a base
+script's fixed position, never the reverse (the pre-CLI sorter's semantics).
+The custom scripts then place under
 
   * [Order] edges - script/script pairs order the scripts among themselves
     (the shared topo/bias core), script/backbone pairs bound the gap;
@@ -68,7 +72,8 @@ def _insert(backbone, scripts, gaps, order_low):
     return out
 
 
-def place_scripts(backbone, scripts, full_seed, rule_pack, mlox=None, order=None):
+def place_scripts(backbone, scripts, full_seed, rule_pack, mlox=None, order=None,
+                  base_set=frozenset()):
     """Insert the non-pinned .omwscripts into the mlox-sorted backbone.
 
     backbone is the final plugin order (mlox result + deferred duplicates) in
@@ -76,9 +81,26 @@ def place_scripts(backbone, scripts, full_seed, rule_pack, mlox=None, order=None
     backbone relative order is preserved by construction: scripts only occupy
     gaps between its entries. Returns a new list; an empty scripts list returns
     the backbone unchanged.
+
+    base_set (lowered names) marks the BASE scripts: like the backbone plugins
+    they are an immutable skeleton, so they are spliced into the backbone at
+    their seed gaps FIRST and only the custom scripts float afterwards. A rule
+    ordering a custom script before/after a base script therefore moves the
+    custom one to the base script's fixed position, never drags the base script
+    to the custom's seed slot (the pre-CLI internal sorter's semantics).
     """
     if not scripts:
         return list(backbone)
+
+    base_scripts = [s for s in scripts if s.lower() in base_set]
+    if base_scripts:
+        b0 = {p.lower(): i for i, p in enumerate(backbone)}
+        base_gaps = _seed_gaps(full_seed, base_scripts, b0)
+        backbone = _insert(
+            backbone, base_scripts, base_gaps, [s.lower() for s in base_scripts])
+        scripts = [s for s in scripts if s.lower() not in base_set]
+        if not scripts:
+            return list(backbone)
 
     b_index = {p.lower(): i for i, p in enumerate(backbone)}
     script_set = {s.lower() for s in scripts}
@@ -151,6 +173,15 @@ def place_scripts(backbone, scripts, full_seed, rule_pack, mlox=None, order=None
             desired = n
         elif s in near_start:
             desired = 0
+        elif lo[s] > 0 and hi[s] < n:
+            # A genuine window between two anchors: the seed is the tiebreak.
+            desired = min(max(seed_gap[s], lo[s]), hi[s])
+        elif lo[s] > 0:
+            # "after anchor" pulls the script right up to the anchor, even when
+            # its seed slot is later (the pre-CLI sorter placed it adjacent).
+            desired = lo[s]
+        elif hi[s] < n:
+            desired = hi[s]
         else:
             desired = seed_gap[s]
         gaps[s] = max(lower_bound, min(desired, hi[s]))

@@ -72,6 +72,50 @@ def _insert(backbone, scripts, gaps, order_low):
     return out
 
 
+def _relocate_custom_addons(backbone, blocks, base_set):
+    """Move a custom addon adjacent to its base-script [Order] anchor.
+
+    A base script spliced into the backbone and a custom addon are both
+    backbone entries, so the script-placement pass (which only floats custom
+    scripts) cannot order them. The pre-CLI sorter moved the CUSTOM side of the
+    pair to the base anchor: addon after the script for script->addon, before
+    it for addon->script. Base plugins and base scripts never move. Pairs are
+    processed in rule order so a chain rides the anchor step by step.
+    """
+    out = list(backbone)
+    moved = set()
+
+    def find(low):
+        return next((i for i, p in enumerate(out) if p.lower() == low), None)
+
+    def is_base_script(low):
+        return low in base_set and low.endswith(_SCRIPT_EXT)
+
+    def is_custom_addon(low):
+        return low not in base_set and not low.endswith(_SCRIPT_EXT)
+
+    def ride(item_low, anchor_low, after):
+        if find(item_low) is None or find(anchor_low) is None:
+            return
+        item = out.pop(find(item_low))
+        pos = find(anchor_low) + (1 if after else 0)
+        out.insert(pos, item)
+        moved.add(item_low)
+
+    for block in blocks:
+        for i in range(len(block) - 1):
+            u, v = block[i].lower(), block[i + 1].lower()
+            if is_base_script(u) and is_custom_addon(v):
+                ride(v, u, after=True)
+            elif is_custom_addon(u) and is_base_script(v):
+                ride(u, v, after=False)
+            elif is_custom_addon(u) and is_custom_addon(v) and u in moved:
+                # A chain riding a relocated addon follows it step by step;
+                # unrelated addon/addon pairs stay mlox's business.
+                ride(v, u, after=True)
+    return out
+
+
 def place_scripts(backbone, scripts, full_seed, rule_pack, mlox=None, order=None,
                   base_set=frozenset()):
     """Insert the non-pinned .omwscripts into the mlox-sorted backbone.
@@ -87,10 +131,20 @@ def place_scripts(backbone, scripts, full_seed, rule_pack, mlox=None, order=None
     their seed gaps FIRST and only the custom scripts float afterwards. A rule
     ordering a custom script before/after a base script therefore moves the
     custom one to the base script's fixed position, never drags the base script
-    to the custom's seed slot (the pre-CLI internal sorter's semantics).
+    to the custom's seed slot (the pre-CLI internal sorter's semantics). A base
+    script ordered with a custom addon moves the addon instead (mlox cannot see
+    scripts), via _relocate_custom_addons.
     """
     if not scripts:
         return list(backbone)
+
+    order_blocks, near_end_pat, near_start_pat = [], [], []
+    for file in rule_paths.plugin_rule_files(mlox, rule_pack, order):
+        blocks, near_end, near_start = mlox_rules.parse_data_path_order_blocks(file)
+        order_blocks.extend(blocks)
+        near_end_pat.extend(near_end)
+        near_start_pat.extend(near_start)
+    expanded = mlox_rules.expand_data_rule_blocks(order_blocks, list(full_seed))
 
     base_scripts = [s for s in scripts if s.lower() in base_set]
     if base_scripts:
@@ -98,6 +152,7 @@ def place_scripts(backbone, scripts, full_seed, rule_pack, mlox=None, order=None
         base_gaps = _seed_gaps(full_seed, base_scripts, b0)
         backbone = _insert(
             backbone, base_scripts, base_gaps, [s.lower() for s in base_scripts])
+        backbone = _relocate_custom_addons(backbone, expanded, base_set)
         scripts = [s for s in scripts if s.lower() not in base_set]
         if not scripts:
             return list(backbone)
@@ -108,13 +163,6 @@ def place_scripts(backbone, scripts, full_seed, rule_pack, mlox=None, order=None
     seed_gap = _seed_gaps(full_seed, scripts, b_index)
     n = len(backbone)
 
-    order_blocks, near_end_pat, near_start_pat = [], [], []
-    for file in rule_paths.plugin_rule_files(mlox, rule_pack, order):
-        blocks, near_end, near_start = mlox_rules.parse_data_path_order_blocks(file)
-        order_blocks.extend(blocks)
-        near_end_pat.extend(near_end)
-        near_start_pat.extend(near_start)
-    expanded = mlox_rules.expand_data_rule_blocks(order_blocks, list(full_seed))
     near_end = {p.lower() for p in mlox_rules.expand_data_patterns(near_end_pat, scripts)}
     near_start = {
         p.lower() for p in mlox_rules.expand_data_patterns(near_start_pat, scripts)
@@ -162,10 +210,14 @@ def place_scripts(backbone, scripts, full_seed, rule_pack, mlox=None, order=None
         run_log.warn(_CONFLICT_WARNING)
         return _insert(backbone, scripts, seed_gap, scripts_low)
 
+    # A script only has to ride after its own [Order] predecessors, not after
+    # every earlier script in the topo order: a global monotonic cursor would
+    # drag a late-seeded script past an early base anchor it is ordered before
+    # (ZModUtils before MaxYari) and trip a false conflict. The lower bound is
+    # the max gap of its ss-edge predecessors (already placed: topo order).
     gaps = {}
-    cursor = 0
     for s in script_order:
-        lower_bound = max(cursor, lo[s])
+        lower_bound = max([lo[s]] + [gaps[p] for p in pred[s]])
         if lower_bound > hi[s]:
             run_log.warn(_CONFLICT_WARNING)
             return _insert(backbone, scripts, seed_gap, scripts_low)
@@ -185,5 +237,4 @@ def place_scripts(backbone, scripts, full_seed, rule_pack, mlox=None, order=None
         else:
             desired = seed_gap[s]
         gaps[s] = max(lower_bound, min(desired, hi[s]))
-        cursor = gaps[s]
     return _insert(backbone, scripts, gaps, script_order)

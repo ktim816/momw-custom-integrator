@@ -342,10 +342,8 @@ class AppPack:
             return
         self.session.select(pack)
         # The configurator writes openmw.cfg externally: keep the pre-run
-        # bytes in the ring (brief 87). A cancel or refusal above writes none.
-        snapshots.capture(
-            "cfg", self.settings["openmw_cfg"] or config.OPENMW_CFG_PATH
-        )
+        # bytes in a .bak slot (brief 87). A cancel or refusal above writes none.
+        snapshots.capture(self.settings["openmw_cfg"] or config.OPENMW_CFG_PATH)
 
         from momw_integrator import freshness
 

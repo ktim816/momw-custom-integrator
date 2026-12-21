@@ -448,7 +448,7 @@ class MergeDialog(Gtk.Dialog):
             self._apply_btn.set_sensitive(True)
             self._apply_btn.set_tooltip_text(
                 "Write the insert blocks to momw-customizations.toml; the current "
-                "file is snapshotted first (last 5 kept)"
+                "file is snapshotted first (last 5 kept next to the file)"
             )
         if result.errors and not result.stats:
             self._show_early_failure(area)
@@ -461,7 +461,7 @@ class MergeDialog(Gtk.Dialog):
                 "entries are preserved. Managed relocation entries (marked # momw:) are "
                 "synced to the generated set. Whitespace (array indent, blank lines "
                 "before headings) is normalized file-wide. A snapshot of the "
-                "current file is kept first (last 5, in the app state dir)."
+                "current file is kept first (last 5, next to the file)."
                 % (s["data_blocks"], s["plugin_blocks"]),
                 wrap=True,
             ),

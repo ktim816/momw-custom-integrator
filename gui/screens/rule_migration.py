@@ -72,7 +72,7 @@ OK_TOOLTIP = (
     "Rewrite the rules and custom data paths from what is on disk; "
     "point-replace moved base folders in openmw.cfg, the baseline snapshots "
     "and every existing record naming them. A snapshot of the TOML is "
-    "kept first (last 5, in the app state dir)."
+    "kept first (last 5, next to the file)."
 )
 OK_BLOCKED_TOOLTIP = (
     "Confirm the choice for every row that demands one (several matches, or "
@@ -252,7 +252,7 @@ class RuleAdaptDialog(Gtk.Dialog):
             "a moved base folder is point-replaced in openmw.cfg and the "
             "baseline snapshots, and every existing record naming it follows "
             "- TOML entries included, no new ones created. A snapshot of the "
-            "TOML is kept first (last 5, in the app state dir). Hover for full "
+            "TOML is kept first (last 5, next to the file). Hover for full "
             "paths, right-click to copy "
             "or choose a target, click an arrow to collapse a group.",
             wrap=True,

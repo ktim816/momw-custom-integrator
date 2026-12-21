@@ -79,8 +79,9 @@ def _relocate_custom_addons(backbone, blocks, base_set):
     backbone entries, so the script-placement pass (which only floats custom
     scripts) cannot order them. The pre-CLI sorter moved the CUSTOM side of the
     pair to the base anchor: addon after the script for script->addon, before
-    it for addon->script. Base plugins and base scripts never move. Pairs are
-    processed in rule order so a chain rides the anchor step by step.
+    it for addon->script. Base plugins and base scripts never move. An addon
+    chain rides its anchor in BOTH directions (y/x/m moves x before m, then y
+    before x); unrelated addon/addon pairs stay mlox's business.
     """
     out = list(backbone)
     moved = set()
@@ -95,24 +96,32 @@ def _relocate_custom_addons(backbone, blocks, base_set):
         return low not in base_set and not low.endswith(_SCRIPT_EXT)
 
     def ride(item_low, anchor_low, after):
-        if find(item_low) is None or find(anchor_low) is None:
-            return
+        # Each addon rides once (first rule wins): `moved` only grows, so the
+        # fixpoint below terminates and a conflicting pair cannot oscillate.
+        if item_low in moved or find(item_low) is None or find(anchor_low) is None:
+            return False
         item = out.pop(find(item_low))
-        pos = find(anchor_low) + (1 if after else 0)
-        out.insert(pos, item)
+        out.insert(find(anchor_low) + (1 if after else 0), item)
         moved.add(item_low)
+        return True
 
-    for block in blocks:
-        for i in range(len(block) - 1):
-            u, v = block[i].lower(), block[i + 1].lower()
+    pairs = [
+        (block[i].lower(), block[i + 1].lower())
+        for block in blocks for i in range(len(block) - 1)
+    ]
+    changed = True
+    while changed:
+        changed = False
+        for u, v in pairs:
             if is_base_script(u) and is_custom_addon(v):
-                ride(v, u, after=True)
+                changed |= ride(v, u, after=True)
             elif is_custom_addon(u) and is_base_script(v):
-                ride(u, v, after=False)
-            elif is_custom_addon(u) and is_custom_addon(v) and u in moved:
-                # A chain riding a relocated addon follows it step by step;
-                # unrelated addon/addon pairs stay mlox's business.
-                ride(v, u, after=True)
+                changed |= ride(u, v, after=False)
+            elif is_custom_addon(u) and is_custom_addon(v):
+                if u in moved:
+                    changed |= ride(v, u, after=True)
+                elif v in moved:
+                    changed |= ride(u, v, after=False)
     return out
 
 

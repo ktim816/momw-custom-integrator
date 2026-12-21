@@ -236,9 +236,15 @@ class AppMods:
         self._gate_nav(False)
         self.busy(True)
         self._set_progress(0.0, "Checking custom mod folders")
-        cache = self.custom_lists.cache
+        # Update custom mods parked its pre-command index snapshot here
+        # (brief 86); consume it once, before the worker starts.
+        before = getattr(self, "_custom_update_before", None)
+        self._custom_update_before = None
 
         def work():
+            if before is not None:
+                self._target_custom_invalidation(before)
+            cache = self.custom_lists.cache
             try:
                 result = scan_incremental(
                     self.mods_dir, cache, lambda i, t: self._scan_q.put(("p", (i, t)))

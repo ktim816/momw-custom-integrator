@@ -1,10 +1,17 @@
 """Discover custom data paths and plugins under custom/ and custom/umo/.
 
 Scanning is incremental: each top-level mod folder gets a cheap change
-signature (sha1 over its own and its subdirs' (relpath, mtime_ns) down to
-depth 3). Folders whose signature matches the cached one are not walked at
+signature (sha1 over its own and its direct subdirs' (relpath, mtime_ns),
+depth 1). Folders whose signature matches the cached one are not walked at
 all - their previous result is reused. First run walks everything; later runs
 walk only what changed, and nothing when nothing changed.
+
+Update custom mods no longer resets the whole cache (brief 86): the umo
+index diff names the touched mods and drop_entries() drops exactly their
+entries; the depth-1 fingerprint guards the untouched ones. Deeper changes
+with restored mtimes are the index diff's job - a manual edit below depth 1
+that restores directory mtimes is an owner-accepted blind spot (recovery:
+a forced full rescan or a RULES_VERSION bump).
 
 RULES_VERSION must be bumped whenever detection rules change (new resource
 folder names, new plugin extensions, a new signature scheme). A mismatch
@@ -20,7 +27,7 @@ from pathlib import Path
 
 from .text import abs_from_root, plural, rel_to_root
 
-RULES_VERSION = 4
+RULES_VERSION = 5
 
 RESOURCE_DIRS = {
     "meshes",
@@ -47,9 +54,11 @@ RESOURCE_DIRS = {
 PLUGIN_EXT = {".esp", ".esm", ".omwaddon", ".omwgame", ".omwscripts"}
 IGNORE_DIRS = {"__macosx", ".git", ".svn", ".hg", "dump", "ww"}
 MAX_DEPTH = 7
-# Signature coverage: dirs at relative depth 1..3 enter the digest (brief 70
-# Step-0 adopted depth 3: 1.87x scandirs, 1.45x wall vs depth 2).
-FINGERPRINT_DEPTH = 3
+# Signature coverage: the mod dir and its direct subdirs enter the digest.
+# Brief 86 Step-0 adopted depth 1 (~10 ms vs ~30 ms per 214 mods): the umo
+# index diff names updated mods, so the fingerprint only guards untouched
+# ones; depth>=2 changes with restored mtimes are its owner-accepted blind spot.
+FINGERPRINT_DEPTH = 1
 
 
 def _subdirs(it):
@@ -118,14 +127,15 @@ def _signature(mod_root):
     The digest is sha1 over sorted (relpath, mtime_ns) of the mod dir and its
     real subdirs down to FINGERPRINT_DEPTH (brief 70). A max-mtime signature
     missed a plugin added while directory mtimes were restored (archive
-    extraction puts them back): the new subdir's relpath changes the digest
-    even when every stamp is old. Depth 3 catches a plugin landing three
-    levels down; Step-0 measured 1.87x scandirs / 1.45x wall versus depth 2
-    on the live tree. An unreadable mod root returns a falsy digest so the
-    folder is rescanned every time instead of caching a blind result. The
-    newest mtime rides along as persisted cache metadata (the digest itself
-    is not a date); the Last updated column reads umo stamps, not this
-    (brief 82).
+    extraction puts them back): a new direct subdir's relpath changes the
+    digest even when every stamp is old. Brief 86 cut the depth to 1: the
+    umo index diff (umo_mods.changed_dirs) names the mods an Update touched,
+    so deeper structure no longer needs fingerprint coverage; a depth>=2
+    change with restored mtimes and an unchanged index is the owner-accepted
+    blind spot. An unreadable mod root returns a falsy digest so the folder
+    is rescanned every time instead of caching a blind result. The newest
+    mtime rides along as persisted cache metadata (the digest itself is not
+    a date); the Last updated column reads umo stamps, not this (brief 82).
     """
     try:
         root_stamp = os.stat(mod_root).st_mtime_ns
@@ -308,6 +318,24 @@ def reset_cache(cl):
     """Drop the signature cache so every folder is walked again."""
     cl.cache = {"scanned_at": 0, "rules_version": 0, "root": "", "mods": {}}
     cl.flush()
+
+
+def drop_entries(cl, keys):
+    """Drop named mod entries so the next walk rescans them (brief 86).
+
+    Targeted invalidation after Update custom mods: only the dirs the umo
+    index diff names lose their cached signature, untouched mods keep theirs.
+    Returns the number of entries dropped; dropping nothing writes nothing.
+    """
+    mods = dict(cl.cache.get("mods") or {})
+    dropped = [key for key in keys if key in mods]
+    if not dropped:
+        return 0
+    for key in dropped:
+        del mods[key]
+    cl.cache = dict(cl.cache, mods=mods)
+    cl.flush()
+    return len(dropped)
 
 
 def apply_scan(cl, result, model=None, active_name=None):

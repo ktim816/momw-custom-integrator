@@ -25,9 +25,14 @@ files by the same rules after the mlox sort and the deferred pass (brief 83).
 
 Configurator-generated artifacts (is_pinned_tail, brief 77) are pinned to the
 absolute plugin tail: excluded from the mlox input, re-appended after the
-sort and the deferred pass, never an insert anchor.
+sort and the deferred pass, never an insert anchor. Since brief 84 the four
+built-in patterns are DEFAULT-ON marks the owner can override: manual marks
+(exact names or * ? globs) and lowered exact-name offs ride the same predicate,
+precedence off > manual > built-in, so the sort, the insert anchors and the
+GUI GENERATED tag all read one membership source.
 """
 
+import fnmatch
 import os
 import re
 import subprocess
@@ -44,9 +49,9 @@ _MASTER_EXT = ".omwgame"
 # Script extensions are not loadable plugins: excluded from the sort input,
 # never mapped to .esp (owner 12-13).
 _NON_PLUGIN_EXT = {".omwscripts"}
-# Configurator-generated artifacts pinned to the absolute plugin tail
-# (brief 77). The -EV suffix on the lua-settings file is pack-specific, hence
-# the wildcard; matching is case-insensitive.
+# Built-in DEFAULT-ON generated marks (brief 77, editable since brief 84).
+# The -EV suffix on the lua-settings file is pack-specific, hence the wildcard;
+# matching is case-insensitive. This tuple is the ONLY built-in pattern list.
 _PINNED_TAIL = tuple(re.compile(p, re.IGNORECASE) for p in (
     r"momw-lua-settings.*\.omwscripts",
     r"delta-merged\.omwaddon",
@@ -55,9 +60,33 @@ _PINNED_TAIL = tuple(re.compile(p, re.IGNORECASE) for p in (
 ))
 
 
-def is_pinned_tail(name):
-    """True for a configurator-generated artifact pinned to the plugin tail."""
+def builtin_generated(name):
+    """True when a built-in configurator-artifact pattern matches the name."""
     return any(p.fullmatch(name) for p in _PINNED_TAIL)
+
+
+def _manual_hit(name, marks):
+    low = name.lower()
+    return any(fnmatch.fnmatchcase(low, m.lower()) for m in marks)
+
+
+def is_pinned_tail(name, marks=(), off=()):
+    """Effective GENERATED membership: off > manual mark > built-in pattern.
+
+    marks are exact names or * ? globs (case-insensitive); off holds lowered
+    exact names switched off. With no overrides this is the brief-77 built-in
+    predicate, so the sort, the insert anchors and the GUI tag share one source.
+    """
+    if name.lower() in {o.lower() for o in off}:
+        return False
+    return _manual_hit(name, marks) or builtin_generated(name)
+
+
+def generated_source(name, marks=(), off=()):
+    """'manual' or 'builtin' for an effective generated name, else None."""
+    if not is_pinned_tail(name, marks, off):
+        return None
+    return "manual" if _manual_hit(name, marks) else "builtin"
 
 
 def map_plugin_name(name):
@@ -165,14 +194,15 @@ def slot_for(base_yml, y):
     return slot
 
 
-def build_seed_input(base_plugins, custom_plugins, yml_index):
+def build_seed_input(base_plugins, custom_plugins, yml_index, marks=(), off=()):
     """Base skeleton with custom plugins placed at their plugin-order.yml slots.
 
     This is the seed-position logic moved out of sort_plugins: mlox applies the
     real rules on top, so no [Order]/[NearEnd] handling happens here. Customs
-    without a yml index go to the end in name order. Pinned configurator
-    artifacts (brief 77) ride the absolute end, after that queue, in their
-    relative input order -- the failed-sort preview keeps them last too.
+    without a yml index go to the end in name order. Effective generated
+    artifacts (brief 77, overrides brief 84) ride the absolute end, after that
+    queue, in their relative input order -- the failed-sort preview keeps them
+    last too.
     """
     base_set = {b.lower() for b in base_plugins}
     skeleton = list(base_plugins)
@@ -193,9 +223,9 @@ def build_seed_input(base_plugins, custom_plugins, yml_index):
         result.append(b)
         result.extend(after_slots.get(i + 1, []))
     result.extend(end_queue)
-    pinned = [p for p in result if is_pinned_tail(p)]
+    pinned = [p for p in result if is_pinned_tail(p, marks, off)]
     if pinned:
-        result = [p for p in result if not is_pinned_tail(p)] + pinned
+        result = [p for p in result if not is_pinned_tail(p, marks, off)] + pinned
     return result
 
 
@@ -217,7 +247,7 @@ class MloxRepo:
 
 
 def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
-                     mlox=None, order=None):
+                     mlox=None, order=None, marks=(), off=()):
     """Create the temp cwd with the input list and the copied mlox repository.
 
     Returns an MloxRepo; the caller owns cleanup(). Reads create nothing in the
@@ -229,14 +259,16 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
     all_plugins = list(base_plugins) + [
         p for p in custom_plugins if p.lower() not in {b.lower() for b in base_plugins}
     ]
-    # Pinned artifacts (brief 77) stay out of the mlox input and the name maps
-    # (so a pinned .omwaddon never defers behind a same-stem native either);
-    # plugin_sort re-appends them at the absolute tail after the sort.
-    pinned = [p for p in all_plugins if is_pinned_tail(p)]
+    # Effective generated artifacts (brief 77, overrides brief 84) stay out of
+    # the mlox input and the name maps (so a generated .omwaddon never defers
+    # behind a same-stem native either); plugin_sort re-appends them at the
+    # absolute tail after the sort.
+    pinned = [p for p in all_plugins if is_pinned_tail(p, marks, off)]
     forward, reverse, after = build_name_map(
-        [p for p in all_plugins if not is_pinned_tail(p)])
+        [p for p in all_plugins if not is_pinned_tail(p, marks, off)])
     subs = ext_substitutions(forward)
-    seed = [p for p in build_seed_input(base_plugins, custom_plugins, yml_index)
+    seed = [p for p in build_seed_input(base_plugins, custom_plugins, yml_index,
+                                        marks, off)
             if p in forward]
     mapped_seed = [forward[p] for p in seed]
 
@@ -396,20 +428,20 @@ def mlox_order(repo, progress=None):
 
 
 def plugin_sort(rule_pack, base_plugins, custom_plugins, yml_index, mlox=None,
-                order=None, progress=None):
+                order=None, progress=None, marks=(), off=()):
     """Sort plugins through the mlox CLI; return the order in original names.
 
     Builds the temp repository (individual [NearEnd] kept as the standard
     MLOX bias, owner 12-16), runs mlox and maps the result back. Deferred
     duplicates ride right after their native anchor; the internal script pass
-    then places the non-pinned .omwscripts by the same rules (brief 83), and
-    pinned configurator artifacts are re-appended after them at the absolute
-    tail (brief 77). The repository is always cleaned up. progress(label), when
-    given, names the long external stages (extraction, the mlox run itself) for
-    the GUI progress writer.
+    then places the non-generated .omwscripts by the same rules (brief 83), and
+    effective generated artifacts are re-appended after them at the absolute
+    tail (brief 77, overrides brief 84). The repository is always cleaned up.
+    progress(label), when given, names the long external stages (extraction,
+    the mlox run itself) for the GUI progress writer.
     """
     repo = build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
-                            mlox=mlox, order=order)
+                            mlox=mlox, order=order, marks=marks, off=off)
     try:
         sorted_plugins = mlox_order(repo, progress)
     finally:
@@ -421,8 +453,10 @@ def plugin_sort(rule_pack, base_plugins, custom_plugins, yml_index, mlox=None,
             sorted_plugins.append(deferred)
         else:
             sorted_plugins.insert(pos + 1, deferred)
-    full_seed = build_seed_input(base_plugins, custom_plugins, yml_index)
-    scripts = script_sort.script_names(full_seed, is_pinned_tail)
+    full_seed = build_seed_input(base_plugins, custom_plugins, yml_index,
+                                 marks, off)
+    scripts = script_sort.script_names(
+        full_seed, lambda p: is_pinned_tail(p, marks, off))
     base_set = {p.lower() for p in base_plugins}
     sorted_plugins = script_sort.place_scripts(
         sorted_plugins, scripts, full_seed, rule_pack, mlox=mlox, order=order,

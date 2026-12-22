@@ -304,10 +304,6 @@ class ModsPending:
         root.pack_start(bar, False, False, 0)
         return root
 
-    def _pending_row_at(self, model, it):
-        i = model.get_path(it).get_indices()[0]
-        return self.pending_rows[i] if i < len(self.pending_rows) else None
-
     def _pending_fill(self):
         order, groups = self._pending_groups
         self.pending_store.clear()

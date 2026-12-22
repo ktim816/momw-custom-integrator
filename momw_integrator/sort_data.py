@@ -1,26 +1,32 @@
 """Sorting of data paths. The seed keeps base paths in their relative order;
 [NearEnd] is a tail bias and [NearStart] a head bias, not absolute ends
 (owner 12-16, 12-18): rule edges override them, exactly like the MLOX plugin
-bias."""
+bias. A rule edge also pulls a CUSTOM successor adjacent to its predecessor
+even when the seed already satisfies it (owner 12-22): the anchor walk then
+finds the rule's base, not the last base before the seed tail. Base successors
+keep the minimal seed perturbation."""
 
 import heapq
 
 from . import run_log
 
 
-def topo_bias_sort(seq, blocks, near_end, near_start, cycle_warning):
+def topo_bias_sort(seq, blocks, near_end, near_start, cycle_warning, pull=()):
     """Topological order over seq with seed priorities and NearEnd/NearStart bias.
 
     Consecutive [Order] pairs are edges; the boosted seed priority pops
     [NearEnd] nodes last and [NearStart] nodes first among READY nodes, so an
     explicit edge still orders both ways (the bias never overrules the rules).
     A violated edge perturbs the successor by a monotonic micro-step (minimal
-    seed disturbance). A cycle records cycle_warning and appends the remainder
-    in seed order. Shared by the data-path sort and the .omwscripts pass
-    (brief 83).
+    seed disturbance). A successor in pull is pulled adjacent to its
+    predecessor even when the seed satisfies the edge: the data sort passes
+    its custom paths so a rule anchors them at the rule's base, while the
+    .omwscripts pass (brief 83) passes nothing and keeps the minimal behavior.
+    A cycle records cycle_warning and appends the remainder in seed order.
     """
     near_end_set = set(near_end)
     near_start_set = set(near_start)
+    pull_set = set(pull)
     graph = {p: set() for p in seq}
     in_degree = {p: 0 for p in seq}
     for block in blocks:
@@ -49,14 +55,20 @@ def topo_bias_sort(seq, blocks, near_end, near_start, cycle_warning):
     while heap:
         _, u = heapq.heappop(heap)
         final_sorted.append(u)
-        for v in graph[u]:
+        # Seed order, not set order: the pull assigns micro-steps in iteration
+        # order, so a hash-randomized set would reorder unconstrained customs
+        # sharing one base across runs (owner 12-22 determinism probe).
+        for v in sorted(graph[u], key=indices.get):
             in_degree[v] -= 1
             if in_degree[v] == 0:
-                # Perturb the seed only when it VIOLATES the u-before-v edge
-                # (v's seed priority is at or before u's). A monotonic micro-step
-                # keeps v just after u without colliding with other adjusted
-                # nodes or jumping the next seed rank: minimal perturbation.
-                if priority[v] <= priority[u]:
+                # Perturb on a VIOLATED u-before-v edge (v's seed priority at
+                # or before u's), or when v is a pull node: a satisfied rule
+                # edge still rides a custom successor adjacent to u, so the
+                # anchor walk finds the rule's base instead of the seed tail
+                # (owner 12-22; brief 01's minimal perturbation alone dropped
+                # that adjacency). One monotonic micro-step per perturbation:
+                # no collisions, no jumping the next seed rank.
+                if priority[v] <= priority[u] or v in pull_set:
                     adjust_seq += 1
                     priority[v] = priority[u] + adjust_seq * 1e-9
                 heapq.heappush(heap, (priority[v], v))
@@ -108,10 +120,13 @@ def sort_data_paths(
         yaml_sorted.append(managed[mi])
         mi += 1
 
+    # Custom successors ride their rule predecessor even on a satisfied edge;
+    # base successors keep the seed order (base lines are never relocated).
     return topo_bias_sort(
         yaml_sorted, rules_blocks, near_end, near_start,
         "Cycle in data path rules; the remaining paths were appended in "
         "seed order.",
+        pull=[p for p in paths if p not in base_paths_set],
     )
 
 

@@ -4,6 +4,7 @@ import subprocess
 
 from gi.repository import GLib, Gtk
 
+from gui.icons import APP_ICON
 from momw_integrator import REPO_URL, __version__, sandbox
 
 # General wording; README.md carries the feature-level detail.
@@ -13,7 +14,7 @@ DESCRIPTION = (
     "folders on disk."
 )
 
-LOGO_ICON = "application-x-executable"
+LOGO_ICON = APP_ICON
 # Owner 12-10: the stock logo-icon-name render reads oversized; the GTK demo
 # about-dialog scale was the reference, then one step up from it.
 LOGO_PIXELS = 64

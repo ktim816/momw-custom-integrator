@@ -101,6 +101,15 @@ modules:
     buildsystem: simple
     build-commands:
       - install -d /app/lib/momw-custom-integrator /app/bin /app/share/applications
+      # Application icon: hicolor PNG renders plus the scalable SVG source.
+      # build-export only accepts app-id-named icons ("non-allowed export
+      # filename" otherwise), so the host-facing copies carry the app id while
+      # the momw-named originals serve the in-sandbox window chrome and About.
+      - install -d /app/share/icons/hicolor/scalable/apps
+      - cp -a packaging/icons/hicolor/. /app/share/icons/hicolor/
+      - install -Dm644 packaging/icons/momw-custom-integrator.svg /app/share/icons/hicolor/scalable/apps/momw-custom-integrator.svg
+      - 'for png in packaging/icons/hicolor/*/apps/momw-custom-integrator.png; do dst=${png#packaging/icons/}; install -Dm644 "$png" "/app/share/icons/${dst%/*}/io.github.ktim816.MomwCustomIntegrator.png"; done'
+      - install -Dm644 packaging/icons/momw-custom-integrator.svg /app/share/icons/hicolor/scalable/apps/io.github.ktim816.MomwCustomIntegrator.svg
       - cp -a gui momw_integrator /app/lib/momw-custom-integrator/
       - find /app/lib/momw-custom-integrator -name __pycache__ -type d -prune -exec rm -rf {} +
       # /app is read-only at runtime, so Python can never write .pyc there.
@@ -112,7 +121,7 @@ modules:
       # glob keeps the launcher independent of the runtime python minor version).
       - printf '#!/bin/sh\nexec env PYTHONPATH="/app/lib/momw-custom-integrator:$(echo /app/lib/python3.*/site-packages)" /usr/bin/python3 -m momw_integrator "$@"\n' > /app/bin/momw-gui
       - chmod 0755 /app/bin/momw-gui
-      - printf '[Desktop Entry]\nType=Application\nName=MOMW Custom Integrator\nComment=Manage Modding-OpenMW pack customizations\nExec=momw-gui\nTerminal=false\nCategories=Game;Utility;\n' > /app/share/applications/io.github.ktim816.MomwCustomIntegrator.desktop
+      - printf '[Desktop Entry]\nType=Application\nName=MOMW Custom Integrator\nComment=Manage Modding-OpenMW pack customizations\nExec=momw-gui\nTerminal=false\nCategories=Game;Utility;\nIcon=io.github.ktim816.MomwCustomIntegrator\n' > /app/share/applications/io.github.ktim816.MomwCustomIntegrator.desktop
     sources:
       - type: dir
         path: ..

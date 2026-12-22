@@ -42,6 +42,13 @@ python3 -m compileall -q --invalidation-mode unchecked-hash \
 # Debian policy wants a copyright file; LICENSE is the single source.
 cp "$ROOT/LICENSE" "$STAGE/usr/share/doc/$NAME/copyright"
 
+# Application icon: the hicolor PNG renders plus the scalable SVG source, so
+# the menu entry and the window chrome resolve it under any icon theme.
+mkdir -p "$STAGE/usr/share/icons/hicolor/scalable/apps"
+cp -a "$ROOT/packaging/icons/hicolor/." "$STAGE/usr/share/icons/hicolor/"
+cp "$ROOT/packaging/icons/momw-custom-integrator.svg" \
+   "$STAGE/usr/share/icons/hicolor/scalable/apps/momw-custom-integrator.svg"
+
 cat > "$STAGE/usr/bin/momw-gui" <<'WRAPPER'
 #!/bin/sh
 exec env PYTHONPATH=/usr/lib/momw-custom-integrator /usr/bin/python3 -m momw_integrator "$@"
@@ -57,6 +64,7 @@ Exec=momw-gui
 Terminal=false
 Categories=Game;Utility;
 StartupNotify=true
+Icon=momw-custom-integrator
 DESKTOP
 
 # Debian policy: 0644 files, 0755 executables and directories. The builder's

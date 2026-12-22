@@ -9,7 +9,7 @@ icon-size MENU, which discards any explicit pixel size.
 
 from pathlib import Path
 
-from gi.repository import GObject, Gtk
+from gi.repository import GLib, GObject, Gtk
 
 # Standard symbolic names, present in Mint-Y, Mint-X and Adwaita alike.
 ICON_BY_LABEL = {
@@ -202,6 +202,37 @@ def _override_image(pixels):
     image.connect("state-flags-changed", refresh)
     refresh()
     return image
+
+
+# The application icon: window chrome and the About logo. Installed packages
+# ship it in hicolor; a source checkout has no XDG icon path, so the repo's
+# packaging/icons tree (same hicolor layout) joins the default theme's search
+# path as a fallback.
+APP_ICON = "momw-custom-integrator"
+
+
+def ensure_app_icon():
+    """Make APP_ICON resolvable in every install mode and set it as the
+    default window icon."""
+    theme = Gtk.IconTheme.get_default()
+    if theme is not None and not theme.has_icon(APP_ICON):
+        theme.prepend_search_path(
+            str(Path(__file__).resolve().parent.parent / "packaging" / "icons")
+        )
+    # GTK3 applies a default icon NAME only to windows existing at call time;
+    # windows created later read the default icon LIST, so load the pixbufs.
+    pixbufs = []
+    for size in (16, 32, 48, 64, 128, 256):
+        try:
+            pb = theme.load_icon(APP_ICON, size, Gtk.IconLookupFlags.FORCE_SIZE)
+        except GLib.Error:
+            continue
+        if pb is not None:
+            pixbufs.append(pb)
+    if pixbufs:
+        Gtk.Window.set_default_icon_list(pixbufs)
+    else:
+        Gtk.Window.set_default_icon_name(APP_ICON)
 
 
 def _icon_image(name, icon_size, pixels=None):

@@ -70,7 +70,8 @@ Developed and tested on Linux Mint (Cinnamon, X11). Other setups are untested.
 
 Prebuilt packages are attached to the
 [GitHub releases](https://github.com/ktim816/momw-custom-integrator/releases):
-a `.deb` for Debian/Ubuntu/Mint and a Flatpak bundle.
+a `.deb` for Debian/Ubuntu/Mint, a Flatpak bundle and a self-contained
+`.AppImage`.
 
 ### Debian / Ubuntu / Mint
 
@@ -97,6 +98,30 @@ Building it yourself needs `flatpak-builder` and the GNOME 51 runtime and SDK:
 flatpak-builder --user --force-clean --install build/flatpak \
   packaging/io.github.ktim816.MomwCustomIntegrator.yml
 flatpak run --user io.github.ktim816.MomwCustomIntegrator
+```
+
+### AppImage
+
+The AppImage bundles Python and the whole GTK stack: nothing is installed and
+no runtime is needed. Make it executable and run it:
+
+```bash
+chmod +x momw-custom-integrator-<version>-x86_64.AppImage
+./momw-custom-integrator-<version>-x86_64.AppImage
+```
+
+It is built on Ubuntu 24.04 (noble), so the host needs glibc 2.39 or newer
+(Ubuntu 24.04+, Linux Mint 22+, Debian 13+). On older distributions use the
+`.deb` or the Flatpak instead. The MOMW tools, `umo` and MLOX are not bundled:
+they run as ordinary host processes, exactly as with the `.deb`.
+
+Building it yourself needs `fakeroot`, `mksquashfs-tools`, `libgtk-3-bin` and
+`libglib2.0-bin` on the build host; the script fetches appimage-builder itself
+(pinned release, sha256-verified) into `build/`:
+
+```bash
+V=$(python3 -c "import momw_integrator; print(momw_integrator.__version__)")
+./packaging/build-appimage.sh "$V"
 ```
 
 ### From source

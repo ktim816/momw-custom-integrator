@@ -316,6 +316,55 @@ class UmoRemoveDialog(Gtk.Dialog):
         )
 
 
+class TrashModsDialog(Gtk.Dialog):
+    """Confirm trashing unmanaged custom/umo folders (owner 12-22).
+
+    Same fixed footprint as UmoRemoveDialog; Cancel is the default response
+    so Escape or a stray Enter never deletes anything. The folders are
+    listed by path: an unmanaged mod has no cache display name left.
+    """
+
+    def __init__(self, app, targets):
+        super().__init__(
+            title="Move to trash?", transient_for=app.win, modal=True,
+            destroy_with_parent=True,
+        )
+        cancel = button(
+            "Cancel",
+            tip="Keep the folders; nothing is deleted",
+            icon="window-close-symbolic",
+        )
+        trash = button(
+            "Move to Trash",
+            tip="Reversible: the folders go to the desktop trash",
+            style="suggested-action",
+            icon="user-trash-symbolic",
+        )
+        cancel.set_can_default(True)
+        trash.set_can_default(True)
+        self.add_action_widget(cancel, Gtk.ResponseType.CANCEL)
+        self.add_action_widget(trash, Gtk.ResponseType.OK)
+        area = fixed_dialog(self)
+        body = dim(
+            "The mod folders below are not managed by umo (removed from its "
+            "modlist, or added by hand).\n"
+            + "\n".join(path for _name, path in targets)
+            + "\nReversible: the folders can be restored from the desktop "
+            "trash.",
+            wrap=True,
+        )
+        body.set_max_width_chars(46)
+        body.set_valign(Gtk.Align.START)
+        body.set_yalign(0.0)
+        area.pack_start(scrolled(body), True, True, 0)
+        gap = Gtk.Box()
+        gap.set_size_request(-1, DIALOG_PAD)
+        area.pack_start(gap, False, False, 0)
+        decorate_dialog(self)
+        self.show_all()
+        self.set_default_response(Gtk.ResponseType.CANCEL)
+
+
 class NoCustomModsDialog(Gtk.Dialog):
     """Empty custom state: offer the umo update, or report an Update result.
 

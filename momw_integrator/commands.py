@@ -127,19 +127,24 @@ def _delete_guard(path, root, mods_dir, home):
 def deletion_plan(targets, mods_dir, cache_dir):
     """Guarded permanent-deletion plan for whole custom mods (brief 25).
 
-    Only two named roots are deletable: <mods_dir>/custom/umo and
-    <cache_dir>/archive-cache, exactly one component under each. Any
-    failed guard cancels the WHOLE target - never a partial deletion.
+    Deletable roots: <mods_dir>/custom/umo and <mods_dir>/custom (manual
+    mods, owner 12-22) and <cache_dir>/archive-cache, exactly one component
+    under each; the umo tree as a whole is never a target. Any failed guard
+    cancels the WHOLE target - never a partial deletion.
     Returns (approved, refused): approved [(name, [paths])], refused
     [(name, reason)]. An absent cache entry stays in the plan and is
     reported "not found" at execution, never silently skipped.
     """
     home = Path.home().resolve()
-    umo_root = os.path.join(mods_dir, "custom", "umo") if mods_dir else None
+    custom_root = os.path.join(mods_dir, "custom") if mods_dir else None
+    umo_root = os.path.join(custom_root, "umo") if custom_root else None
     cache_root = os.path.join(cache_dir, "archive-cache") if cache_dir else None
     approved, refused = [], []
     for name, mod_path in targets:
-        entries = [(mod_path, umo_root)]
+        root = umo_root
+        if custom_root and not str(mod_path).startswith(umo_root + os.sep):
+            root = custom_root if name != "umo" else None
+        entries = [(mod_path, root)]
         if cache_root is not None:
             entries.append((os.path.join(cache_root, name), cache_root))
         reason = ""

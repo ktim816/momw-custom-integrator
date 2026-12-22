@@ -272,16 +272,12 @@ class ModsRows:
                 continue
             raw = (node.raw or "").rstrip(os.sep)
             folder = raw.split(os.sep)[-1] if raw else ""
-            depth = len(raw.split(os.sep)) if raw else 0
             entry = dirmap.get(folder)
             if entry:
                 node.label = entry["name"]
-                node.cache_name = True
                 cmap = umo_mods.child_map(entry)
                 if cmap:
                     self._overlay_children(node, cmap)
-            elif custom or depth == 2:
-                node.not_in_cache = True
 
     def _overlay_children(self, root, cmap):
         """Relabel descendants whose on-disk subpath matches an extract_to key.
@@ -323,7 +319,7 @@ class ModsRows:
             return C["bad"], C["row_bad"]
         if state == "Replaced":
             return C["info"], C["row_info"]
-        if state == "Missing on disk":
+        if state in ("Missing on disk", "Unmanaged"):
             return C["warn"], C["row_warn"]
         if node.is_root:
             return None, None

@@ -33,8 +33,17 @@ from gui.widgets import vbox
 from momw_integrator.blacklist import prepare
 from momw_integrator.display_tree import label_chain
 from momw_integrator.text import norm_key, plural
+from momw_integrator.theme import C
 
 from gui.screens.mods_menu import _menu_item, _popup_menu, path_at_event
+
+# State-column tint, from the theme palette: Disabled red, Enabled green,
+# Generated the same warn tint the Base Plugins table uses for Generated.
+_STATE_COLORS = {
+    "Disabled": ("bad", "row_bad"),
+    "Enabled": ("ok", "row_ok"),
+    "Generated": ("warn", "row_warn"),
+}
 
 
 class ModsPending:
@@ -247,11 +256,15 @@ class ModsPending:
         kc.set_fixed_width(84)
         kc.set_resizable(True)
         tree.append_column(kc)
-        bc = Gtk.TreeViewColumn("Before", Gtk.CellRendererText(), text=2)  # pyright: ignore[reportCallIssue]
+        before_cell = Gtk.CellRendererText()
+        bc = Gtk.TreeViewColumn("Before", before_cell, text=2)  # pyright: ignore[reportCallIssue]
+        bc.set_cell_data_func(before_cell, self._pending_state_cell, 2)
         bc.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
         bc.set_fixed_width(112)
         tree.append_column(bc)
-        ac = Gtk.TreeViewColumn("After", Gtk.CellRendererText(), text=3)  # pyright: ignore[reportCallIssue]
+        after_cell = Gtk.CellRendererText()
+        ac = Gtk.TreeViewColumn("After", after_cell, text=3)  # pyright: ignore[reportCallIssue]
+        ac.set_cell_data_func(after_cell, self._pending_state_cell, 3)
         ac.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
         ac.set_fixed_width(112)
         tree.append_column(ac)
@@ -282,6 +295,15 @@ class ModsPending:
         bar.pack_start(spacer(), True, True, 0)
         root.pack_start(bar, False, False, 0)
         return root
+
+    def _pending_state_cell(self, _column, cell, model, it, col):
+        """Tint a Before/After cell by its state, using theme tokens."""
+        keys = _STATE_COLORS.get(model.get_value(it, col))
+        cell.set_property("foreground-set", bool(keys))
+        cell.set_property("background-set", bool(keys))
+        if keys:
+            cell.set_property("foreground", C[keys[0]])
+            cell.set_property("background", C[keys[1]])
 
     def _pending_activated(self, tree, path, _column):
         """Double-click forgets the staged change at once (owner 12-12: the

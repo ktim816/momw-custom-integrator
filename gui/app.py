@@ -26,6 +26,7 @@ from gui.app_pending import AppPending
 from gui.screens.mods import ModsScreen
 from gui.screens.packs import CHECK_TIP, PacksScreen
 from gui.screens.paths import PathsScreen
+from gui.icons import ensure_app_icon
 from gui.netwatch import OFF_TIP, NetWatch
 from gui.widgets import ensure_card_style, menu_button, vbox
 from gui.widgets_popover import popover_box, popover_row, popover_separator
@@ -93,6 +94,7 @@ class App(AppStatus, AppCatalog, AppOpenmw, AppMods, AppCustom, AppRules, AppJob
         self._progress_hide = None
         self._pulse_src = None
 
+        ensure_app_icon()
         self.win = Gtk.Window(title="MOMW Custom Integrator")
         self.win.connect("destroy", self._quit)
         self.win.connect("key-press-event", self._key)

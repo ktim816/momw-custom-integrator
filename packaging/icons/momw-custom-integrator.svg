@@ -1,27 +1,31 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Application icon: a rules list under a gear, on a warm Morrowind tile.
-     Single source for the PNG renders in hicolor/ (brief 90). -->
+<!-- Application icon: rules list under a gear on a dusty bronze tile. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- Single source for the PNG renders in hicolor/ (brief 90). Palette: one
+       clean gold hue for the tile, neutral warm white paper, one cool graphite
+       family for ink and gear (owner 12-22: mid-saturation warm browns read
+       dirty; graphite echoes both Mint greys). Keep this comment INSIDE the
+       root: gdk-pixbuf sniffs only the leading bytes for the svg tag. -->
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0.25" y2="1">
-      <stop offset="0" stop-color="#f2b950"/>
-      <stop offset="0.55" stop-color="#d2762c"/>
-      <stop offset="1" stop-color="#9c3a17"/>
+      <stop offset="0" stop-color="#e9c26a"/>
+      <stop offset="0.55" stop-color="#cf9c3c"/>
+      <stop offset="1" stop-color="#a87a20"/>
     </linearGradient>
     <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fff3d0" stop-opacity="0.4"/>
-      <stop offset="0.6" stop-color="#fff3d0" stop-opacity="0"/>
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/>
     </linearGradient>
     <linearGradient id="sheet" x1="0" y1="0" x2="0.2" y2="1">
-      <stop offset="0" stop-color="#fdf5e0"/>
-      <stop offset="1" stop-color="#efdcb4"/>
+      <stop offset="0" stop-color="#fbf7ee"/>
+      <stop offset="1" stop-color="#f0e8d8"/>
     </linearGradient>
     <!-- One user-space mapping for body and teeth alike: per-element bounding
          boxes would lighten the teeth against the body and read as glass. -->
     <linearGradient id="gear" gradientUnits="userSpaceOnUse"
                     x1="140" y1="130" x2="214" y2="222">
-      <stop offset="0" stop-color="#4a3325"/>
-      <stop offset="1" stop-color="#241811"/>
+      <stop offset="0" stop-color="#43474e"/>
+      <stop offset="1" stop-color="#262a30"/>
     </linearGradient>
     <mask id="gear-hole">
       <rect x="116" y="112" width="124" height="128" fill="#ffffff"/>
@@ -33,18 +37,18 @@
   <rect x="16" y="16" width="224" height="224" rx="48" fill="url(#tile)"/>
   <rect x="16" y="16" width="224" height="224" rx="48" fill="url(#sheen)"/>
   <rect x="17" y="17" width="222" height="222" rx="47" fill="none"
-        stroke="#6d2a12" stroke-opacity="0.45" stroke-width="2"/>
+        stroke="#a87a20" stroke-opacity="0.55" stroke-width="2"/>
 
   <!-- rules list -->
-  <rect x="52" y="52" width="116" height="152" rx="12" fill="#5e2410" opacity="0.28"/>
+  <rect x="52" y="52" width="116" height="152" rx="12" fill="#262a30" opacity="0.18"/>
   <rect x="48" y="46" width="116" height="152" rx="12" fill="url(#sheet)"/>
-  <g fill="#8a4a22">
+  <g fill="#6d737d">
     <rect x="64" y="68" width="12" height="12" rx="3"/>
     <rect x="64" y="100" width="12" height="12" rx="3"/>
     <rect x="64" y="132" width="12" height="12" rx="3"/>
     <rect x="64" y="164" width="12" height="12" rx="3"/>
   </g>
-  <g fill="#5d3a1e">
+  <g fill="#3f434a">
     <rect x="86" y="69" width="62" height="10" rx="5"/>
     <rect x="86" y="101" width="48" height="10" rx="5"/>
     <rect x="86" y="133" width="52" height="10" rx="5"/>

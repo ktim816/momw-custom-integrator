@@ -247,6 +247,24 @@ def data_path_bias_rules(rule_pack, all_data, mlox=None, order=None):
     return data_near_end, data_near_start, data_patterns
 
 
+def warn_nonunique_rule_bases(rules_blocks, base_set, non_unique):
+    """Warn when a rule names a base path that cannot serve as an anchor.
+
+    A base line that is a parent directory of another data path is non-unique
+    (the anchor predicate skips it), so an insert ordered against it anchors
+    at the nearest unique base instead. Surface the deviation instead of
+    letting it ride silently (owner 12-22, same class as the inert-pattern
+    warning). Non-blocking; rides the Problems tab.
+    """
+    named = {p for block in rules_blocks for p in block if p in base_set}
+    bad = sorted(p for p in named if os.path.normpath(p) in non_unique)
+    if bad:
+        run_log.warn(
+            "%d data rule base path(s) are parent directories of other data "
+            "paths (non-unique anchor); their inserts fall back to the walk: "
+            "%s" % (len(bad), "; ".join(bad[:6])))
+
+
 def tail_anchor(base_list, base_set, lower=False, non_unique=frozenset()):
     """The last base entry as it stands in openmw.cfg.
 
@@ -577,6 +595,7 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
     # real config. Uniqueness is one precomputed pass per run (brief 67), shared
     # by the walks and the ends.
     non_unique = non_unique_paths(sorted_data)
+    warn_nonunique_rule_bases(data_rules_blocks, base_data_set, non_unique)
     last_base = tail_anchor(base_data_list, base_data_set,
                             non_unique=non_unique)
     first_base = head_anchor(base_data_list, base_data_set,

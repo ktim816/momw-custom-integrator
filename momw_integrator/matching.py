@@ -3,16 +3,29 @@
 import os
 from pathlib import Path
 
+from . import run_log
 from .text import get_prefix, normalize_path_part
 
 
+def _version_suffix(actual, expected):
+    """A suffix-tolerant match needs a version boundary, not a longer word.
+
+    normalize_path_part strips separators, so 'Pelagiad 1.2' -> 'pelagiad12':
+    the remainder after the expected name must start with a digit (or a 'v'
+    version marker followed by a digit). 'pelagiadredux' is a different mod,
+    not a version of 'pelagiad', and must not ride its yaml seat.
+    """
+    rest = actual[len(expected):]
+    return rest[:1].isdigit() or (rest[:1] == "v" and rest[1:2].isdigit())
+
+
 def component_match(actual, expected):
-    """2 = exact, 1 = actual has an extra suffix, 0 = no match."""
+    """2 = exact, 1 = actual carries a version suffix, 0 = no match."""
     if not expected:
         return 0
     if actual == expected:
         return 2
-    if actual.startswith(expected):
+    if actual.startswith(expected) and _version_suffix(actual, expected):
         return 1
     return 0
 
@@ -26,7 +39,8 @@ def find_mod_component(parts, mod_norm):
     for i, part in enumerate(parts):
         if part == mod_norm:
             return i, 2
-        if best_q == 0 and part.startswith(mod_norm):
+        if best_q == 0 and part.startswith(mod_norm) \
+                and _version_suffix(part, mod_norm):
             best_q = 1
             best_i = i
     return best_i, best_q
@@ -44,9 +58,10 @@ def build_data_path_index(yaml_order):
 def _candidates(parts, index):
     """Entries whose mod component prefixes some path part, in yaml order.
 
-    find_mod_component accepts a part equal to mod_norm or starting with it,
-    so enumerating every part prefix finds exactly the entries a full scan
-    would keep; ascending idx preserves the strict > tie-break (brief 08).
+    find_mod_component accepts a part equal to mod_norm or carrying a version
+    suffix of it, so enumerating every part prefix finds exactly the entries a
+    full scan would keep; ascending idx preserves the strict > tie-break
+    (brief 08).
     """
     found = {}
     for part in parts:
@@ -68,6 +83,8 @@ def get_data_path_yaml_index(path_str, index, replace_map):
         best_key = None
         for idx, mod_norm, extra_norms in candidates:
             mi, mod_q = find_mod_component(parts, mod_norm)
+            if not mod_q:
+                continue
             if not extra_norms:
                 score = (mod_q, 0, mi, idx)
                 key = (idx, -1)
@@ -104,14 +121,23 @@ def get_data_path_yaml_index(path_str, index, replace_map):
         if best_key is not None:
             return best_key
 
-        # Fallback by numeric prefix ("00 Core Files" ~ "00 Epic Plants")
+        # Fallback by numeric prefix ("00 Core Files" ~ "00 Epic Plants").
+        # Last resort only: the extra component shares a number, not a name,
+        # so the seat can be a different mod -- warn, never silent.
         for idx, mod_norm, extra_norms in candidates:
-            mi, _ = find_mod_component(parts, mod_norm)
+            mi, mod_q = find_mod_component(parts, mod_norm)
+            if not mod_q:
+                continue
             for i in range(mi + 1, len(parts)):
                 cp = get_prefix(parts[i])
                 if cp:
                     for ei, en in enumerate(extra_norms):
                         if get_prefix(en) == cp:
+                            run_log.warn(
+                                "Data path '%s' matched data-path-order.yml "
+                                "entry '%s / %s' by numeric prefix only; "
+                                "check the placement" % (path_str, mod_norm, en)
+                            )
                             return (idx, ei)
         return None
 

@@ -1,7 +1,7 @@
 app-id: io.github.ktim816.MomwCustomIntegrator
-runtime: org.gnome.Platform
-runtime-version: "51"
-sdk: org.gnome.Sdk
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
 command: momw-gui
 
 finish-args:
@@ -19,8 +19,52 @@ finish-args:
   - --talk-name=org.freedesktop.Notifications
 
 modules:
-  # Embedded terminal (VTE 2.91, GTK3 widget); the GNOME 51 runtime ships no
-  # Vte typelib, so it is built here (owner 12-14). GTK4 line and Vala bindings
+  # org.freedesktop.Platform 26.08 already ships the GTK3 stack (GTK3 3.24,
+  # glib 2.88, pango 1.58, cairo 1.18, gdk-pixbuf, librsvg 2.63, harfbuzz,
+  # fribidi, fontconfig, freetype) plus python3.14 and the
+  # Gtk/Gdk/Pango/PangoCairo/Notify/cairo typelibs (brief 91). Only the Python
+  # bindings and the GTK3-only extras are missing, so they are built here; the
+  # runtime stack is used as-is, never shadowed by duplicates. SVG decoding
+  # uses the runtime's glycin loader: an in-process librsvg 2.40 pixbuf loader
+  # was tried and removed (owner 12-22) because gdk-pixbuf 2.44 prefers its
+  # glycin backend over any GDK_PIXBUF_MODULE_FILE override, and the cold-start
+  # win was ~1-2 s against a structural ~28 s (see scratch/b91_step0_report.md).
+  - name: pycairo
+    buildsystem: meson
+    config-opts:
+      - -Dpython=/usr/bin/python3
+      - -Dtests=false
+    sources:
+      - type: archive
+        url: https://github.com/pygobject/pycairo/releases/download/v1.29.2/pycairo-1.29.2.tar.gz
+        sha256: 3e69fff74fe64f5ba2dfa31f67c6bdf26413342574047437d2ac520d35e9a489
+  # PyGObject: the gi Python module plus the _gi_cairo foreign bridge
+  # (gi.require_foreign("cairo")); built against the runtime glib/GTK3 and the
+  # pycairo above. Installs into /app/lib/python3.14/site-packages, which the
+  # launcher adds to PYTHONPATH.
+  - name: pygobject
+    buildsystem: meson
+    config-opts:
+      - -Dpython=/usr/bin/python3
+      - -Dpycairo=enabled
+      - -Dtests=false
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/pygobject/3.58/pygobject-3.58.2.tar.gz
+        sha256: 8247a76cf09b259e604d2d57320aecd5f4e904c20ce85604030f8678e3ea49e9
+  # Standard fallback icon theme: the runtime ships only hicolor. Host Mint
+  # themes/icons show through XDG_DATA_DIRS (/run/host/share); this guarantees
+  # icons on any host. The full Mint icon themes are NOT bundled: their Grey
+  # variants symlink into 310 MB of base themes, against the lean goal (owner
+  # 12-22: Adwaita + host only).
+  - name: adwaita-icon-theme
+    buildsystem: meson
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/adwaita-icon-theme/49/adwaita-icon-theme-49.0.tar.xz
+        sha256: 65166461d1b278aa942f59aa8d0fccf1108d71c65f372c6266e172449791755c
+  # Embedded terminal (VTE 2.91, GTK3 widget); the runtime ships no Vte
+  # typelib, so it is built here (owner 12-14). GTK4 line and Vala bindings
   # are off: the app is GTK3 and Python-only.
   - name: vte
     buildsystem: meson
@@ -38,13 +82,13 @@ modules:
       - type: archive
         url: https://download.gnome.org/sources/vte/0.76/vte-0.76.2.tar.xz
         sha256: e3dc6082d5bd70f8aafaaad2cdfcaf7e51da6ba00a919b11ddac6efa09c72847
-  # GTK3 source editor for the TOML preview; the GNOME 51 runtime only ships
-  # GtkSourceView 5 (GTK4), so the GTK3 line is built here (owner 12-08).
+  # GTK3 source editor for the TOML preview; the runtime ships no GtkSourceView
+  # 3 typelib, so the GTK3 line is built here (owner 12-08).
   - name: gtksourceview
     buildsystem: autotools
     build-options:
-      # GCC 14+ in the GNOME 51 Sdk promotes this old-code warning to an
-      # error (gtksourceview.c set_source_buffer); keep it a warning.
+      # GCC 14+ (the freedesktop 26.08 Sdk ships GCC 16) promotes this old-code
+      # warning to an error (gtksourceview.c set_source_buffer); keep it a warning.
       cflags: -Wno-error=incompatible-pointer-types
     config-opts:
       - --disable-static
@@ -60,11 +104,13 @@ modules:
       - cp -a gui momw_integrator /app/lib/momw-custom-integrator/
       - find /app/lib/momw-custom-integrator -name __pycache__ -type d -prune -exec rm -rf {} +
       # /app is read-only at runtime, so Python can never write .pyc there.
-      # Ship bytecode built by the Sdk interpreter. unchecked-hash skips
-      # source validation: ostree normalizes mtimes on checkout, which would
-      # invalidate a timestamp-based .pyc on every launch.
+      # Ship bytecode built by the Sdk interpreter (same 3.14 as the runtime).
+      # unchecked-hash skips source validation: ostree normalizes mtimes on
+      # checkout, which would invalidate a timestamp-based .pyc on every launch.
       - python3 -m compileall -q --invalidation-mode unchecked-hash /app/lib/momw-custom-integrator
-      - printf '#!/bin/sh\nexec env PYTHONPATH=/app/lib/momw-custom-integrator /usr/bin/python3 -m momw_integrator "$@"\n' > /app/bin/momw-gui
+      # The gi/cairo bindings live in /app/lib/python3.14/site-packages (the
+      # glob keeps the launcher independent of the runtime python minor version).
+      - printf '#!/bin/sh\nexec env PYTHONPATH="/app/lib/momw-custom-integrator:$(echo /app/lib/python3.*/site-packages)" /usr/bin/python3 -m momw_integrator "$@"\n' > /app/bin/momw-gui
       - chmod 0755 /app/bin/momw-gui
       - printf '[Desktop Entry]\nType=Application\nName=MOMW Custom Integrator\nComment=Manage Modding-OpenMW pack customizations\nExec=momw-gui\nTerminal=false\nCategories=Game;Utility;\n' > /app/share/applications/io.github.ktim816.MomwCustomIntegrator.desktop
     sources:

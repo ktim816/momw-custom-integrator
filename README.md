@@ -34,7 +34,8 @@ are left alone.
   `python3-cairo`, `gir1.2-gtk-3.0`, `gir1.2-pango-1.0`, `libglib2.0-bin`
 - OpenMW and `momw-configurator` (from the MOMW tools pack)
 - MLOX rule files and order YAMLs
-- `umo` is optional, only for downloading custom mods
+- `umo` (from the MOMW tools pack): needed for Install/Update of packs,
+  Update custom mods and Remove custom mods; the rest of the app works without it
 
 Plugin sorting needs the external MLOX CLI 1.1.5+ (`mlox_linux`, about 97 MB).
 It is not bundled with the app or its packages. The easy way is the

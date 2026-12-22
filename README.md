@@ -1,14 +1,31 @@
-# MOMW Custom Integrator
+<div align="center">
+  <img src="packaging/icons/hicolor/256x256/apps/momw-custom-integrator.png" alt="MOMW Custom Integrator icon" width="120">
+  <h1>MOMW Custom Integrator</h1>
+  <h3>Customize Modding-OpenMW mod lists without editing files by hand.</h3>
+  <p>
+    <a href="https://github.com/ktim816/momw-custom-integrator/releases"><img src="https://img.shields.io/github/v/release/ktim816/momw-custom-integrator" alt="Latest release"></a>
+    <a href="https://github.com/ktim816/momw-custom-integrator/releases"><img src="https://img.shields.io/github/downloads/ktim816/momw-custom-integrator/total" alt="Total downloads"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/ktim816/momw-custom-integrator" alt="License: MIT"></a>
+  </p>
+</div>
 
 A desktop app for customizing [Modding-OpenMW](https://modding-openmw.com) (MOMW)
 mod lists. It builds `openmw.cfg` for each pack you have installed, lets you
-switch custom mods on and off without editing files by hand, and adapts your
+switch custom mods on and off, sorts plugins and data paths, and adapts your
 customization rules when mod folders move or get renamed.
 
-> **Warning**
+> [!WARNING]
 > Custom configurations are an experimental MOMW feature and are not supported
 > by the Modding-OpenMW team. This is an independent front-end, not an official
 > MOMW project. Check the resulting setup yourself before playing.
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/packs.png" alt="Pack selection: installed MOMW packs with per-pack state" width="900">
+  <img src="docs/screenshots/mods.png" alt="Step 3: custom mods and plugins with on/off toggles" width="900">
+  <img src="docs/screenshots/sort.png" alt="Sort result preview: data paths, plugins and TOML tabs" width="900">
+</p>
 
 ## What it does
 
@@ -28,51 +45,38 @@ dialog shows which `removeData` / `removeContent` rules no longer match what is
 on disk and rewrites them after your confirmation. Rules of an uninstalled pack
 are left alone.
 
-## Requirements
+## Features
 
-- Python 3.12 with PyGObject and GTK 3: `python3-gi`, `python3-gi-cairo`,
-  `python3-cairo`, `gir1.2-gtk-3.0`, `gir1.2-pango-1.0`, `libglib2.0-bin`
-- OpenMW and `momw-configurator` (from the MOMW tools pack)
-- MLOX rule files and order YAMLs
-- `umo` (from the MOMW tools pack): needed for Install/Update of packs,
-  Update custom mods and Remove custom mods; the rest of the app works without it
+- **Custom mod toggles per pack.** Switch mods on and off without touching
+  files by hand; only the active pack's block in the TOML is rewritten.
+- **Plugin sorting through the external MLOX CLI** with a dry-run preview of
+  data paths, plugins and the resulting TOML before anything is written.
+- **Data-path sorting built in** - no external tool needed for it.
+- **Rule adaptation.** When mod folders move or get renamed, see which rules
+  no longer match what is on disk and rewrite them after your confirmation.
+- **Rule order editor** with per-pack rule-file sections and shared base/user
+  rules.
+- **Configurator flags dialog** carrying the upstream `--help` text; the list
+  source stays locked.
+- **One-click downloads.** The app fetches the MLOX CLI and the MOMW tools
+  pack itself, sha256-verified, with update and reinstall paths.
+- **Rebuild debt tracking.** After changes the app tells you when
+  `openmw.cfg` needs a rebuild, and keeps that owed state per pack and site.
 
-Plugin sorting needs the external MLOX CLI 1.1.5+ (`mlox_linux`, about 97 MB).
-It is not bundled with the app or its packages. The easy way is the
-**Download MLOX** button on step 1: the app fetches the official release,
-verifies its sha256 and installs it into `~/.local/bin/mlox_linux`. Manual
-install works too:
-
-```bash
-curl -L -o ~/.local/bin/mlox_linux \
-  https://github.com/rfuzzo/mlox/releases/download/1.1.5/mlox_linux
-chmod +x ~/.local/bin/mlox_linux
-```
-
-The app looks for the binary in `~/.local/bin` and on `PATH`. Without a working
-MLOX the Sort button stays blocked and tells you why. Sorting data paths does
-not need the CLI.
-
-The MOMW tools pack itself is fetched from step 1 too: the **Download Tools
-Pack** button downloads the newest release tag from the upstream GitLab
-package registry (about 281 MB) into the folder named in the field (default
-`~/Modding/momw-tools-pack-linux`). When a newer tag appears the button becomes
-**Update Tools Pack**: the pack contents are replaced, while your `.json` and
-`.toml` settings are carried into `backup/` inside the new pack and kept across
-updates. The `umo` AppImage is re-extracted automatically after an update.
-Both download buttons stay in place: while the upstream check runs they read
-**Checking version...** and are blocked, and once the installed version is the
-newest one they become **Reinstall MLOX** / **Reinstall Tools Pack** - a repair
-path for a damaged install.
-
-Developed and tested on Linux Mint (Cinnamon, X11). Other setups are untested.
-
-## Install
+## Download and install
 
 Prebuilt packages are attached to the
 [GitHub releases](https://github.com/ktim816/momw-custom-integrator/releases):
-a `.deb` for Debian/Ubuntu/Mint, a Flatpak bundle and a self-contained
-`.AppImage`.
+
+| Format | Package | Notes |
+| :-- | :-- | :-- |
+| **Debian / Ubuntu / Mint** | `.deb` | dependencies resolved by apt |
+| **Any distro with Flatpak** | `.flatpak` bundle | GNOME runtime; sandbox grants home access |
+| **Ubuntu 24.04+ / Mint 22+ / Debian 13+** | `.AppImage` | self-contained, glibc 2.39+; nothing installed |
+
+The MOMW tools pack, `umo` and the MLOX CLI are **not bundled**: they run as
+ordinary host processes, and the app downloads them from step 1 (see
+[Requirements](#requirements)).
 
 ### Debian / Ubuntu / Mint
 
@@ -113,8 +117,7 @@ chmod +x momw-custom-integrator-<version>-x86_64.AppImage
 
 It is built on Ubuntu 24.04 (noble), so the host needs glibc 2.39 or newer
 (Ubuntu 24.04+, Linux Mint 22+, Debian 13+). On older distributions use the
-`.deb` or the Flatpak instead. The MOMW tools, `umo` and MLOX are not bundled:
-they run as ordinary host processes, exactly as with the `.deb`.
+`.deb` or the Flatpak instead.
 
 Building it yourself needs `fakeroot`, `mksquashfs-tools`, `libgtk-3-bin` and
 `libglib2.0-bin` on the build host; the script fetches appimage-builder itself
@@ -133,6 +136,45 @@ python3 -m momw_integrator
 
 On first run set the paths: mods root, `openmw.cfg`, `momw-customizations.toml`,
 the MOMW tools directory, and the MLOX/order directories.
+
+## Requirements
+
+- Python 3.12 with PyGObject and GTK 3: `python3-gi`, `python3-gi-cairo`,
+  `python3-cairo`, `gir1.2-gtk-3.0`, `gir1.2-pango-1.0`, `libglib2.0-bin`
+- OpenMW and `momw-configurator` (from the MOMW tools pack)
+- MLOX rule files and order YAMLs
+- `umo` (from the MOMW tools pack): needed for Install/Update of packs,
+  Update custom mods and Remove custom mods; the rest of the app works without it
+
+Plugin sorting needs the external MLOX CLI 1.1.5+ (`mlox_linux`, about 97 MB).
+It is not bundled with the app or its packages. The easy way is the
+**Download MLOX** button on step 1: the app fetches the official release,
+verifies its sha256 and installs it into `~/.local/bin/mlox_linux`. Manual
+install works too:
+
+```bash
+curl -L -o ~/.local/bin/mlox_linux \
+  https://github.com/rfuzzo/mlox/releases/download/1.1.5/mlox_linux
+chmod +x ~/.local/bin/mlox_linux
+```
+
+The app looks for the binary in `~/.local/bin` and on `PATH`. Without a working
+MLOX the Sort button stays blocked and tells you why. Sorting data paths does
+not need the CLI.
+
+The MOMW tools pack itself is fetched from step 1 too: the **Download Tools
+Pack** button downloads the newest release tag from the upstream GitLab
+package registry (about 281 MB) into the folder named in the field (default
+`~/Modding/momw-tools-pack-linux`). When a newer tag appears the button becomes
+**Update Tools Pack**: the pack contents are replaced, while your `.json` and
+`.toml` settings are carried into `backup/` inside the new pack and kept across
+updates. The `umo` AppImage is re-extracted automatically after an update.
+Both download buttons stay in place: while the upstream check runs they read
+**Checking version...** and are blocked, and once the installed version is the
+newest one they become **Reinstall MLOX** / **Reinstall Tools Pack** - a repair
+path for a damaged install.
+
+Developed and tested on Linux Mint (Cinnamon, X11). Other setups are untested.
 
 ## Good to know
 

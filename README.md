@@ -1,13 +1,16 @@
-<div align="center">
-  <img src="packaging/icons/hicolor/256x256/apps/momw-custom-integrator.png" alt="MOMW Custom Integrator icon" width="120">
-  <h1>MOMW Custom Integrator</h1>
-  <h3>Customize Modding-OpenMW mod lists without editing files by hand.</h3>
-  <p>
-    <a href="https://github.com/ktim816/momw-custom-integrator/releases"><img src="https://img.shields.io/github/v/release/ktim816/momw-custom-integrator" alt="Latest release"></a>
-    <a href="https://github.com/ktim816/momw-custom-integrator/releases"><img src="https://img.shields.io/github/downloads/ktim816/momw-custom-integrator/total" alt="Total downloads"></a>
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/ktim816/momw-custom-integrator" alt="License: MIT"></a>
-  </p>
-</div>
+<p align="center">
+  <img src="packaging/icons/hicolor/128x128/apps/momw-custom-integrator.png" alt="MOMW Custom Integrator icon" width="128">
+</p>
+
+<h1 align="center">MOMW Custom Integrator</h1>
+
+<h3 align="center">Customize Modding-OpenMW mod lists without editing files by hand.</h3>
+
+<p align="center">
+  <a href="https://github.com/ktim816/momw-custom-integrator/releases"><img src="https://img.shields.io/github/v/release/ktim816/momw-custom-integrator" alt="Latest release"></a>
+  <a href="https://github.com/ktim816/momw-custom-integrator/releases"><img src="https://img.shields.io/github/downloads/ktim816/momw-custom-integrator/total" alt="Total downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/ktim816/momw-custom-integrator" alt="License: MIT"></a>
+</p>
 
 A desktop app for customizing [Modding-OpenMW](https://modding-openmw.com) (MOMW)
 mod lists. It builds `openmw.cfg` for each pack you have installed, lets you

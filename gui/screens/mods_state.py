@@ -11,6 +11,7 @@ gi.require_version("PangoCairo", "1.0")
 
 from typing import TYPE_CHECKING
 
+from momw_integrator import umo_mods
 from momw_integrator.blacklist import prepare, state_pre
 from momw_integrator.text import norm_key, normalize_path_part
 
@@ -137,6 +138,48 @@ class ModsState:
         key = row["name"] if row["custom"] else norm_key(row["name"])
         return key in staged
 
+    def _custom_home(self, node):
+        """(mod root, folder name, under_umo) of a custom row, or None.
+
+        The home is the first folder under custom/umo, or the mod root
+        directly under custom/; children inherit their root's home.
+        """
+        if not node.paths:
+            return None
+        root = os.path.join(self.app.mods_dir or "", "custom")
+        rel = os.path.relpath(node.paths[0], root)
+        if rel.startswith(".."):
+            return None
+        parts = [p for p in rel.split(os.sep) if p not in (".", "")]
+        if not parts:
+            return None
+        if parts[0] == "umo":
+            if len(parts) < 2:
+                return None
+            return os.path.join(root, "umo", parts[1]), parts[1], True
+        return os.path.join(root, parts[0]), parts[0], False
+
+    def _custom_management(self, node):
+        """managed | unmanaged | unknown for one custom mod row.
+
+        A manual mod directly under custom/ is never umo-managed: location
+        alone verdicts it. Under custom/umo the warm session index decides;
+        a cold index is no verdict (brief 01).
+        """
+        home = self._custom_home(node)
+        if home is None:
+            return "unknown"
+        _root, name, under_umo = home
+        if not under_umo:
+            return "unmanaged"
+        index = umo_mods.cached("custom")
+        if index is None:
+            return "unknown"
+        return "managed" if name in (index.get("by_dir") or {}) else "unmanaged"
+
+    def _custom_unmanaged(self, node):
+        return self._custom_management(node) == "unmanaged"
+
     def _node_state(self, node, m, prepared, custom, staged=()):
         """Recompute enable/state flags. Pairs, replaced and stale stay as built.
 
@@ -189,6 +232,8 @@ class ModsState:
             node.enabled, node.mixed, node.orphan = True, False, False
             state = "Active"
 
+        if custom and state == "Active" and self._custom_unmanaged(node):
+            state = "Unmanaged"
         node.blocked = not node.enabled
         node.pending = self._node_pending(node, staged, custom)
         node.state = "Pending" if node.pending else state

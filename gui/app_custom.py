@@ -116,16 +116,7 @@ class AppCustom:
                     GLib.idle_add(
                         self._set_progress, None, "Moving mod folders to trash"
                     )
-                    approved, result["refused"] = commands.deletion_plan(
-                        targets, self.mods_dir, self.settings["momw_cache_dir"]
-                    )
-                    for _name, paths in approved:
-                        for path in paths:
-                            try:
-                                result["trash"].append(self._delete_one(path))
-                            except Exception as exc:
-                                # EACCES and friends reach the user, not the log.
-                                result["trash"].append((path, "failed", str(exc)))
+                    result["trash"], result["refused"] = self._trash_plan(targets)
             except Exception as exc:
                 # Whatever happens, return a result so busy is released.
                 result["code"], result["error"] = 1, str(exc)
@@ -143,15 +134,7 @@ class AppCustom:
                 return
             self._finish_custom_remove(targets, report_survivors=not delete_disk)
             if delete_disk:
-                lines = [
-                    "%s: %s" % (path, status + (" (%s)" % reason if reason else ""))
-                    for path, status, reason in result["trash"]
-                ]
-                lines += [
-                    "%s: refused (%s)" % (name, why)
-                    for name, why in result["refused"]
-                ]
-                self.say("Moved to trash - " + "; ".join(lines))
+                self._trash_say(result)
 
         self.run_task("Remove with umo", work, done, fraction=None)
 
@@ -211,6 +194,63 @@ class AppCustom:
             return path, "failed", "still present after gio trash"
         return path, "trashed", ""
 
+    def trash_custom_mods(self, targets):
+        """Trash unmanaged custom/umo folders headless (owner 12-22).
+
+        The menu's removal slot becomes this once the modlist no longer
+        lists the mod: umo remove would fail on a folder it does not manage.
+        Same blocking job and post-flow as Remove with umo.
+        """
+        if not self._require_mods_dir():
+            return
+        if self.is_busy():
+            self.say(BUSY_MSG)
+            return
+        from gui.screens.mods_dialogs import TrashModsDialog
+
+        dlg = TrashModsDialog(self, targets)
+        answer = dlg.run()
+        dlg.destroy()
+        if answer != Gtk.ResponseType.OK:
+            self.say("Trash cancelled.")
+            return
+
+        def work():
+            trash, refused = self._trash_plan(targets)
+            return {"trash": trash, "refused": refused}
+
+        def done(result):
+            self._trash_say(result)
+            self._finish_custom_remove(targets, report_survivors=False)
+
+        self.run_task("Move to trash", work, done, fraction=None)
+
+    def _trash_plan(self, targets):
+        """(trash, refused) of the guarded headless trash move (brief 25)."""
+        approved, refused = commands.deletion_plan(
+            targets, self.mods_dir, self.settings["momw_cache_dir"]
+        )
+        trash = []
+        for _name, paths in approved:
+            for path in paths:
+                try:
+                    trash.append(self._delete_one(path))
+                except Exception as exc:
+                    # EACCES and friends reach the user, not the log.
+                    trash.append((path, "failed", str(exc)))
+        return trash, refused
+
+    def _trash_say(self, result):
+        lines = [
+            "%s: %s" % (path, status + (" (%s)" % reason if reason else ""))
+            for path, status, reason in result["trash"]
+        ]
+        lines += [
+            "%s: refused (%s)" % (name, why)
+            for name, why in result["refused"]
+        ]
+        self.say("Moved to trash - " + "; ".join(lines))
+
     def _finish_custom_remove(self, targets, report_survivors):
         """Incremental rescan (removed folders leave the cache) + rebuild debt."""
         # Removed mods can orphan their rules; offer Adapt once the rescan
@@ -237,7 +277,7 @@ class AppCustom:
                 # An accepted run with the folder still on disk is not a clean
                 # removal.
                 self.say(
-                    "umo was accepted, but these folders are still on disk: "
+                    "Removed from umo; kept on disk as unmanaged: "
                     + ", ".join(survived)
                 )
 

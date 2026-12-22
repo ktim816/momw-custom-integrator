@@ -189,13 +189,10 @@ class ModsActions:
             )
             targets, reason = self._umo_remove_targets(rows, header, nested)
             menu.append(Gtk.SeparatorMenuItem())
-            suffix = " (%d)" % len(targets) if len(targets) > 1 else ""
-            item(
-                "Remove with umo" + suffix,
-                lambda: self.app.remove_custom_mods(targets),
-                bool(targets) and not reason,
-                reason or "Remove the mod via umo; optionally move its folders to the trash",
+            label, cb, sensitive, tip = self._custom_remove_slot(
+                rows, targets, reason, header, nested
             )
+            item(label, cb, sensitive, tip)
         _popup_menu(menu, sel, event)
         return True
 
@@ -210,12 +207,15 @@ class ModsActions:
         parent = model.iter_parent(it)
         return parent is None or bool(model.get_value(parent, T_HEADER))
 
-    def _umo_remove_targets(self, rows, header=False, nested=False):
+    def _umo_remove_targets(self, rows, header=False, nested=False,
+                            umo_only=True):
         """Whole-mod targets under custom/umo, or the reason removal is blocked.
 
         Only the top-level row of a mod qualifies; any child row in the
         selection blocks the whole item, nothing is silently dropped.
         Resolution starts at settings mods_dir; no pack name is hardcoded.
+        umo_only=False widens the roots to manual custom/ mods for the trash
+        slot; the umo tree as a whole is never a target.
         """
         if self.app.is_busy():
             return [], "A terminal job is already running"
@@ -227,25 +227,75 @@ class ModsActions:
         mods_dir = self.app.mods_dir
         if not mods_dir:
             return [], "Set the mods folder on step 1 first"
-        umo_root = os.path.join(mods_dir, "custom", "umo")
+        base = os.path.join(mods_dir, "custom", "umo") if umo_only else \
+            os.path.join(mods_dir, "custom")
         targets = {}
         for node in rows:
             inside = []
             for p in getattr(node, "paths", None) or []:
-                rel = os.path.relpath(p, umo_root)
+                rel = os.path.relpath(p, base)
                 if rel.startswith(".."):
                     continue
-                first = rel.split(os.sep)[0]
-                if first and first != ".":
-                    inside.append(first)
+                parts = [c for c in rel.split(os.sep) if c not in (".", "")]
+                if not parts:
+                    continue
+                if umo_only:
+                    inside.append((parts[0], os.path.join(base, parts[0])))
+                elif parts[0] == "umo":
+                    if len(parts) > 1:
+                        inside.append(
+                            (parts[1], os.path.join(base, "umo", parts[1]))
+                        )
+                else:
+                    inside.append((parts[0], os.path.join(base, parts[0])))
             if not inside:
-                return [], "Only mods under custom/umo can be removed with umo"
-            for name in inside:
-                targets.setdefault(name, os.path.join(umo_root, name))
+                return [], (
+                    "Only mods under custom/umo can be removed with umo"
+                    if umo_only else
+                    "Only mod folders under custom/ can be moved to trash"
+                )
+            for name, path in inside:
+                targets.setdefault(name, path)
         for path in sorted(targets.values()):
             if not self.app.isdir(path):
                 return [], "The mod folder is not on disk: " + path
         return sorted(targets.items()), ""
+
+    def _custom_remove_slot(self, rows, targets, reason, header=False,
+                            nested=False):
+        """(label, callback, sensitive, tip) of the custom removal slot.
+
+        Unmanaged mods (manual custom/ folders, or custom/umo folders the
+        warm umo index no longer lists) get Move to trash: umo remove would
+        fail on a mod the modlist does not carry. A mixed selection blocks
+        with a reason, like the nested-row rule.
+        """
+        kinds = [self._custom_management(r) for r in rows]
+        # The umo-root membership verdict is superseded by the management
+        # classification; guard reasons (busy, nested, headers) still stand.
+        open_reason = "" if reason == (
+            "Only mods under custom/umo can be removed with umo"
+        ) else reason
+        if rows and not open_reason and all(k == "unmanaged" for k in kinds):
+            trash, treason = self._umo_remove_targets(
+                rows, header, nested, umo_only=False
+            )
+            suffix = " (%d)" % len(trash) if len(trash) > 1 else ""
+            return (
+                "Move to trash" + suffix,
+                lambda: self.app.trash_custom_mods(trash),
+                not treason,
+                treason or "Move the unmanaged mod folders to the trash",
+            )
+        if rows and not open_reason and "unmanaged" in kinds and "managed" in kinds:
+            reason = "Mixed managed and unmanaged mods: act on them separately"
+        suffix = " (%d)" % len(targets) if len(targets) > 1 else ""
+        return (
+            "Remove with umo" + suffix,
+            lambda: self.app.remove_custom_mods(targets),
+            bool(targets) and not reason,
+            reason or "Remove the mod via umo; optionally move its folders to the trash",
+        )
 
     def _update_info(self):
         m = self.app.model

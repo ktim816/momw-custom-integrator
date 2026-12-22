@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Application icon: a rules list under a gear, on a warm Morrowind tile.
+     Single source for the PNG renders in hicolor/ (brief 90). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.25" y2="1">
+      <stop offset="0" stop-color="#f2b950"/>
+      <stop offset="0.55" stop-color="#d2762c"/>
+      <stop offset="1" stop-color="#9c3a17"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff3d0" stop-opacity="0.4"/>
+      <stop offset="0.6" stop-color="#fff3d0" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sheet" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0" stop-color="#fdf5e0"/>
+      <stop offset="1" stop-color="#efdcb4"/>
+    </linearGradient>
+    <!-- One user-space mapping for body and teeth alike: per-element bounding
+         boxes would lighten the teeth against the body and read as glass. -->
+    <linearGradient id="gear" gradientUnits="userSpaceOnUse"
+                    x1="140" y1="130" x2="214" y2="222">
+      <stop offset="0" stop-color="#4a3325"/>
+      <stop offset="1" stop-color="#241811"/>
+    </linearGradient>
+    <mask id="gear-hole">
+      <rect x="116" y="112" width="124" height="128" fill="#ffffff"/>
+      <circle cx="178" cy="176" r="14" fill="#000000"/>
+    </mask>
+  </defs>
+
+  <!-- tile -->
+  <rect x="16" y="16" width="224" height="224" rx="48" fill="url(#tile)"/>
+  <rect x="16" y="16" width="224" height="224" rx="48" fill="url(#sheen)"/>
+  <rect x="17" y="17" width="222" height="222" rx="47" fill="none"
+        stroke="#6d2a12" stroke-opacity="0.45" stroke-width="2"/>
+
+  <!-- rules list -->
+  <rect x="52" y="52" width="116" height="152" rx="12" fill="#5e2410" opacity="0.28"/>
+  <rect x="48" y="46" width="116" height="152" rx="12" fill="url(#sheet)"/>
+  <g fill="#8a4a22">
+    <rect x="64" y="68" width="12" height="12" rx="3"/>
+    <rect x="64" y="100" width="12" height="12" rx="3"/>
+    <rect x="64" y="132" width="12" height="12" rx="3"/>
+    <rect x="64" y="164" width="12" height="12" rx="3"/>
+  </g>
+  <g fill="#5d3a1e">
+    <rect x="86" y="69" width="62" height="10" rx="5"/>
+    <rect x="86" y="101" width="48" height="10" rx="5"/>
+    <rect x="86" y="133" width="52" height="10" rx="5"/>
+    <rect x="86" y="165" width="40" height="10" rx="5"/>
+  </g>
+  <!-- gear -->
+  <g mask="url(#gear-hole)" fill="url(#gear)">
+    <circle cx="178" cy="176" r="36"/>
+    <g transform="translate(178,176)">
+      <rect x="-8" y="-46" width="16" height="20" rx="4"/>
+      <rect x="-8" y="-46" width="16" height="20" rx="4" transform="rotate(45)"/>
+      <rect x="-8" y="-46" width="16" height="20" rx="4" transform="rotate(90)"/>
+      <rect x="-8" y="-46" width="16" height="20" rx="4" transform="rotate(135)"/>
+      <rect x="-8" y="-46" width="16" height="20" rx="4" transform="rotate(180)"/>
+      <rect x="-8" y="-46" width="16" height="20" rx="4" transform="rotate(225)"/>
+      <rect x="-8" y="-46" width="16" height="20" rx="4" transform="rotate(270)"/>
+      <rect x="-8" y="-46" width="16" height="20" rx="4" transform="rotate(315)"/>
+    </g>
+  </g>
+</svg>

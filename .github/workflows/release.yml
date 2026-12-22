@@ -1,4 +1,5 @@
-# Release pipeline: .deb + .flatpak + small changelog attached to a GitHub Release.
+# Release pipeline: .deb + .flatpak + .AppImage + small changelog attached to a
+# GitHub Release.
 # Triggers ONLY on an explicit version tag push (owner decision) or manual
 # workflow_dispatch with a version input. Ordinary commits never trigger a release.
 # Calls the EXISTING packaging scripts; introduces no launchers/manifests/readers.
@@ -72,7 +73,8 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y dpkg-dev python3-gi python3-gi-cairo python3-cairo \
-            gir1.2-gtk-3.0 gir1.2-pango-1.0 gir1.2-gtksource-3.0 libglib2.0-bin
+            gir1.2-gtk-3.0 gir1.2-pango-1.0 gir1.2-gtksource-3.0 libglib2.0-bin \
+            python3-yaml
       - name: Dependency gate
         run: python3 packaging/check-deps.py
       - name: Build .deb (existing script, explicit version)
@@ -105,8 +107,30 @@ jobs:
           name: flatpak
           path: dist/*.flatpak
 
+  appimage:
+    needs: meta
+    # noble base: its glibc is the floor documented for the AppImage.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build + runtime deps (check-deps needs them to resolve owners)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev python3-gi python3-gi-cairo python3-cairo \
+            gir1.2-gtk-3.0 gir1.2-pango-1.0 gir1.2-gtksource-3.0 libglib2.0-bin \
+            python3-yaml fakeroot mksquashfs-tools libgtk-3-bin
+      - name: Dependency gate
+        run: python3 packaging/check-deps.py
+      - name: Build AppImage (existing script, explicit version)
+        run: bash packaging/build-appimage.sh "${{ needs.meta.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: build/*.AppImage
+
   release:
-    needs: [meta, deb, flatpak]
+    needs: [meta, deb, flatpak, appimage]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

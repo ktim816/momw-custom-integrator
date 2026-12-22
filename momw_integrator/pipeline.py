@@ -32,6 +32,7 @@ from .mlox_rules import (
     expand_data_patterns,
     expand_data_rule_blocks,
     parse_data_path_order_blocks,
+    resolve_pattern,
 )
 from .openmw_cfg import read_cfg
 from .pending import PendingEdits
@@ -224,12 +225,23 @@ def data_path_bias_rules(rule_pack, all_data, mlox=None, order=None):
     relocated. Returns (data_near_end, data_near_start, data_patterns).
     """
     data_patterns, near_end_patterns, near_start_patterns = [], [], []
+    unresolved = []
     for file in rule_paths.data_path_rule_files(mlox=mlox, pack=rule_pack,
                                                 order=order):
         blocks, near_end, near_start = parse_data_path_order_blocks(file)
         data_patterns.extend(blocks)
         near_end_patterns.extend(near_end)
         near_start_patterns.extend(near_start)
+        for pat in [p for b in blocks for p in b] + near_end + near_start:
+            if not resolve_pattern(pat, all_data):
+                unresolved.append("%s [%s]" % (pat, file.name))
+    if unresolved:
+        # A data rule naming no known path is inert (a typo, an absent mod, or
+        # a pre-Replace name): surface it instead of dropping it silently
+        # (owner 12-22). Non-blocking; rides the Problems tab.
+        run_log.warn(
+            "%d data rule pattern(s) name no known path (inert): %s"
+            % (len(unresolved), "; ".join(unresolved[:6])))
     data_near_end = expand_data_patterns(near_end_patterns, all_data)
     data_near_start = expand_data_patterns(near_start_patterns, all_data)
     return data_near_end, data_near_start, data_patterns
@@ -342,16 +354,23 @@ def _plugin_sort_leg(rule_pack, base_plugins_list, custom_plugins_list,
 def _group_data_inserts(sorted_data, custom_data_set, near_end_set, last_base,
                         base_data_set, data_forced, replace_map,
                         near_start_set=frozenset(), first_base=None,
-                        non_unique=frozenset()):
-    """Anchor custom data paths; the biases ride the base ends."""
+                        non_unique=frozenset(), ruled=frozenset()):
+    """Anchor custom data paths; the biases ride the base ends.
+
+    A custom named by an [Order] rule (ruled) anchors by the rule/walk even
+    when it also carries a [NearEnd]/[NearStart] bias: rule edges override the
+    bias in the grouping as they do in the sort (owner 12-22). The bias only
+    places customs no rule names.
+    """
     grouped = defaultdict(list)
     tail = []
     for path in sorted_data:
         if path not in custom_data_set:
             continue
-        if path in near_end_set and last_base is not None:
+        if path not in ruled and path in near_end_set and last_base is not None:
             anchor = ("after", last_base)
-        elif path in near_start_set and first_base is not None:
+        elif (path not in ruled and path in near_start_set
+              and first_base is not None):
             anchor = ("before", first_base)
         else:
             anchor = get_anchor(
@@ -569,10 +588,13 @@ def simulate_order(rule_pack, replace_map, base_plugins_list, base_data_raw,
          if not mlox_sort.is_pinned_tail(p, gen_marks, gen_off)],
         base_plugins_set, lower=True)
 
+    ruled_customs = {
+        p for block in data_rules_blocks for p in block if p in custom_data_set
+    }
     grouped_data, tail_data = _group_data_inserts(
         sorted_data, custom_data_set, near_end_set, last_base,
         base_data_set, data_forced, replace_map,
-        near_start_set, first_base, non_unique=non_unique)
+        near_start_set, first_base, non_unique=non_unique, ruled=ruled_customs)
     grouped_plugins, tail_plugins = _group_plugin_inserts(
         sorted_plugins, custom_plugins_set, base_content_lower,
         base_plugins_set, plugin_forced, replace_map, gen_marks, gen_off)

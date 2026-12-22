@@ -21,7 +21,7 @@ permissions:
 
 env:
   APP_ID: io.github.ktim816.MomwCustomIntegrator
-  GNOME_RUNTIME: '51'
+  FREEDESKTOP_RUNTIME: '26.08'
 
 jobs:
   meta:
@@ -89,13 +89,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install flatpak + GNOME 51 SDK
+      - name: Install flatpak + freedesktop 26.08 SDK
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y flatpak flatpak-builder
           sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          sudo flatpak install -y flathub "org.gnome.Platform//${GNOME_RUNTIME}" "org.gnome.Sdk//${GNOME_RUNTIME}"
+          sudo flatpak install -y flathub "org.freedesktop.Platform//${FREEDESKTOP_RUNTIME}" "org.freedesktop.Sdk//${FREEDESKTOP_RUNTIME}"
       - name: Build .flatpak bundle (existing manifest)
         run: |
           set -euo pipefail

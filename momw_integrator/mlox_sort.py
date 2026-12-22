@@ -181,6 +181,41 @@ def strip_script_names(text):
     )
 
 
+def drop_degenerate_order_blocks(text):
+    """Remove [Order] blocks left with fewer than two entries (owner 12-22).
+
+    strip_script_names empties an all-script block or leaves a single entry in
+    a script+plugin block. mlox 1.1.5 exits 1 with no load order when the FINAL
+    [Order] block of a copy holds exactly one entry, and warns on empty ones;
+    a block with <2 entries expresses no ordering, so dropping it loses nothing
+    and removes both the crash trigger and the noise. Bias blocks ([NearEnd],
+    [NearStart]) with a single entry stay valid and are kept verbatim.
+    """
+    out, cur = [], []
+    is_order, entries = False, 0
+
+    def flush():
+        if not (is_order and entries < 2):
+            out.extend(cur)
+
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("[") and "]" in s:
+            flush()
+            cur = [line]
+            is_order = s[1:].split("]")[0].strip().lower() == "order"
+            entries = 0
+            continue
+        if not cur:
+            out.append(line)
+            continue
+        cur.append(line)
+        if s and not s.startswith(";") and not s.startswith("@"):
+            entries += 1
+    flush()
+    return "\n".join(out)
+
+
 def slot_for(base_yml, y):
     """The skeleton slot a custom with yml index y inserts after.
 
@@ -285,12 +320,13 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
     # Shared base/user copies. mlox always reads user before base, so their
     # dialog order has no effect here; the seed-order pseudo-rules ride in the
     # base copy (read last = lowest priority).
-    base_text = strip_script_names(
-        map_rule_text(read_src(directory / "mlox_base.txt"), subs))
+    base_text = drop_degenerate_order_blocks(strip_script_names(
+        map_rule_text(read_src(directory / "mlox_base.txt"), subs)))
     pseudo = "[Order]\n" + "\n".join(mapped_seed) + "\n"
     (repo / "mlox_base.txt").write_text(base_text + "\n" + pseudo, encoding="utf-8")
     (repo / "mlox_user.txt").write_text(
-        strip_script_names(map_rule_text(read_src(directory / "mlox_user.txt"), subs)),
+        drop_degenerate_order_blocks(strip_script_names(
+            map_rule_text(read_src(directory / "mlox_user.txt"), subs))),
         encoding="utf-8",
     )
 
@@ -304,7 +340,8 @@ def build_repository(rule_pack, base_plugins, custom_plugins, yml_index,
         strip_script_names(map_rule_text(read_src(directory / rule_pack / n), subs))
         for n in reversed(individual)
     ]
-    (repo / rule_paths.MY_RULES_NAME).write_text("\n".join(chunks), encoding="utf-8")
+    (repo / rule_paths.MY_RULES_NAME).write_text(
+        drop_degenerate_order_blocks("\n".join(chunks)), encoding="utf-8")
 
     input_path = Path(tmp) / "list.txt"
     input_path.write_text("\n".join(mapped_seed) + "\n", encoding="utf-8")

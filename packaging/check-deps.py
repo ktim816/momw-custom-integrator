@@ -1,8 +1,9 @@
-"""Check that every runtime dependency is declared in the .deb Depends field.
+"""Check that every runtime dependency is declared in the shipped packages.
 
 Launching the app on the developer machine proves nothing: everything is already
 installed there. This maps each non-stdlib import to the Debian package that owns
-it and fails when that package is not declared.
+it and fails when that package is not declared in the .deb Depends field, and
+fails when the AppImage recipe's apt include does not cover the same set.
 
     python3 packaging/check-deps.py
 """
@@ -13,6 +14,8 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCAL = {"gui", "momw_integrator", "_paths"}
@@ -68,6 +71,24 @@ def declared_depends():
     }
 
 
+def recipe_include():
+    """apt include of the AppImage recipe: the third package's dependency set.
+
+    !ENV tags carry the release version, not dependencies: read them as plain
+    scalars so the include list parses without a release environment.
+    """
+
+    class RecipeLoader(yaml.SafeLoader):
+        pass
+
+    RecipeLoader.add_constructor(
+        "!ENV", lambda loader, node: loader.construct_scalar(node)
+    )
+    text = (ROOT / "packaging" / "AppImageBuilder.yml").read_text(encoding="utf-8")
+    doc = yaml.load(text, Loader=RecipeLoader)
+    return set(doc["AppDir"]["apt"]["include"])
+
+
 def owning_package(module):
     spec = importlib.util.find_spec(module)
     origin = getattr(spec, "origin", None) if spec else None
@@ -99,6 +120,13 @@ def main():
     for package, why in sorted(MANUAL.items()):
         covered = package in depends
         print("  %-22s %s  (%s)" % (package, "ok" if covered else "NOT DECLARED", why))
+        if not covered:
+            problems.append(package)
+    include = recipe_include()
+    print("AppImage recipe apt include covers the deb Depends set:")
+    for package in sorted(depends):
+        covered = package in include
+        print("  %-22s %s" % (package, "ok" if covered else "NOT IN RECIPE"))
         if not covered:
             problems.append(package)
     if problems:

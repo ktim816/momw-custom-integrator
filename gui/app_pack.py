@@ -260,6 +260,10 @@ class AppPack:
             note += " %s still missing on disk." % plural(len(stale), "path")
         self.say(note)
         self._baseline_ui_refresh(rebuild=True)
+        # The Adapt offer may have waited for this fetch (empty base window).
+        if getattr(self, "_migration_deferred", False) and self._mods_loaded:
+            self._migration_deferred = False
+            self.maybe_offer_migration()
         return False
 
     def _baseline_failed(self, pack, reason):

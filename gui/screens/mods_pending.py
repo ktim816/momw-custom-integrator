@@ -32,6 +32,8 @@ from gui.widgets import vbox
 
 from momw_integrator.blacklist import prepare
 from momw_integrator.display_tree import label_chain
+from momw_integrator.display_tree import split_base
+from momw_integrator.display_tree import split_custom
 from momw_integrator.text import norm_key, plural
 from momw_integrator.theme import C
 
@@ -44,6 +46,7 @@ _STATE_COLORS = {
     "Enabled": ("ok", "row_ok"),
     "Generated": ("warn", "row_warn"),
 }
+_NO_MOD = "No mod folder"
 
 
 class ModsPending:
@@ -231,6 +234,7 @@ class ModsPending:
                 "Checkbox edits are staged here instead of rewriting files on every "
                 "click. Accept writes them once, Reject drops them. Double-click a "
                 "row to forget it; the context menu offers the same. "
+                "Rows of the same mod sit together, separated by a line. "
                 "Staged edits survive an app restart.",
                 wrap=True,
             ),
@@ -238,10 +242,14 @@ class ModsPending:
             False,
             0,
         )
-        self.pending_store = Gtk.ListStore(str, str, str, str, str, str, str)
+        self.pending_store = Gtk.ListStore(str, str, str, str, str, str, str, bool)
+        self.pending_rows = []
+        self._pending_groups = ([], {})
         tree = Gtk.TreeView(model=self.pending_store)
         tree.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
-        tree.set_fixed_height_mode(True)
+        # One table; mod groups are divided by stock separator rows (the same
+        # mechanism Gtk.ComboBox uses), no padding (owner 12-22).
+        tree.set_row_separator_func(lambda m, it, _d: m.get_value(it, 7), None)
 
         target = Gtk.CellRendererText()
         target.set_property("ellipsize", Pango.EllipsizeMode.MIDDLE)
@@ -296,6 +304,22 @@ class ModsPending:
         root.pack_start(bar, False, False, 0)
         return root
 
+    def _pending_row_at(self, model, it):
+        i = model.get_path(it).get_indices()[0]
+        return self.pending_rows[i] if i < len(self.pending_rows) else None
+
+    def _pending_fill(self):
+        order, groups = self._pending_groups
+        self.pending_store.clear()
+        self.pending_rows = []
+        for i, gkey in enumerate(order):
+            if i:
+                self.pending_store.append(["", "", "", "", "", "", "", True])
+                self.pending_rows.append({"sep": True, "key": gkey})
+            for row in groups[gkey]:
+                self.pending_store.append(list(row) + [False])
+                self.pending_rows.append({"sep": False, "key": gkey, "row": row})
+
     def _pending_state_cell(self, _column, cell, model, it, col):
         """Tint a Before/After cell by its state, using theme tokens."""
         keys = _STATE_COLORS.get(model.get_value(it, col))
@@ -307,22 +331,35 @@ class ModsPending:
 
     def _pending_activated(self, tree, path, _column):
         """Double-click forgets the staged change at once (owner 12-12: the
-        countdown / progress-fill draft was cancelled)."""
-        row = self.pending_store[path]
+        countdown / progress-fill draft was cancelled). Separator rows are inert."""
+        i = path.get_indices()[0]
+        if i >= len(self.pending_rows):
+            return
+        meta = self.pending_rows[i]
+        if meta.get("sep"):
+            return
+        row = meta["row"]
         self.app.drop_pending_entries([(row[5], row[6], row[4])])
 
     def _pending_click(self, tree, event):
         if event.button != 3:
             return False
-        store = self.pending_store
-        sel = tree.get_selection()
         found = path_at_event(tree, event)
+        sel = tree.get_selection()
         if found and not sel.path_is_selected(found[0]):
             sel.unselect_all()
             sel.select_path(found[0])
-        rows = [store[p] for p in sel.get_selected_rows()[1]]
-        if not rows and found:
-            rows = [store[found[0]]]
+        metas = [
+            self.pending_rows[p.get_indices()[0]]
+            for p in sel.get_selected_rows()[1]
+            if p.get_indices()[0] < len(self.pending_rows)
+        ]
+        metas = [m for m in metas if not m.get("sep")]
+        if not metas and found:
+            i = found[0].get_indices()[0]
+            if i < len(self.pending_rows) and not self.pending_rows[i].get("sep"):
+                metas = [self.pending_rows[i]]
+        rows = [m["row"] for m in metas]
         items = [(r[5], r[6], r[4]) for r in rows]
         short_value = rows[0][0] if rows else ""
         full_value = rows[0][4] if rows else ""
@@ -357,12 +394,61 @@ class ModsPending:
         found = tree.get_path_at_pos(bx, by)
         if not found:
             return False
-        row = tree.get_model()[found[0]]
+        i = found[0].get_indices()[0]
+        if i >= len(self.pending_rows):
+            return False
+        meta = self.pending_rows[i]
+        if meta.get("sep"):
+            return False
+        row = meta["row"]
         text = "%s\n%s: %s -> %s" % (row[4], row[1], row[2], row[3])
         text += "\nDouble-click to forget"
         tip.set_markup(GLib.markup_escape_text(text))
         tree.set_tooltip_row(tip, found[0])
         return True
+
+    def _pending_mod(self, kind, value, by_path, root, homes):
+        """(group key, mod label) of a staged entry: the mod's tree root.
+
+        The key is the full prefix, not the folder name: two mods may share a
+        name under different categories. Stale values with no tree node fall
+        back to the raw path split; entries with no mod share the trailing ""
+        key.
+        """
+        node = None
+        if kind in ("remove_data", "custom_paths"):
+            key = os.path.join(root, value) if kind == "remove_data" else value
+            node = by_path.get(key)
+        else:
+            dirs = homes.get(value.lower()) or []
+            if dirs:
+                node = by_path.get(dirs[0])
+        if node is not None:
+            # Stop below label-less synthetic containers (the custom tree root).
+            while node.parent is not None and node.parent.label:
+                node = node.parent
+            return node.key, node.label
+        if kind == "remove_data":
+            parts = [p for p in value.split("/") if p]
+            if not parts:
+                return "", _NO_MOD
+            if len(parts) > 1 and parts[0].lower() in self._base_categories():
+                return "/".join(parts[:2]), parts[1]
+            return parts[0], parts[0]
+        if kind == "custom_paths":
+            label, prefix, _tail = split_custom(value)
+            return prefix, label
+        dirs = homes.get(value.lower()) or []
+        if not dirs:
+            return "", _NO_MOD
+        home = dirs[0]
+        if home.startswith(root + os.sep) or not home.startswith(
+            self.app.mods_dir + os.sep
+        ):
+            label, prefix, _tail = split_base(home, root)
+        else:
+            label, prefix, _tail = split_custom(home)
+        return prefix, label
 
     def refresh_pending(self):
         pending = self.app.pending_edits()
@@ -381,11 +467,21 @@ class ModsPending:
             return label_chain(node) if node is not None else None
 
         rows = pending.rows(self._base_categories(), resolve=resolve)
-        self.pending_store.clear()
-        for target, label, before, after, value, kind, action in rows:
-            self.pending_store.append(
-                [target, label, before, after, value, kind, action]
-            )
+        m = self.app.model
+        homes = (m.get("plugin_homes") or {}) if m else {}
+        groups = {}
+        order = []
+        for row in rows:
+            gkey, _label = self._pending_mod(row[5], row[4], by_path, root, homes)
+            if gkey not in groups:
+                groups[gkey] = []
+                order.append(gkey)
+            groups[gkey].append(list(row))
+        if "" in groups:
+            order.remove("")
+            order.append("")
+        self._pending_groups = (order, groups)
+        self._pending_fill()
         n = len(rows)
         info = plural(n, "staged change")
         if self.pending_info.get_text() != info:

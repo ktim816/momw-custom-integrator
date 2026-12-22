@@ -4,7 +4,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk
 
-from momw_integrator import rule_migration
+from momw_integrator import baseline, rule_migration
 from momw_integrator.text import plural
 
 
@@ -46,6 +46,14 @@ class AppMigration:
         # unknown, not missing, so the offer waits for the scan to land.
         if not self.custom_lists.cache.get("scanned_at"):
             self._migration_deferred = True
+            return False
+        # An absent baseline knows only custom plugins: base removeContent
+        # lines are unknown, not missing, so the offer waits for the fetch
+        # (the Remove/Update invalidate-then-refetch window). A present
+        # baseline with an empty base means the pack is not on disk: skip.
+        if not self.model.get("base_paths"):
+            if baseline.load(self.current_list()) is None:
+                self._migration_deferred = True
             return False
         fingerprint = self._pack_fingerprint()
         if fingerprint != getattr(self, "_pack_seen", None):

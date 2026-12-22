@@ -224,6 +224,9 @@ class AppCustom:
             # Removing custom mods changed the disk: owe every site (brief 35).
             freshness.tracker().invalidate(pack)
             baseline_store.invalidate(pack)
+            # Invalidate then force, like _after_umo: without a re-fetch the
+            # Adapt offer would judge base rules against custom plugins alone.
+            self.ensure_baseline(pack, force=True)
             screen = self.screens.get("packs")
             hook = getattr(screen, "refresh_rebuild_state", None)
             if callable(hook):

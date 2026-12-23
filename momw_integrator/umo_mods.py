@@ -241,6 +241,30 @@ def _prune_extracted(parent, keep):
             shutil.rmtree(tree, ignore_errors=True)
 
 
+def _tree(binary):
+    """(base, stamp, appr, want) for an AppImage binary, or None when it is not
+    an AppImage. Reads only the header and stat; never extracts."""
+    from . import config
+
+    with open(binary, "rb") as fh:
+        head = fh.read(16)
+    if head[:4] != b"\x7fELF" or head[8:11] != b"AI\x02":
+        return None
+    st = os.stat(binary)
+    parent = config.APP_STATE_DIR / "umo-extracted"
+    base = parent / hashlib.sha1(binary.encode()).hexdigest()
+    want = {"path": binary, "mtime_ns": st.st_mtime_ns, "size": st.st_size}
+    return base, base / "stamp.json", base / "root" / "AppRun", want
+
+
+def _tree_ready(stamp, appr, want):
+    """A matching stamp means the atomic rename completed: the tree is whole."""
+    try:
+        return json.loads(stamp.read_text()) == want and os.access(appr, os.X_OK)
+    except (OSError, ValueError):
+        return False
+
+
 def extracted_binary(binary):
     """AppRun of a one-time AppImage extraction, or the binary itself.
 
@@ -254,26 +278,15 @@ def extracted_binary(binary):
     cache query, and the flag-catalog help fetch (owner 12-15). Best-effort:
     any failure answers with the original binary.
     """
-    from . import config
-
     with _EXTRACT_LOCK:
         try:
-            with open(binary, "rb") as fh:
-                head = fh.read(16)
-            if head[:4] != b"\x7fELF" or head[8:11] != b"AI\x02":
+            tree = _tree(binary)
+            if tree is None:
                 return binary
-            st = os.stat(binary)
-            parent = config.APP_STATE_DIR / "umo-extracted"
-            base = parent / hashlib.sha1(binary.encode()).hexdigest()
-            _prune_extracted(parent, base)
-            stamp, root = base / "stamp.json", base / "root"
-            appr = root / "AppRun"
-            want = {"path": binary, "mtime_ns": st.st_mtime_ns, "size": st.st_size}
-            try:
-                if json.loads(stamp.read_text()) == want and os.access(appr, os.X_OK):
-                    return str(appr)
-            except (OSError, ValueError):
-                pass
+            base, stamp, appr, want = tree
+            _prune_extracted(base.parent, base)
+            if _tree_ready(stamp, appr, want):
+                return str(appr)
             shutil.rmtree(base, ignore_errors=True)
             base.mkdir(parents=True)
             # cwd twice: host_command's --directory only reaches the host
@@ -286,7 +299,7 @@ def extracted_binary(binary):
             extracted = base / "squashfs-root"
             if run.returncode != 0 or not (extracted / "AppRun").exists():
                 raise RuntimeError("appimage extract failed")
-            extracted.rename(root)
+            extracted.rename(base / "root")
             atomic_write_text(stamp, json.dumps(want))
             return str(appr)
         except (OSError, RuntimeError, subprocess.TimeoutExpired):

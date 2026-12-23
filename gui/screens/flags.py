@@ -10,6 +10,7 @@ upstream help stays visible but disabled.
 """
 
 import os
+import shlex
 import threading
 
 import gi
@@ -645,7 +646,12 @@ class UmoFlagsDialog(_SwitchDialog):
         self._preview()
 
     def _preview(self):
-        self.preview.set_text(self.app.umo_command("install", self.pack))
+        cmd = self.app.umo_command("install", self.pack)
+        binary = self.app.tools.get("umo")
+        exe = umo_mods.extracted_now(binary)
+        if exe != binary:
+            cmd = cmd.replace(shlex.quote(exe), umo_mods.display_binary(binary), 1)
+        self.preview.set_text(cmd)
 
     def _reset(self, *_):
         self._updating = True

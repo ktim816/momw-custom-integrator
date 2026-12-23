@@ -326,6 +326,24 @@ def extracted_now(binary):
     return binary
 
 
+def display_binary(binary):
+    """The extracted AppRun path abbreviated for display, or the binary itself
+    when no tree is ready. The home prefix becomes ~, the app state dir name
+    becomes ... and the identity hash becomes <sha1> (owner 12-23). Display
+    only: a run always uses the real path."""
+    exe = extracted_now(binary)
+    if exe == binary:
+        return binary
+    from . import config
+
+    shown = exe.replace(os.path.expanduser("~") + os.sep, "~" + os.sep, 1)
+    shown = shown.replace(
+        os.sep + config.APP_STATE_DIR.name + os.sep, os.sep + "..." + os.sep, 1
+    )
+    sha = hashlib.sha1(binary.encode()).hexdigest()
+    return shown.replace(os.sep + sha + os.sep, os.sep + "<sha1>" + os.sep, 1)
+
+
 def _disk_path(pack):
     from . import pack_store
 

@@ -17,7 +17,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   APP_ID: io.github.ktim816.MomwCustomIntegrator
@@ -26,12 +26,13 @@ env:
 jobs:
   meta:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          fetch-depth: 1
       - name: Resolve version and verify against the single app constant
         id: ver
         run: |
@@ -66,6 +67,7 @@ jobs:
   deb:
     needs: meta
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - name: Install build + runtime deps (check-deps needs them to resolve owners)
@@ -83,35 +85,49 @@ jobs:
         with:
           name: deb
           path: build/*.deb
+          retention-days: 7
 
   flatpak:
     needs: meta
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - name: Install flatpak + freedesktop 26.08 SDK
+      - name: Install flatpak + flatpak-builder
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y flatpak flatpak-builder
-          sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          sudo flatpak install -y flathub "org.freedesktop.Platform//${FREEDESKTOP_RUNTIME}" "org.freedesktop.Sdk//${FREEDESKTOP_RUNTIME}"
+      - name: Cache the user Flatpak install and the builder module cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.local/share/flatpak
+            .flatpak-builder
+          key: flatpak-${{ runner.os }}-${{ env.FREEDESKTOP_RUNTIME }}-${{ hashFiles('packaging/io.github.ktim816.MomwCustomIntegrator.yml') }}
+          restore-keys: |
+            flatpak-${{ runner.os }}-${{ env.FREEDESKTOP_RUNTIME }}-
       - name: Build .flatpak bundle (existing manifest)
         run: |
           set -euo pipefail
-          flatpak-builder --force-clean --repo=repo fpbuild "packaging/${APP_ID}.yml"
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --or-update flathub "org.freedesktop.Platform//${FREEDESKTOP_RUNTIME}" "org.freedesktop.Sdk//${FREEDESKTOP_RUNTIME}"
+          flatpak-builder --user --force-clean --repo=repo fpbuild "packaging/${APP_ID}.yml"
           mkdir -p dist
-          flatpak build-bundle repo "dist/${APP_ID}-${{ needs.meta.outputs.version }}.flatpak" "${APP_ID}"
+          flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
+            repo "dist/${APP_ID}-${{ needs.meta.outputs.version }}.flatpak" "${APP_ID}"
       - uses: actions/upload-artifact@v4
         with:
           name: flatpak
           path: dist/*.flatpak
+          retention-days: 7
 
   appimage:
     needs: meta
     # noble base: appimage-builder 1.1.0 needs apt-key, removed in 26.04;
     # noble glibc 2.39 is the floor documented for the AppImage.
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - name: Install build + runtime deps (check-deps needs them to resolve owners)
@@ -121,6 +137,13 @@ jobs:
           sudo apt-get install -y dpkg-dev python3-gi python3-gi-cairo python3-cairo \
             gir1.2-gtk-3.0 gir1.2-pango-1.0 gir1.2-gtksource-3.0 libglib2.0-bin \
             python3-yaml fakeroot squashfs-tools libgtk-3-bin
+      - name: Cache the pinned appimage-builder and its apt venv
+        uses: actions/cache@v5
+        with:
+          path: |
+            build/appimage/tools
+            build/appimage/aib
+          key: appimage-${{ runner.os }}-${{ hashFiles('packaging/build-appimage.sh', 'packaging/AppImageBuilder.yml') }}
       - name: Dependency gate
         run: python3 packaging/check-deps.py
       - name: Build AppImage (existing script, explicit version)
@@ -129,14 +152,18 @@ jobs:
         with:
           name: appimage
           path: build/*.AppImage
+          retention-days: 7
 
   release:
     needs: [meta, deb, flatpak, appimage]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/download-artifact@v4
         with:
           path: dist

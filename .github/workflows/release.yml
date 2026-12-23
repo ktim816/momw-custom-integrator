@@ -109,8 +109,9 @@ jobs:
 
   appimage:
     needs: meta
-    # noble base: its glibc is the floor documented for the AppImage.
-    runs-on: ubuntu-latest
+    # noble base: appimage-builder 1.1.0 needs apt-key, removed in 26.04;
+    # noble glibc 2.39 is the floor documented for the AppImage.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install build + runtime deps (check-deps needs them to resolve owners)

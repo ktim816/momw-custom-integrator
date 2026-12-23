@@ -306,6 +306,26 @@ def extracted_binary(binary):
             return binary
 
 
+def extracted_now(binary):
+    """The extracted AppRun when a valid tree already exists, else the binary.
+
+    Non-blocking: never extracts and never takes _EXTRACT_LOCK, so a command
+    builder may call it on the UI thread. The startup background extraction
+    builds the tree; until it lands this answers with the original binary and
+    the command runs the AppImage. A matching stamp means the rename completed,
+    so a half-extracted tree is never served.
+    """
+    try:
+        tree = _tree(binary)
+        if tree is not None:
+            _base, stamp, appr, want = tree
+            if _tree_ready(stamp, appr, want):
+                return str(appr)
+    except OSError:
+        pass
+    return binary
+
+
 def _disk_path(pack):
     from . import pack_store
 

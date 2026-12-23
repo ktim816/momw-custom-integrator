@@ -81,7 +81,7 @@ jobs:
         run: python3 packaging/check-deps.py
       - name: Build .deb (existing script, explicit version)
         run: bash packaging/build-deb.sh "${{ needs.meta.outputs.version }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: deb
           path: build/*.deb
@@ -116,7 +116,7 @@ jobs:
           mkdir -p dist
           flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
             repo "dist/${APP_ID}-${{ needs.meta.outputs.version }}.flatpak" "${APP_ID}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: flatpak
           path: dist/*.flatpak
@@ -148,7 +148,7 @@ jobs:
         run: python3 packaging/check-deps.py
       - name: Build AppImage (existing script, explicit version)
         run: bash packaging/build-appimage.sh "${{ needs.meta.outputs.version }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: appimage
           path: build/*.AppImage
@@ -164,7 +164,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 1
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           path: dist
           merge-multiple: true

@@ -12,16 +12,19 @@ def tool_name(tools, key, fallback):
     return os.path.basename(path) if path else fallback
 
 
-def umo_command(tools, settings, action, pack="", mod=""):
+def umo_command(tools, settings, action, pack="", mod="", exe=None):
     name = tool_name(tools, "umo", "umo")
+    # exe overrides the ./<name> AppImage with the extracted AppRun (owner
+    # 12-23): every umo command runs from the one-time extracted tree.
+    prefix = shlex.quote(exe) if exe else "./%s" % name
     if action == "setup":
-        return "./%s setup" % name
+        return "%s setup" % prefix
     if action == "remove":
         # Flags verbatim from `umo remove --help`: [--modlist <str>] {mod}.
-        return "./%s remove --modlist %s %s" % (
-            name, shlex.quote(pack), shlex.quote(mod)
+        return "%s remove --modlist %s %s" % (
+            prefix, shlex.quote(pack), shlex.quote(mod)
         )
-    parts = ["./%s" % name, "install"]
+    parts = [prefix, "install"]
     if pack:
         flags = settings.umo_flags(pack)
         # The global site switch owns --beta; a stored per-pack value is ignored.

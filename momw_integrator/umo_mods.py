@@ -241,6 +241,30 @@ def _prune_extracted(parent, keep):
             shutil.rmtree(tree, ignore_errors=True)
 
 
+def _tree(binary):
+    """(base, stamp, appr, want) for an AppImage binary, or None when it is not
+    an AppImage. Reads only the header and stat; never extracts."""
+    from . import config
+
+    with open(binary, "rb") as fh:
+        head = fh.read(16)
+    if head[:4] != b"\x7fELF" or head[8:11] != b"AI\x02":
+        return None
+    st = os.stat(binary)
+    parent = config.APP_STATE_DIR / "umo-extracted"
+    base = parent / hashlib.sha1(binary.encode()).hexdigest()
+    want = {"path": binary, "mtime_ns": st.st_mtime_ns, "size": st.st_size}
+    return base, base / "stamp.json", base / "root" / "AppRun", want
+
+
+def _tree_ready(stamp, appr, want):
+    """A matching stamp means the atomic rename completed: the tree is whole."""
+    try:
+        return json.loads(stamp.read_text()) == want and os.access(appr, os.X_OK)
+    except (OSError, ValueError):
+        return False
+
+
 def extracted_binary(binary):
     """AppRun of a one-time AppImage extraction, or the binary itself.
 
@@ -254,26 +278,15 @@ def extracted_binary(binary):
     cache query, and the flag-catalog help fetch (owner 12-15). Best-effort:
     any failure answers with the original binary.
     """
-    from . import config
-
     with _EXTRACT_LOCK:
         try:
-            with open(binary, "rb") as fh:
-                head = fh.read(16)
-            if head[:4] != b"\x7fELF" or head[8:11] != b"AI\x02":
+            tree = _tree(binary)
+            if tree is None:
                 return binary
-            st = os.stat(binary)
-            parent = config.APP_STATE_DIR / "umo-extracted"
-            base = parent / hashlib.sha1(binary.encode()).hexdigest()
-            _prune_extracted(parent, base)
-            stamp, root = base / "stamp.json", base / "root"
-            appr = root / "AppRun"
-            want = {"path": binary, "mtime_ns": st.st_mtime_ns, "size": st.st_size}
-            try:
-                if json.loads(stamp.read_text()) == want and os.access(appr, os.X_OK):
-                    return str(appr)
-            except (OSError, ValueError):
-                pass
+            base, stamp, appr, want = tree
+            _prune_extracted(base.parent, base)
+            if _tree_ready(stamp, appr, want):
+                return str(appr)
             shutil.rmtree(base, ignore_errors=True)
             base.mkdir(parents=True)
             # cwd twice: host_command's --directory only reaches the host
@@ -286,11 +299,49 @@ def extracted_binary(binary):
             extracted = base / "squashfs-root"
             if run.returncode != 0 or not (extracted / "AppRun").exists():
                 raise RuntimeError("appimage extract failed")
-            extracted.rename(root)
+            extracted.rename(base / "root")
             atomic_write_text(stamp, json.dumps(want))
             return str(appr)
         except (OSError, RuntimeError, subprocess.TimeoutExpired):
             return binary
+
+
+def extracted_now(binary):
+    """The extracted AppRun when a valid tree already exists, else the binary.
+
+    Non-blocking: never extracts and never takes _EXTRACT_LOCK, so a command
+    builder may call it on the UI thread. The startup background extraction
+    builds the tree; until it lands this answers with the original binary and
+    the command runs the AppImage. A matching stamp means the rename completed,
+    so a half-extracted tree is never served.
+    """
+    try:
+        tree = _tree(binary)
+        if tree is not None:
+            _base, stamp, appr, want = tree
+            if _tree_ready(stamp, appr, want):
+                return str(appr)
+    except OSError:
+        pass
+    return binary
+
+
+def display_binary(binary):
+    """The extracted AppRun path abbreviated for display, or the binary itself
+    when no tree is ready. The home prefix becomes ~, the app state dir name
+    becomes ... and the identity hash becomes <sha1> (owner 12-23). Display
+    only: a run always uses the real path."""
+    exe = extracted_now(binary)
+    if exe == binary:
+        return binary
+    from . import config
+
+    shown = exe.replace(os.path.expanduser("~") + os.sep, "~" + os.sep, 1)
+    shown = shown.replace(
+        os.sep + config.APP_STATE_DIR.name + os.sep, os.sep + "..." + os.sep, 1
+    )
+    sha = hashlib.sha1(binary.encode()).hexdigest()
+    return shown.replace(os.sep + sha + os.sep, os.sep + "<sha1>" + os.sep, 1)
 
 
 def _disk_path(pack):

@@ -10,13 +10,23 @@ from gui.app_status import BUSY_MSG
 from gui.widgets_terminal import TerminalProgressDialog
 
 from momw_integrator import commands
+from momw_integrator import umo_mods
 from momw_integrator.terminal import TerminalJob
 
 
 class AppJobs:
     # ---------- commands ----------
     def umo_command(self, action, pack="", mod=""):
-        return commands.umo_command(self.tools, self.settings, action, pack, mod=mod)
+        # Run from the extracted AppImage tree when it is ready (owner 12-23);
+        # extracted_now is a non-blocking peek, safe on the UI thread. No tree
+        # yet -> keep the ./<name> AppImage command unchanged.
+        binary = self.tools.get("umo")
+        exe = umo_mods.extracted_now(binary)
+        if exe == binary:
+            exe = None
+        return commands.umo_command(
+            self.tools, self.settings, action, pack, mod=mod, exe=exe
+        )
 
     def configurator_command(self, pack):
         return commands.configurator_command(

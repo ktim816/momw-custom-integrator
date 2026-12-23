@@ -85,12 +85,16 @@ Depends: python3 (>= 3.12), python3-gi, python3-gi-cairo, python3-cairo,
  gir1.2-notify-0.7, libglib2.0-bin
 Maintainer: $MAINTAINER
 Installed-Size: $SIZE
-Description: GTK3 manager for Modding-OpenMW customizations
- Per-pack openmw.cfg generation, custom mod enable/disable, and adaptation of
- momw-customizations.toml rules when a pack's folder layout changes.
+Description: Customize Modding-OpenMW mod lists without editing files by hand
+ Builds openmw.cfg for each installed pack, toggles custom mods and plugins,
+ sorts plugins and data paths with MLOX, and adapts customization rules when
+ mod folders move or get renamed. Each pack keeps its own state.
  .
- Requires the external MOMW tools (momw-configurator, umo) from the MOMW Tools
- Pack; their directory is set inside the application.
+ The MOMW tools (configurator, umo, MLOX) are downloaded inside the app and
+ run as host processes; nothing is bundled.
+ .
+ Custom configurations are an experimental MOMW feature and are not supported
+ by the Modding-OpenMW team; this is an independent front-end.
 CONTROL
 
 # Fail the build if the builder's own home path leaked into any shipped file.

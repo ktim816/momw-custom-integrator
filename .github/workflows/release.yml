@@ -1,5 +1,5 @@
-# Release pipeline: .deb + .flatpak + .AppImage + small changelog attached to a
-# GitHub Release.
+# Release pipeline: .deb + .flatpak + .AppImage + the curated CHANGELOG.md
+# section as the GitHub Release body.
 # Triggers ONLY on an explicit version tag push (owner decision) or manual
 # workflow_dispatch with a version input. Ordinary commits never trigger a release.
 # Calls the EXISTING packaging scripts; introduces no launchers/manifests/readers.
@@ -140,25 +140,28 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Small changelog from subjects since previous tag
+      - name: Curated release body from CHANGELOG.md
         run: |
           set -euo pipefail
           V="${{ needs.meta.outputs.version }}"
-          PREV=$(git describe --tags --abbrev=0 "v${V}^" 2>/dev/null || true)
-          {
-            echo "## Changelog"
-            echo
-            if [ -n "$PREV" ]; then
-              git log --pretty='- %s' "${PREV}..v${V}"
-            else
-              git log --pretty='- %s' -20
-            fi
-          } > CHANGELOG.md
-          cat CHANGELOG.md
+          python3 - "$V" <<'PYEOF'
+          import re, sys
+          v = sys.argv[1]
+          text = open("CHANGELOG.md", encoding="ascii").read()
+          m = re.search(r"^## %s[ \t]*$" % re.escape(v), text, re.M)
+          if not m:
+              sys.exit("STOP: CHANGELOG.md has no '## %s' section" % v)
+          rest = text[m.end():]
+          nxt = re.search(r"^## ", rest, re.M)
+          end = m.end() + (nxt.start() if nxt else len(rest))
+          open("release-body.md", "w", encoding="ascii").write(
+              text[m.start():end].rstrip() + "\n")
+          PYEOF
+          cat release-body.md
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.meta.outputs.version }}
           name: v${{ needs.meta.outputs.version }}
-          body_path: CHANGELOG.md
+          body_path: release-body.md
           files: dist/*
